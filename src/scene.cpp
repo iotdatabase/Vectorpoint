@@ -272,16 +272,6 @@ void Renderer::uploadLightCb(const GameState* s, float time, float dt) {
                 push(ml.pos, ml.color * (ml.intensity * lightBoost), ml.range);
             }
         }
-        // Strike charging station glowing panels.
-        if (s->mode == GameMode::Strike) {
-            for (const ChargeStation& st : s->strike.stations) {
-                if (st.destroyed) continue;
-                Vec3 fwd{std::sin(st.yaw), 0.0f, std::cos(st.yaw)};
-                float pulse = 0.75f + 0.25f * std::sin(time * 2.4f + st.id * 1.7f);
-                Vec3 col = st.charging > 0.1f ? Vec3{0.4f, 1.9f, 3.2f} : Vec3{0.35f, 1.15f, 1.85f};
-                push(st.pos + Vec3{0.0f, 1.35f, 0.0f} + fwd * 0.48f, col * pulse, 6.0f);
-            }
-        }
     }
     static constexpr size_t kLightCap[4] = {4, 8, 12, kMaxDynLights};
     const size_t maxLights = kLightCap[std::clamp(effectsQuality_, 0, 3)];
@@ -2811,7 +2801,6 @@ void Renderer::drawEntities(const GameState& s, float time) {
         Mat4 m = Mat4::rotationX(g.life * 12.0f) * at(g.pos);
         drawWeaponModel(g.type, m, 1.0f, false);
     }
-    if (s.mode == GameMode::Strike) drawStrike(s, time);
     if (s.mode == GameMode::Versus && s.versus.objective == Objective::Flag) drawVersusFlags(s, time);
 }
 
@@ -5122,124 +5111,37 @@ void Renderer::profEnd() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------
-// Vectorpoint vs Humanoids: charging stations, the flag, its shield, the extraction point
-// ---------------------------------------------------------------------------------------------------------
-
-void Renderer::drawStrike(const GameState& s, float time) {
-    const StrikeState& S = s.strike;
-    if (!stationLoadTried_) {
-        stationLoadTried_ = true;
-        models_.loadLevelModel("props\\station\\charging_station.gltf", stationParts_);
-        models_.loadLevelModel("props\\station\\charging_station_wreck.gltf", stationWreckParts_);
-    }
-    for (const ChargeStation& st : S.stations) {
-        const Mat4 world = Mat4::rotationY(st.yaw) * at(st.pos);
-        const float sh = dynamicShadow(st.pos + Vec3{0.0f, 1.0f, 0.0f});
-        const std::vector<ModelPart>& parts = st.destroyed ? stationWreckParts_ : stationParts_;
-        const int slot = st.id % static_cast<int>(std::size(stationHitAt_));
-        const float flash = st.destroyed ? 0.0f : clampf(1.0f - (s.time - stationHitAt_[slot]) * 6.0f, 0.0f, 1.0f);
-        if (!parts.empty()) {
-            // Lights: brighter and pulsing while a robot charges, stuttering once badly damaged, a flash when hit.
-            float glow = 1.0f + 0.6f * st.charging * (0.5f + 0.5f * std::sin(time * 6.0f));
-            if (st.health < StrikeConfig::kStationHealth * 0.4f && std::fmod(time * 7.3f + st.id * 0.37f, 1.0f) < 0.2f) glow *= 0.12f;
-            emissiveScale_ = glow + flash * 2.0f;
-            setMaterial({0.25f, 32.0f, 0.06f, 1.0f});
-            drawModelParts(parts, world, nullptr, 0, sh);
-            resetMaterial();
-            emissiveScale_ = 1.0f;
-        } else { // (model missing) a stand-in cabinet
-            const float h = st.destroyed ? 1.1f : StrikeConfig::kStationHeight;
-            drawMesh(rbox_, Mat4::scale(StrikeConfig::kStationHalfW * 2, h, StrikeConfig::kStationHalfD * 2) *
-                                Mat4::translation(0, h * 0.5f, 0) * world,
-                     st.destroyed ? Vec3{0.05f, 0.05f, 0.05f} : Vec3{0.12f, 0.14f, 0.17f}, 1.0f, false, TexWhite, sh);
-        }
-        if (!st.destroyed && st.charging > 0.05f) { // the charging plug's arc to the docked robot
-            const Vec3 plug = st.pos + Vec3{0.0f, 1.06f, 0.0f} + anglesToDir(st.yaw, 0.0f) * (StrikeConfig::kStationHalfD + 0.24f);
-            const float a = 0.25f + 0.2f * std::sin(time * 23.0f + st.id);
-            queueAlpha(Mat4::scale(0.07f, 0.07f, 0.07f) * at(plug), {0.3f, 0.95f, 1.0f}, a * st.charging, true, true, plug);
-        }
-    }
-
-    // The flag: on its stand, dropped where its carrier fell, or on the carrier's back.
-    const Vec3 home = S.flagHome;
-    drawMesh(rbox_, Mat4::scale(0.8f, 0.08f, 0.8f) * at(home + Vec3{0.0f, 0.04f, 0.0f}), {0.06f, 0.07f, 0.08f});
-    drawMesh(rbox_, Mat4::scale(0.5f, 0.02f, 0.5f) * at(home + Vec3{0.0f, 0.085f, 0.0f}), S.shieldUp ? Vec3{0.1f, 0.6f, 1.0f} : Vec3{1.0f, 0.75f, 0.15f},
-             1.0f, true);
-    const Player* carrier = S.flagCarrier >= 0 ? findPlayer(s, S.flagCarrier) : nullptr;
-    Vec3 base = S.flagPos;
-    float yaw = 0.0f, lean = 0.0f, height = 2.2f;
-    if (carrier && carrier->alive) {
-        const Vec3 back = anglesToDir(carrier->yaw, 0.0f) * -0.24f;
-        base = carrier->pos + back + Vec3{0.0f, 0.75f, 0.0f};
-        yaw = carrier->yaw;
-        lean = -0.18f;
-        height = 1.6f;
-    } else if (S.flagDropped) {
-        lean = 0.5f; // lying over where it fell
-        height = 1.9f;
-    }
-    const Mat4 frame = Mat4::rotationX(lean) * Mat4::rotationY(yaw) * at(base);
-    setMaterial({0.4f, 48.0f, 0.1f, 1.0f});
-    drawMesh(rbox_, Mat4::scale(0.04f, height, 0.04f) * Mat4::translation(0.0f, height * 0.5f, 0.0f) * frame, {0.55f, 0.56f, 0.58f});
-    resetMaterial();
-    // The cloth: three strips swinging in turn (a wave travelling out from the pole), the Humanoids' blue with a band.
-    const Vec3 cloth = S.shieldUp ? Vec3{0.12f, 0.45f, 0.9f} : Vec3{0.15f, 0.55f, 1.0f};
-    float x = 0.0f, ang = 0.0f;
-    for (int k = 0; k < 3; ++k) {
-        const float w = 0.22f;
-        ang += std::sin(time * 3.0f - k * 0.9f) * 0.22f;
-        const Mat4 m = Mat4::translation(w * 0.5f, 0.0f, 0.0f) * Mat4::rotationY(ang) * Mat4::translation(x, 0.0f, 0.0f) *
-                       Mat4::translation(0.0f, height - 0.25f, 0.0f) * frame;
-        drawMesh(cube_, Mat4::scale(w, 0.42f, 0.015f) * m, cloth);
-        drawMesh(cube_, Mat4::scale(w, 0.06f, 0.02f) * m, {0.95f, 0.95f, 0.95f});
-        x += w * std::cos(ang);
-    }
-    // The shield over the stand while any station stands.
-    if (S.shieldUp) {
-        const Vec3 c = home + Vec3{0.0f, 1.1f, 0.0f};
-        const float pulse = 0.5f + 0.5f * std::sin(time * 2.4f);
-        queueAlpha(Mat4::scale(1.45f, 1.45f, 1.45f) * at(c), {0.25f, 0.75f, 1.0f}, 0.10f + 0.06f * pulse, true, true, c);
-        queueAlpha(Mat4::scale(1.5f, 0.03f, 1.5f) * at(home + Vec3{0.0f, 0.05f, 0.0f}), {0.25f, 0.75f, 1.0f}, 0.3f, true, true, home);
-    }
-    // The extraction point: a ring of light on the floor and a beam (bright once the flag can be taken).
-    {
-        const Vec3 e = S.extract;
-        const float r = S.extractRadius;
-        const bool live = !S.shieldUp;
-        const Vec3 green{0.25f, 1.0f, 0.4f};
-        const int n = 32;
-        for (int k = 0; k < n; ++k) {
-            const float a = (k + 0.5f) * kTwoPi / n;
-            const float seg = kTwoPi * r / n * 0.6f;
-            drawMesh(cube_, Mat4::scale(seg, 0.025f, 0.07f) * Mat4::rotationY(a) * at(e + Vec3{std::sin(a) * r, 0.02f, std::cos(a) * r}),
-                     green * (live ? 1.0f : 0.35f), 1.0f, true);
-        }
-        const float beam = live ? 0.16f + 0.05f * std::sin(time * 3.0f) : 0.05f;
-        queueAlpha(Mat4::scale(0.3f, 2.6f, 0.3f) * at(e + Vec3{0.0f, 1.3f, 0.0f}), green, beam, true, true, e);
-        queueAlpha(Mat4::scale(r, 0.02f, r) * at(e + Vec3{0.0f, 0.03f, 0.0f}), green, live ? 0.12f : 0.05f, true, true, e);
-    }
-}
-
-// Versus, capture the flag: each team's base (a ring of light in its colour round a stand) and its flag - on the stand,
-// lying where its carrier fell, or on the carrier's back.
+// Versus, capture the flag: each team's base (a ring of light in its colour round a stand that fills up over 7 seconds
+// as a flag carrier holds inside the circle) and its flag - on the stand, lying where its carrier fell, or on the carrier's back.
 void Renderer::drawVersusFlags(const GameState& s, float time) {
     static const Vec3 kColour[2] = {{1.0f, 0.55f, 0.12f}, {0.15f, 0.55f, 1.0f}};
     for (int side = 0; side < 2; ++side) {
         const TeamFlag& f = s.versus.flags[side];
+        const TeamFlag& incoming = s.versus.flags[1 - side];
+        const float capFrac = clampf(incoming.captureProgress / VersusConfig::kCaptureHoldTime, 0.0f, 1.0f);
         const Vec3 colour = kColour[side];
         const Vec3 home = f.home;
         drawMesh(rbox_, Mat4::scale(0.8f, 0.08f, 0.8f) * at(home + Vec3{0.0f, 0.04f, 0.0f}), {0.06f, 0.07f, 0.08f});
         drawMesh(rbox_, Mat4::scale(0.5f, 0.02f, 0.5f) * at(home + Vec3{0.0f, 0.085f, 0.0f}), colour, 1.0f, true);
         const float r = VersusConfig::kBaseRadius;
         const int n = 32;
+        const int litSegs = static_cast<int>(std::floor(capFrac * n));
+        const Vec3 capCol{0.25f, 1.0f, 0.42f};
         for (int k = 0; k < n; ++k) {
             const float a = (k + 0.5f) * kTwoPi / n;
             const float seg = kTwoPi * r / n * 0.6f;
-            drawMesh(cube_, Mat4::scale(seg, 0.025f, 0.07f) * Mat4::rotationY(a) * at(home + Vec3{std::sin(a) * r, 0.02f, std::cos(a) * r}),
-                     colour * 0.8f, 1.0f, true);
+            const bool filled = capFrac > 0.001f && k < litSegs;
+            drawMesh(cube_, Mat4::scale(seg, filled ? 0.055f : 0.025f, filled ? 0.11f : 0.07f) * Mat4::rotationY(a) *
+                                at(home + Vec3{std::sin(a) * r, filled ? 0.035f : 0.02f, std::cos(a) * r}),
+                     filled ? capCol : (colour * 0.8f), 1.0f, true);
         }
-        queueAlpha(Mat4::scale(r, 0.02f, r) * at(home + Vec3{0.0f, 0.03f, 0.0f}), colour, 0.08f, true, true, home);
+        queueAlpha(Mat4::scale(r, 0.02f, r) * at(home + Vec3{0.0f, 0.03f, 0.0f}),
+                   capFrac > 0.001f ? capCol : colour, capFrac > 0.001f ? (0.14f + 0.10f * capFrac) : 0.08f, true, true, home);
+        if (capFrac > 0.001f) {
+            const float pulse = 0.12f + 0.08f * std::sin(time * 5.0f);
+            const float bh = 1.2f + 2.0f * capFrac;
+            queueAlpha(Mat4::scale(0.32f, bh, 0.32f) * at(home + Vec3{0.0f, bh * 0.5f, 0.0f}), capCol, pulse, true, true, home);
+        }
 
         const Player* carrier = f.carrier >= 0 ? findPlayer(s, f.carrier) : nullptr;
         Vec3 base = f.pos;

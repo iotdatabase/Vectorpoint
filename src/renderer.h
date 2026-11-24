@@ -70,7 +70,6 @@ struct UiSettings {
     float sensitivity = 2.5f; // CS-style sensitivity (0.022 deg per count * sens)
     int roundsToWin = 7;
     Team chosenTeam = Team::T;
-    int squad = 2;            // Vectorpoint vs Humanoids (--strike): the player and squad - 1 AI soldiers
     int objective = 0;        // Versus: 0 capture the flag, 1 bomb, 2 team points
     int teamSize = 5;         // Versus: players a side, 1..12
     bool showFps = true;
@@ -170,7 +169,6 @@ struct UiAction {
         SelectTeamCT,
         SelectShort,
         SelectLong,
-        SelectSquad, // param: 1..4
         SelectObjective, // param: 0 flag, 1 bomb, 2 points
         SelectTeamSize,  // param: 1..12
         QuitGame,
@@ -635,11 +633,6 @@ private:
     }
     void updateAimPresentation(const Player* viewer, float dt);
     void drawTopBar(const GameState& s);
-    // Vectorpoint vs Humanoids: the charging stations, the flag and its shield, the extraction point (scene.cpp); the
-    // top bar, objective markers and respawn countdown (hud.cpp).
-    void drawStrike(const GameState& s, float time);
-    void drawStrikeBar(const GameState& s);
-    void drawStrikeMarkers(const GameState& s, const Player* local);
     void drawVersusFlags(const GameState& s, float time);
     void drawVersusBar(const GameState& s);
     void drawVersusMarkers(const GameState& s, const Player* local);

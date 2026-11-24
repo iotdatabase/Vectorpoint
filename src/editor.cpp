@@ -1063,7 +1063,7 @@ void LevelEditor::placePoint(EdTool t, Vec3 p) {
         auto& v = t == EdTool::SpawnT ? level_.spawnsT : level_.spawnsCT;
         v.push_back({p.x, p.y, p.z, yaw});
         sel_ = {t == EdTool::SpawnT ? EdSelKind::SpawnT : EdSelKind::SpawnCT, static_cast<int>(v.size()) - 1};
-        flash(std::string(t == EdTool::SpawnT ? "Vectorpoint" : "Humanoid") + " spawn " + std::to_string(v.size()) + " placed");
+        flash(std::string(t == EdTool::SpawnT ? "Team A" : "Team B") + " spawn " + std::to_string(v.size()) + " placed");
     } else if (t == EdTool::Sound) {
         MapSound s;
         s.kind = soundKind_;

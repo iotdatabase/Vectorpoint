@@ -105,7 +105,6 @@ struct App {
     bool forceHumans = false;  // --humans: random people even if the player picked stock soldiers
     bool forceStock = false;   // --stock: the stock soldiers even if the player picked their own characters
     bool classic = false;      // --classic: the old 5v5 bomb rounds with money
-    bool strikeMode = false;   // --strike: Vectorpoint vs Humanoids instead of the soldiers-against-soldiers match
     OperatorChoice opChoice;   // the player's operator for each side (operators.txt)
     OperatorScreen opScreen;   // the operator screen
     int menuLoadWait = 0;      // frames the main menu's stage has waited to load its two models
@@ -265,49 +264,6 @@ static void unloadOperators(App& a, const std::vector<int>& keep) {
 // Everyone's operator: the player wears their pick for each side, and the bots draw from that side's other operators
 // in a shuffled order, so no two players on a team look alike. Each team plays a side for one half, so both teams draw
 // the same few models for it (the next match draws new ones), keeping the models loaded per match to about a dozen.
-// Vectorpoint vs Humanoids: the robots share out the Humanoid frames in turn, starting with the one picked for them (so
-// it leads when they do not divide evenly); Vectorpoint wears soldiers - the player their pick, the AI soldiers the
-// others.
-static void assignStrikeOperators(App& a, uint32_t seed) {
-    auto rnd = [&seed]() {
-        seed = seed * 1664525u + 1013904223u;
-        return seed >> 8;
-    };
-    const Player* me = localPlayer();
-    const std::pair<Team, int> mine{Team::T, a.opChoice.forSide(Team::T)};
-    const int frames = operatorCount(Team::CT), firstFrame = a.opChoice.forSide(Team::CT);
-    int nextFrame = 0;
-#pragma warning(suppress : 4996)
-    const char* devAll = std::getenv("US_OPERATOR_ALL"); // dev: every robot wears this frame (model name)
-    const int forcedFrame = devAll ? findOperator(Team::CT, devAll) : -1;
-    std::vector<std::pair<Team, int>> soldiers;
-    for (int i = 0; i < operatorCount(Team::T); ++i)
-        if (i != mine.second) soldiers.push_back({Team::T, i});
-    for (size_t i = soldiers.size(); i > 1; --i) std::swap(soldiers[i - 1], soldiers[rnd() % i]);
-    std::vector<std::pair<int, std::pair<Team, int>>> wear;
-    std::vector<std::pair<Team, int>> need;
-    size_t next = 0;
-    for (const Player& p : a.game->players) {
-        if (p.dog) continue; // the robot dogs are their own model, not a frame
-        std::pair<Team, int> op;
-        if (p.team == Team::CT) op = {Team::CT, forcedFrame >= 0 ? forcedFrame : (firstFrame + nextFrame++) % frames};
-        else if (me && p.id == me->id) op = mine;
-        else op = soldiers.empty() ? mine : soldiers[next++ % soldiers.size()];
-        wear.push_back({p.id, op});
-        if (std::find(need.begin(), need.end(), op) == need.end()) need.push_back(op);
-    }
-    loadOperators(a, need);
-    a.matchSlots.clear();
-    for (const auto& [id, op] : wear) {
-        const int slot = a.opScreen.slot[sideIndex(op.first)][op.second];
-        const Player* p = findPlayer(*a.game, id);
-        if (slot < 0 || !p) continue;
-        a.renderer.setPlayerCharacter(id, p->team, slot);
-        a.matchSlots.push_back(slot);
-    }
-    unloadOperators(a, a.matchSlots);
-}
-
 // Versus: everyone is a human soldier. Team A wears Strike Company & Recon (Team::T roster), Team B wears the
 // Special Actions Group & Mountain Detachment (Team::CT roster). The player wears their chosen operator for each side.
 static void assignVersusOperators(App& a, uint32_t seed) {
@@ -354,10 +310,6 @@ static void assignVersusOperators(App& a, uint32_t seed) {
 }
 
 static void assignOperators(App& a) {
-    if (a.game && a.game->mode == GameMode::Strike) {
-        assignStrikeOperators(a, 0x85EBCA6Bu * static_cast<uint32_t>(++a.matchCount) ^ static_cast<uint32_t>(GetTickCount64()));
-        return;
-    }
     if (a.game && a.game->mode == GameMode::Versus) {
         assignVersusOperators(a, 0x85EBCA6Bu * static_cast<uint32_t>(++a.matchCount) ^ static_cast<uint32_t>(GetTickCount64()));
         return;
@@ -667,8 +619,6 @@ void loadPrefs(UiSettings& s) {
             if (sp2 != std::string::npos) {
                 s.binds.setById(value.substr(0, sp2), std::atoi(value.substr(sp2 + 1).c_str()));
             }
-        } else if (key == "squad") {
-            s.squad = std::clamp(std::atoi(value.c_str()), 1, StrikeConfig::kMaxSquad);
         } else if (key == "net_name") {
             s.netName = netCleanName(value);
         } else if (key == "net_address") {
@@ -750,7 +700,6 @@ void savePrefs(const UiSettings& s) {
     for (int i = 0; i < kBindCount; ++i) {
         if (s.binds.keys[i] != kBindMeta[i].defaultVk) f << "bind " << kBindMeta[i].id << " " << s.binds.keys[i] << "\n";
     }
-    f << "squad " << s.squad << "\n";
     f << "objective " << (s.objective == 1 ? "bomb" : (s.objective == 2 ? "points" : "flag")) << "\n";
     f << "team_size " << s.teamSize << "\n";
     f << "net_name " << s.netName << "\n";
@@ -937,13 +886,6 @@ void wrapSliderTo(float x) {
     a.renderer.setWrapEdit(&e);
 }
 
-// Dev: US_SQUAD=<1..4> plays that squad size without touching the saved setting (performance checks with a full team).
-static int devSquad(int squad) {
-#pragma warning(suppress : 4996)
-    if (const char* v = std::getenv("US_SQUAD")) return std::clamp(std::atoi(v), 1, StrikeConfig::kMaxSquad);
-    return squad;
-}
-
 // Dev: US_OBJECTIVE=flag|bomb|points and US_TEAM=<1..12> play that match without touching the saved settings.
 static Objective devObjective(int picked) {
 #pragma warning(suppress : 4996)
@@ -970,12 +912,11 @@ void startMatch() {
             }
         }
     }
-    // Soldiers against soldiers; --strike plays Vectorpoint vs Humanoids, the dev demos (and --classic) the old rounds.
+    // Soldiers against soldiers; the dev demos (and --classic) play classic bomb rounds.
     const bool classic = a.classic || a.ragdollDemo || a.fxDemo || a.motionDemo || a.hitDemo;
     a.game = std::make_unique<GameState>(
         classic ? createMatch(a.settings.chosenTeam, a.settings.roundsToWin, GetTickCount())
-        : a.strikeMode ? createStrikeMatch(devSquad(a.settings.squad), GetTickCount())
-                       : createVersusMatch(devObjective(a.settings.objective), devTeamSize(a.settings.teamSize), GetTickCount(), a.settings.chosenTeam));
+                : createVersusMatch(devObjective(a.settings.objective), devTeamSize(a.settings.teamSize), GetTickCount(), a.settings.chosenTeam));
     a.game->autopilotHuman = a.autopilot;
     a.game->enemyHoldFire = a.testPlay;
     if (a.ragdollDemo || a.fxDemo || a.viewMode || a.motionDemo || a.hitDemo) {
@@ -991,15 +932,6 @@ void startMatch() {
         if (inArsenal(a.settings.secondaryPick)) tryBuyWeapon(*a.game, *me, a.settings.secondaryPick);
         if (inArsenal(a.settings.primaryPick)) tryBuyWeapon(*a.game, *me, a.settings.primaryPick);
         me->activeSlot = WeaponSlot::Primary;
-    }
-    // Dev: US_STRIKE_WRECK=n destroys the first n charging stations (all of them: the shield is down), to look at the
-    // wrecks and the flag.
-#pragma warning(suppress : 4996)
-    if (const char* wr = std::getenv("US_STRIKE_WRECK"); wr && a.game->mode == GameMode::Strike) {
-        const int n = std::atoi(wr);
-        for (ChargeStation& st : a.game->strike.stations)
-            if (st.id < n) st.destroyed = true, st.health = 0.0f;
-        a.game->strike.shieldUp = strikeStationsLeft(*a.game) > 0;
     }
     // Dev: everyone holds this weapon (a WeaponId number), for looking at a gun in first and third person.
 #pragma warning(suppress : 4996)
@@ -1435,10 +1367,6 @@ void handleUi(const UiAction& act) {
     case UiAction::SelectTeamCT: a.settings.chosenTeam = Team::CT; break;
     case UiAction::SelectShort: a.settings.roundsToWin = 7; break;
     case UiAction::SelectLong: a.settings.roundsToWin = 13; break;
-    case UiAction::SelectSquad:
-        a.settings.squad = std::clamp(act.param, 1, StrikeConfig::kMaxSquad);
-        savePrefs(a.settings);
-        break;
     case UiAction::SelectObjective:
         a.settings.objective = std::clamp(act.param, 0, 2);
         savePrefs(a.settings);
@@ -2183,17 +2111,6 @@ void simTick() {
     App& a = *gApp;
     GameState& s = *a.game;
     PlayerInput in = buildInput();
-    // Dev: US_STRIKE_FLAT=<seconds> flattens every robot's battery that long into the match, so they all shut down where
-    // they stand (to look at robot deaths: sparks, smoke, the power-down sound).
-#pragma warning(suppress : 4996)
-    if (const char* fl = std::getenv("US_STRIKE_FLAT"); fl && s.mode == GameMode::Strike && s.phase == Phase::Live) {
-        static bool done = false;
-        if (!done && s.roundElapsed >= static_cast<float>(std::atof(fl))) {
-            done = true;
-            for (Player& p : s.players)
-                if (p.team == Team::CT && p.alive) p.battery = -1.0f;
-        }
-    }
     if (a.net.status() == NetStatus::Match) {
         // The rifle and handgun picked in the menu or Weapons page go to the host, which is the one that hands them out.
         if (a.netPick != a.settings.primaryPick && inArsenal(a.settings.primaryPick)) {
@@ -2658,7 +2575,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int show) {
     app.forceHumans = args.find(L"--humans") != std::wstring::npos;
     app.forceStock = args.find(L"--stock") != std::wstring::npos;
     app.classic = args.find(L"--classic") != std::wstring::npos;
-    app.strikeMode = args.find(L"--strike") != std::wstring::npos;
 #pragma warning(suppress : 4996)
     app.netLoopback = std::getenv("US_NET_LOOPBACK") != nullptr;
     if (args.find(L"--characters") != std::wstring::npos) enterOperators(); // dev aid: open the operator screen

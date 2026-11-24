@@ -638,7 +638,7 @@ void Renderer::drawMainMenu(const FrameParams& fp) {
         // ---- Section A: Game Mode / Objective
         {
             static const char* kModes[3] = {"CAPTURE THE FLAG", "BOMB", "100 POINTS"};
-            static const char* kMeans[3] = {"Seize the enemy flag and extract to base. First to 3.",
+            static const char* kMeans[3] = {"Seize the enemy flag & hold your base circle for 7s. First to 3.",
                                             "Plant or defuse at Sites A & B. First to 3 rounds.",
                                             "High-tempo elimination combat. First squad to 100."};
             const int pick = std::clamp(settings.objective, 0, 2);

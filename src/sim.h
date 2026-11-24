@@ -51,7 +51,8 @@ struct VersusConfig {
     static constexpr int kBombRoundsToWin = 3;
     static constexpr float kFlagReturn = 20.0f;      // a dropped flag goes home after this
     static constexpr float kFlagReach = 1.3f;
-    static constexpr float kBaseRadius = 3.0f;       // carry the enemy flag this close to your own flag stand to score
+    static constexpr float kBaseRadius = 3.0f;       // stand in your own base circle with the enemy flag to score
+    static constexpr float kCaptureHoldTime = 7.0f;  // seconds the carrier must stand inside the base circle to capture
     static constexpr float kCarrierSpeed = 0.9f;
     // Points for a kill: wiping out every life of the other team (team size x 3 lives) always reaches 100.
     static constexpr int killPoints(int teamSize) {
@@ -120,6 +121,7 @@ struct TeamFlag {
     int carrier = -1;     // player id of the enemy carrying it, -1 none
     bool dropped = false;
     float returnIn = 0.0f;
+    float captureProgress = 0.0f; // seconds carrier has stood inside their base circle toward kCaptureHoldTime
 };
 
 struct VersusState {

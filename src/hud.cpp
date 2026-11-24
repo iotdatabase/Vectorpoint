@@ -198,10 +198,7 @@ void Renderer::drawHud(const FrameParams& fp, const Player* viewer, const Player
 
     bool over = s.phase == Phase::MatchOver;
     if (!over) {
-        if (s.mode == GameMode::Strike) {
-            drawStrikeBar(s);
-            drawStrikeMarkers(s, local);
-        } else if (s.mode == GameMode::Versus) {
+        if (s.mode == GameMode::Versus) {
             drawVersusBar(s);
             drawVersusMarkers(s, local);
         } else {
@@ -795,24 +792,6 @@ void Renderer::drawRadar(const GameState& s, const Player& viewer, int localId) 
         else c = rgba(0.07f, 0.07f, 0.08f, 0.95f);
         fillRect(rx(b.minX), ry(b.maxZ), (b.maxX - b.minX) * k, (b.maxZ - b.minZ) * k, c);
     }
-    if (s.mode == GameMode::Strike) { // stations, the flag and the extraction point instead of the bomb sites
-        for (const ChargeStation& st : s.strike.stations) {
-            const float x = rx(st.pos.x), y = ry(st.pos.z);
-            if (st.destroyed) {
-                line(x - sc(4), y - sc(4), x + sc(4), y + sc(4), rgba(0.5f, 0.5f, 0.5f, 0.8f), sc(2));
-                line(x - sc(4), y + sc(4), x + sc(4), y - sc(4), rgba(0.5f, 0.5f, 0.5f, 0.8f), sc(2));
-            } else {
-                fillRound(x - sc(5), y - sc(5), sc(10), sc(10), sc(2), rgba(0, 0, 0, 0.8f));
-                fillRound(x - sc(4), y - sc(4), sc(8), sc(8), sc(2), kCyan);
-            }
-        }
-        const float ex = rx(s.strike.extract.x), ey = ry(s.strike.extract.z);
-        fillCircle(ex, ey, sc(7), rgba(0.2f, 0.9f, 0.35f, 0.35f));
-        fillCircle(ex, ey, sc(3), rgba(0.2f, 0.9f, 0.35f, 0.95f));
-        const float fx = rx(s.strike.flagPos.x), fy = ry(s.strike.flagPos.z);
-        fillCircle(fx, fy, sc(6), rgba(0, 0, 0, 0.8f));
-        fillCircle(fx, fy, sc(5), s.strike.shieldUp ? rgba(0.15f, 0.55f, 0.95f, 0.95f) : rgba(1.0f, 0.85f, 0.2f, 0.95f));
-    }
     if (s.mode == GameMode::Versus && s.versus.objective == Objective::Flag) { // the two bases and flags
         for (int side = 0; side < 2; ++side) {
             const D2D1_COLOR_F c = teamColor(side == 0 ? Team::T : Team::CT);
@@ -823,7 +802,7 @@ void Renderer::drawRadar(const GameState& s, const Player& viewer, int localId) 
         }
     }
     for (const auto& site : map.sites) {
-        if (s.mode == GameMode::Strike || (s.mode == GameMode::Versus && s.versus.objective != Objective::Bomb)) break;
+        if (s.mode == GameMode::Versus && s.versus.objective != Objective::Bomb) break;
         std::string lbl(1, site.label);
         text(lbl, rx(site.x) - sc(20), ry(site.z) - sc(20), sc(40), sc(40), tfLarge_, rgba(0.95f, 0.45f, 0.25f, 0.75f),
              DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -875,11 +854,7 @@ void Renderer::drawRadar(const GameState& s, const Player& viewer, int localId) 
         y += sc(40);
     }
     std::string place = getCalloutAt(map, viewer.pos.x, viewer.pos.z);
-    if (s.mode == GameMode::Strike) { // the bomb mode's names mean nothing here
-        if (place == "T Spawn") place = "Squad Spawn";
-        else if (place == "CT Spawn") place = "Robot Bay";
-        else if (place.find("Site") != std::string::npos) place.clear();
-    } else if (place == "T Spawn" || place == "CT Spawn") {
+    if (place == "T Spawn" || place == "CT Spawn") {
         place = std::string(teamName(place[0] == 'T' ? Team::T : Team::CT)) + " Spawn";
     }
     if (!place.empty()) {
@@ -1079,6 +1054,17 @@ void Renderer::drawPrompts(const GameState& s, const Player& p) {
             progress = s.bomb.defuseProgress / (p.defuseKit ? MatchConfig::kDefuseKitTime : MatchConfig::kDefuseTime);
             progressLabel = "DEFUSING";
         }
+        if (s.mode == GameMode::Versus && s.versus.objective == Objective::Flag) {
+            const TeamFlag& enemyFlag = s.versus.flags[1 - sideIndex(p.team)];
+            if (enemyFlag.carrier == p.id && enemyFlag.captureProgress > 0.0f) {
+                progress = enemyFlag.captureProgress / VersusConfig::kCaptureHoldTime;
+                const float rem = std::max(0.0f, VersusConfig::kCaptureHoldTime - enemyFlag.captureProgress);
+                char cbuf[64];
+                std::snprintf(cbuf, sizeof(cbuf), "CAPTURING FLAG  \xC2\xB7  %.1fs", rem);
+                progressLabel = cbuf;
+                prompt = "Stay inside your base circle to capture the flag";
+            }
+        }
     }
     if (prompt.empty() && p.human) {
         for (const auto& d : s.drops) {
@@ -1230,8 +1216,8 @@ void Renderer::drawBuyMenu(const GameState& s, const Player& p, POINT mouse) {
 
 void Renderer::drawScoreboard(const GameState& s, int localId) {
     float W = float(width_), H = float(height_);
-    const bool strike = s.mode == GameMode::Strike, versus = s.mode == GameMode::Versus;
-    const bool history = !strike && (!versus || s.versus.objective == Objective::Bomb); // the strip of past rounds
+    const bool versus = s.mode == GameMode::Versus;
+    const bool history = !versus || s.versus.objective == Objective::Bomb; // the strip of past rounds
     int count[2] = {0, 0};
     for (const Player& p : s.players) ++count[sideIndex(p.team)];
     // Full teams get tighter rows, so 24 players fit on the screen.
@@ -1246,8 +1232,7 @@ void Renderer::drawScoreboard(const GameState& s, int localId) {
     fillRect(px + sc(28), py + sc(22), sc(40), sc(4), kAmber);
     fillRect(px + sc(72), py + sc(22), sc(12), sc(4), kCyan);
     char buf[128];
-    if (strike) std::snprintf(buf, sizeof(buf), "Vectorpoint vs Humanoids");
-    else if (versus && s.versus.objective == Objective::Flag) std::snprintf(buf, sizeof(buf), "Capture the Flag");
+    if (versus && s.versus.objective == Objective::Flag) std::snprintf(buf, sizeof(buf), "Capture the Flag");
     else if (versus && s.versus.objective == Objective::Points) std::snprintf(buf, sizeof(buf), "Team Points  \xC2\xB7  First to %d", VersusConfig::kPointsToWin);
     else if (versus) std::snprintf(buf, sizeof(buf), "Bomb  \xC2\xB7  Round %d", s.round);
     else std::snprintf(buf, sizeof(buf), "Competitive  \xC2\xB7  Round %d", s.round);
@@ -1265,20 +1250,14 @@ void Renderer::drawScoreboard(const GameState& s, int localId) {
     text("SCORE", colS, y, sc(100), rowH, tfSmall_, kFaintHud);
     y += rowH;
 
-    const Team firstTeam = strike || versus ? (isTeamA(Team::T) ? Team::T : Team::CT) : Team::CT; // (Team A on top)
+    const Team firstTeam = versus ? (isTeamA(Team::T) ? Team::T : Team::CT) : Team::CT; // (Team A on top)
     const Team order[2] = {firstTeam, firstTeam == Team::T ? Team::CT : Team::T};
     for (Team team : order) {
         D2D1_COLOR_F tc = teamColor(team);
         fillRound(px + sc(16), y, pw - sc(32), rowH, sc(8), rgba(tc.r, tc.g, tc.b, 0.16f));
         fillRound(px + sc(16), y + sc(6), sc(4), rowH - sc(12), sc(2), tc);
-        if (strike) { // the squad's respawns left; the robots' stations standing
-            std::snprintf(buf, sizeof(buf), team == Team::T ? "%d RESPAWNS" : "%d STATIONS",
-                          team == Team::T ? s.strike.respawnsLeft : strikeStationsLeft(s));
-            text(buf, px, y, pw - sc(32), rowH, tfSmall_, tc, DWRITE_TEXT_ALIGNMENT_TRAILING);
-        } else {
-            int score = team == Team::CT ? s.scoreCT : s.scoreT;
-            text(std::to_string(score), px + sc(18), y, sc(40), rowH, tfMed_, tc, DWRITE_TEXT_ALIGNMENT_CENTER);
-        }
+        int score = team == Team::CT ? s.scoreCT : s.scoreT;
+        text(std::to_string(score), px + sc(18), y, sc(40), rowH, tfMed_, tc, DWRITE_TEXT_ALIGNMENT_CENTER);
         text(teamName(team), colName, y, sc(400), rowH, tfMed_, tc);
         y += rowH + sc(4);
         std::vector<const Player*> rows;
@@ -1295,7 +1274,7 @@ void Renderer::drawScoreboard(const GameState& s, int localId) {
             D2D1_COLOR_F c = p->alive ? kWhite : rgba(0.5f, 0.5f, 0.5f);
             text(p->name, colName, y, sc(400), rowH, tfBody_, c);
             if (!p->alive) {
-                const bool back = (strike || versus) && p->respawnTimer >= 0.0f;
+                const bool back = versus && p->respawnTimer >= 0.0f;
                 pill(colName + sc(330), y + rowH * 0.5f, back ? "RESPAWNING" : (p->outOfLives ? "OUT" : "DOWN"), tfSmall_,
                      back ? kAmber : kRed, 0.18f);
             }
@@ -1340,14 +1319,7 @@ void Renderer::drawMatchOver(const GameState& s, POINT mouse) {
     fillRound(px + pw * 0.5f - sc(40), py + sc(14), sc(80), sc(4), sc(2), wc);
     text(s.matchDraw ? "DRAW" : (won ? "VICTORY" : "DEFEAT"), px, py + sc(14), pw, sc(70), tfHuge_, wc, DWRITE_TEXT_ALIGNMENT_CENTER);
     char buf[128];
-    if (s.mode == GameMode::Strike) {
-        const RoundEndReason why = s.roundHistory.empty() ? RoundEndReason::None : s.roundHistory.back().reason;
-        const char* line = "The match is over";
-        if (why == RoundEndReason::FlagCaptured) line = "The flag reached the extraction point";
-        else if (why == RoundEndReason::SquadWiped) line = "The squad was wiped out";
-        else if (why == RoundEndReason::TimeExpired) line = "Time ran out";
-        std::snprintf(buf, sizeof(buf), "%s  \xC2\xB7  %s win", line, teamName(s.matchWinner));
-    } else if (s.mode == GameMode::Versus) {
+    if (s.mode == GameMode::Versus) {
         const RoundEndReason why = s.roundHistory.empty() ? RoundEndReason::None : s.roundHistory.back().reason;
         const char* unit = s.versus.objective == Objective::Flag ? "captures" : (s.versus.objective == Objective::Bomb ? "rounds" : "points");
         const char* how = why == RoundEndReason::TimeExpired ? "Time ran out  \xC2\xB7  " : "";
@@ -1607,83 +1579,6 @@ void Renderer::drawPauseMenu(const UiSettings& settings, bool muted, bool editor
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// Vectorpoint vs Humanoids: top bar (time, stations standing, respawns left, who is up), objective line, markers
-// ---------------------------------------------------------------------------------------------------------
-
-void Renderer::drawStrikeBar(const GameState& s) {
-    const StrikeState& S = s.strike;
-    const float W = float(width_);
-    const float cx = W * 0.5f, y = sc(12), tw = sc(116), th = sc(54), sw = sc(100), gap = sc(6);
-    // Centre: the clock.
-    glass(cx - tw * 0.5f, y, tw, th, sc(12), 0.76f);
-    const float t = (s.phase == Phase::Post || s.phase == Phase::MatchOver) ? 0.0f : s.phaseTime;
-    const D2D1_COLOR_F tc = (s.phase == Phase::Live && t <= 30.0f) ? kRed : (s.phase == Phase::Freeze ? kAmber : kWhite);
-    text(fmtTime(t), cx - tw * 0.5f, y, tw, th, tfLarge_, tc, DWRITE_TEXT_ALIGNMENT_CENTER);
-
-    // Left: the Humanoids' stations still standing. Right: the squad's respawns left.
-    const float lx = cx - tw * 0.5f - gap - sw, rx = cx + tw * 0.5f + gap;
-    auto counter = [&](float x, int n, const char* label, D2D1_COLOR_F c) {
-        fillRound(x, y, sw, th, sc(12), rgba(c.r * 0.16f, c.g * 0.16f, c.b * 0.16f, 0.80f));
-        strokeRound(x + 0.5f, y + 0.5f, sw - 1, th - 1, sc(12), rgba(c.r, c.g, c.b, 0.45f));
-        text(std::to_string(n), x, y - sc(5), sw, th - sc(10), tfLarge_, c, DWRITE_TEXT_ALIGNMENT_CENTER);
-        text(label, x, y + th - sc(21), sw, sc(18), tfSmall_, rgba(c.r, c.g, c.b, 0.8f), DWRITE_TEXT_ALIGNMENT_CENTER);
-    };
-    counter(lx, strikeStationsLeft(s), "STATIONS", kCyan);
-    counter(rx, S.respawnsLeft, "RESPAWNS", S.respawnsLeft > 0 ? kAmber : kRed);
-
-    // Who is up: robots on the left, the squad on the right (dim: coming back; grey: out).
-    const float pipW = sc(12), pipH = sc(30), pipGap = sc(4);
-    const float pipY = y + (th - pipH) * 0.5f;
-    int ctIdx = 0, tIdx = 0;
-    for (const Player& p : s.players) {
-        D2D1_COLOR_F c = teamColor(p.team);
-        if (!p.alive) c = p.respawnTimer >= 0.0f ? rgba(c.r * 0.35f, c.g * 0.35f, c.b * 0.35f, 0.9f) : rgba(0.18f, 0.18f, 0.2f, 0.8f);
-        float bx;
-        if (p.team == Team::CT) bx = lx - sc(10) - (++ctIdx) * (pipW + pipGap) + pipGap;
-        else bx = rx + sw + sc(10) + (tIdx++) * (pipW + pipGap);
-        fillRound(bx - sc(1.5f), pipY - sc(1.5f), pipW + sc(3), pipH + sc(3), sc(4), rgba(0, 0, 0, 0.5f));
-        fillRound(bx, pipY, pipW, pipH, sc(3), c);
-        if (p.alive && p.team == Team::CT && p.battery < StrikeConfig::kLowBattery) // a robot running on reserve
-            fillRect(bx, pipY + pipH - sc(5), pipW * p.battery / StrikeConfig::kLowBattery, sc(4), kRed);
-    }
-
-    // The objective, in a pill under the bar.
-    std::string line;
-    D2D1_COLOR_F lc = kDim;
-    const Player* me = humanPlayer(s);
-    const Player* carrier = S.flagCarrier >= 0 ? findPlayer(s, S.flagCarrier) : nullptr;
-    char buf[128];
-    if (S.shieldUp) {
-        const int left = strikeStationsLeft(s);
-        std::snprintf(buf, sizeof(buf), "DESTROY THE CHARGING STATIONS  \xC2\xB7  %d LEFT  \xC2\xB7  GUNFIRE OR AN HE GRENADE", left);
-        line = buf;
-    } else if (carrier && me && carrier->id == me->id) {
-        line = "YOU HAVE THE FLAG  \xC2\xB7  GET IT TO THE EXTRACTION POINT";
-        lc = kGreen;
-    } else if (carrier) {
-        std::snprintf(buf, sizeof(buf), "%s HAS THE FLAG  \xC2\xB7  COVER THEM TO THE EXTRACTION POINT", carrier->name.c_str());
-        line = buf;
-        lc = kGreen;
-    } else if (S.flagDropped) {
-        std::snprintf(buf, sizeof(buf), "FLAG DROPPED  \xC2\xB7  PICK IT UP  \xC2\xB7  RETURNS IN %d", static_cast<int>(std::ceil(S.flagReturn)));
-        line = buf;
-        lc = kAmber;
-    } else {
-        line = "SHIELD DOWN  \xC2\xB7  TAKE THE ROBOTS' FLAG";
-        lc = kAmber;
-    }
-    const float lw = textWidth(line, tfSmall_) + sc(32), lh = sc(28), ly = y + th + sc(8);
-    glass(cx - lw * 0.5f, ly, lw, lh, lh * 0.5f, 0.66f);
-    text(line, cx - lw * 0.5f, ly, lw, lh, tfSmall_, lc, DWRITE_TEXT_ALIGNMENT_CENTER);
-    if (s.enemyHoldFire) { // test play: say so, under the objective
-        const std::string t = "TEST PLAY  \xC2\xB7  ROBOTS HOLD FIRE";
-        const float tw = textWidth(t, tfSmall_) + sc(32), ty = ly + lh + sc(6);
-        glass(cx - tw * 0.5f, ty, tw, lh, lh * 0.5f, 0.66f);
-        text(t, cx - tw * 0.5f, ty, tw, lh, tfSmall_, kAmber, DWRITE_TEXT_ALIGNMENT_CENTER);
-    }
-}
-
-// ---------------------------------------------------------------------------------------------------------
 // Versus: top bar (the two scores, the clock, who is up), the objective line and markers
 // ---------------------------------------------------------------------------------------------------------
 
@@ -1734,21 +1629,38 @@ void Renderer::drawVersusBar(const GameState& s) {
         const TeamFlag& enemy = V.flags[1 - sideIndex(mine)];
         const Player* mate = enemy.carrier >= 0 ? findPlayer(s, enemy.carrier) : nullptr;
         if (me && enemy.carrier == me->id) {
-            line = "YOU HAVE THE FLAG  \xC2\xB7  GET IT TO YOUR BASE";
+            if (enemy.captureProgress > 0.0f) {
+                std::snprintf(buf, sizeof(buf), "HOLD IN CIRCLE TO CAPTURE  \xC2\xB7  %ds",
+                              static_cast<int>(std::ceil(std::max(0.0f, VersusConfig::kCaptureHoldTime - enemy.captureProgress))));
+                line = buf;
+            } else {
+                line = "YOU HAVE THE FLAG  \xC2\xB7  STAND IN YOUR BASE CIRCLE FOR 7s";
+            }
             lc = kGreen;
         } else if (own.carrier >= 0) {
-            line = "YOUR FLAG IS TAKEN  \xC2\xB7  STOP THE CARRIER";
+            if (own.captureProgress > 0.0f) {
+                std::snprintf(buf, sizeof(buf), "ENEMY CAPTURING YOUR FLAG  \xC2\xB7  %ds",
+                              static_cast<int>(std::ceil(std::max(0.0f, VersusConfig::kCaptureHoldTime - own.captureProgress))));
+                line = buf;
+            } else {
+                line = "YOUR FLAG IS TAKEN  \xC2\xB7  STOP THE CARRIER";
+            }
             lc = kRed;
         } else if (own.dropped) {
             std::snprintf(buf, sizeof(buf), "YOUR FLAG IS DOWN  \xC2\xB7  TOUCH IT TO RETURN IT  \xC2\xB7  %d", static_cast<int>(std::ceil(own.returnIn)));
             line = buf;
             lc = kAmber;
         } else if (mate) {
-            std::snprintf(buf, sizeof(buf), "%s HAS THE ENEMY FLAG  \xC2\xB7  COVER THEM", mate->name.c_str());
+            if (enemy.captureProgress > 0.0f) {
+                std::snprintf(buf, sizeof(buf), "%s CAPTURING FLAG  \xC2\xB7  %ds", mate->name.c_str(),
+                              static_cast<int>(std::ceil(std::max(0.0f, VersusConfig::kCaptureHoldTime - enemy.captureProgress))));
+            } else {
+                std::snprintf(buf, sizeof(buf), "%s HAS THE ENEMY FLAG  \xC2\xB7  COVER THEM", mate->name.c_str());
+            }
             line = buf;
             lc = kGreen;
         } else {
-            std::snprintf(buf, sizeof(buf), "BRING THE ENEMY FLAG TO YOUR BASE  \xC2\xB7  FIRST TO %d", VersusConfig::kCapturesToWin);
+            std::snprintf(buf, sizeof(buf), "TAKE THE ENEMY FLAG & HOLD YOUR BASE CIRCLE FOR 7s  \xC2\xB7  FIRST TO %d", VersusConfig::kCapturesToWin);
             line = buf;
         }
     } else if (V.objective == Objective::Bomb) {
@@ -1812,46 +1724,6 @@ void Renderer::drawVersusMarkers(const GameState& s, const Player* local) {
             }
         }
     }
-}
-
-// Markers over the objectives (seen through walls): the standing stations with their health while the shield is up,
-// then the flag, and the extraction point for the carrier.
-void Renderer::drawStrikeMarkers(const GameState& s, const Player* local) {
-    const StrikeState& S = s.strike;
-    if (s.phase == Phase::MatchOver) return;
-    const Vec3 from = local ? local->pos : camPos_;
-    auto marker = [&](const Vec3& p, D2D1_COLOR_F c, const char* label, float health) {
-        float sx, sy;
-        if (!worldToScreen(p, sx, sy) || sx < 0 || sy < 0 || sx > width_ || sy > height_) return;
-        sy = std::max(sy, sc(116)); // (clear of the top bar and the objective line)
-        const float r = sc(7);
-        fillCircle(sx, sy, r + sc(2), rgba(0, 0, 0, 0.6f));
-        fillCircle(sx, sy, r, c);
-        char buf[48];
-        const int d = static_cast<int>(std::lround(length(p - from)));
-        if (label && label[0]) std::snprintf(buf, sizeof(buf), "%s  %d m", label, d);
-        else std::snprintf(buf, sizeof(buf), "%d m", d);
-        textS(buf, sx - sc(80), sy + r + sc(2), sc(160), sc(20), tfSmall_, rgba(1, 1, 1, 0.85f), DWRITE_TEXT_ALIGNMENT_CENTER);
-        if (health >= 0.0f) {
-            const float bw = sc(44);
-            fillRect(sx - bw * 0.5f, sy - r - sc(9), bw, sc(5), rgba(0, 0, 0, 0.6f));
-            fillRect(sx - bw * 0.5f + sc(1), sy - r - sc(8), (bw - sc(2)) * health, sc(3),
-                     health > 0.4f ? rgba(0.2f, 0.8f, 1.0f, 0.95f) : kRed);
-        }
-    };
-    const Player* carrier = S.flagCarrier >= 0 ? findPlayer(s, S.flagCarrier) : nullptr;
-    if (S.shieldUp) {
-        for (const ChargeStation& st : S.stations)
-            if (!st.destroyed)
-                marker(st.pos + Vec3{0.0f, StrikeConfig::kStationHeight + 0.35f, 0.0f}, rgba(0.15f, 0.7f, 1.0f, 0.9f), "",
-                       st.health / StrikeConfig::kStationHealth);
-    } else if (!carrier) {
-        marker(S.flagPos + Vec3{0.0f, 2.5f, 0.0f}, rgba(1.0f, 0.8f, 0.2f, 0.95f), "FLAG", -1.0f);
-    }
-    if (carrier && carrier->team == Team::T)
-        marker(S.extract + Vec3{0.0f, 2.2f, 0.0f}, rgba(0.25f, 0.95f, 0.4f, 0.95f), "EXTRACT", -1.0f);
-    if (carrier && local && carrier->id != local->id && carrier->alive)
-        marker(carrier->pos + Vec3{0.0f, 2.3f, 0.0f}, rgba(1.0f, 0.8f, 0.2f, 0.95f), carrier->name.c_str(), -1.0f);
 }
 
 } // namespace us

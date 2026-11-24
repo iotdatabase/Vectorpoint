@@ -2213,7 +2213,7 @@ static void testVersusRules() {
         versusIdle(level, dt, MatchConfig::kPostTime + 1.0f);
         CHECK(level.phase == Phase::MatchOver && level.matchDraw);
     }
-    {   // capture the flag: take it, carry it to your own stand, three captures win
+    {   // capture the flag: take it, stand in your own base circle for 7 seconds, three captures win
         GameState s = createVersusMatch(Objective::Flag, 1, 7u);
         s.pauseBots = true;
         versusToLive(s, dt);
@@ -2222,7 +2222,9 @@ static void testVersusRules() {
             versusIdle(s, dt, 0.05f);
             CHECK(s.versus.flags[1].carrier == human(s).id);
             placeAt(human(s), s.versus.flags[0].home);
-            versusIdle(s, dt, 0.05f);
+            versusIdle(s, dt, 2.0f);
+            CHECK(s.scoreT == cap - 1 && s.versus.flags[1].captureProgress > 1.5f); // not captured before 7 s
+            versusIdle(s, dt, VersusConfig::kCaptureHoldTime - 1.5f);
             CHECK(s.scoreT == cap && s.versus.flags[1].carrier == -1);
             if (cap < VersusConfig::kCapturesToWin) CHECK(distXZ(s.versus.flags[1].pos, s.versus.flags[1].home) < 0.01f);
         }
@@ -6178,7 +6180,7 @@ static void testCtfAndBombGameplayE2E() {
         tickMatch(s, dt, idle(me));
         CHECK(!enemyFlag.dropped && length(enemyFlag.pos - enemyFlag.home) < 0.05f);
 
-        // Revive human and perform 3 captures to win the match.
+        // Revive human and verify 7-second circle hold (leaving resets progress; holding 7s scores; 3 captures win).
         me.alive = true;
         me.health = 100.0f;
         ctEnemy->pos = {1.5f, 0.0f, 1.5f};
@@ -6187,9 +6189,20 @@ static void testCtfAndBombGameplayE2E() {
             tickMatch(s, dt, idle(me));
             CHECK(enemyFlag.carrier == me.id);
             me.pos = ownFlag.home;
-            tickMatch(s, dt, idle(me));
+            runFor(s, idle(me), 2.5f);
+            CHECK(s.scoreT == cap - 1 && enemyFlag.captureProgress > 2.0f);
+            if (cap == 1) {
+                // Stepping outside the circle resets capture progress back to 0.
+                me.pos = ownFlag.home + Vec3{VersusConfig::kBaseRadius + 2.0f, 0.0f, 0.0f};
+                tickMatch(s, dt, idle(me));
+                CHECK(enemyFlag.captureProgress == 0.0f && s.scoreT == 0);
+                me.pos = ownFlag.home;
+                runFor(s, idle(me), VersusConfig::kCaptureHoldTime + 0.1f);
+            } else {
+                runFor(s, idle(me), VersusConfig::kCaptureHoldTime - 2.0f);
+            }
             CHECK(s.scoreT == cap);
-            CHECK(enemyFlag.carrier < 0 && !enemyFlag.dropped);
+            CHECK(enemyFlag.carrier < 0 && !enemyFlag.dropped && enemyFlag.captureProgress == 0.0f);
         }
         CHECK(s.phase == Phase::Post && s.versus.finished && s.matchWinner == Team::T);
     }

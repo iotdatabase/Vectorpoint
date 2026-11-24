@@ -4958,6 +4958,7 @@ static bool versusMatchDecided(GameState& state) {
 static void versusDropFlag(GameState& state, TeamFlag& f, const Player& carrier) {
     f.carrier = -1;
     f.dropped = true;
+    f.captureProgress = 0.0f;
     f.pos = carrier.pos;
     f.returnIn = VersusConfig::kFlagReturn;
     SimEvent ev{SimEventKind::FlagDropped};
@@ -5015,12 +5016,19 @@ static void versusFlags(GameState& state, float dt) {
             if (!c || !c->alive) {
                 f.carrier = -1;
                 f.dropped = true;
+                f.captureProgress = 0.0f;
                 f.returnIn = VersusConfig::kFlagReturn;
                 continue;
             }
             f.pos = c->pos;
             const Vec3 base = V.flags[1 - side].home;
-            if (distXZ(c->pos, base) > VersusConfig::kBaseRadius || std::fabs(c->pos.y - base.y) > 2.0f) continue;
+            if (distXZ(c->pos, base) > VersusConfig::kBaseRadius || std::fabs(c->pos.y - base.y) > 2.0f) {
+                f.captureProgress = 0.0f;
+                continue;
+            }
+            // Hold inside your base circle for kCaptureHoldTime (7 seconds) to complete the flag capture.
+            f.captureProgress += dt;
+            if (f.captureProgress < VersusConfig::kCaptureHoldTime) continue;
             // Captured: the flag goes home and the carrier's team scores.
             const Team scorer = c->team;
             int& score = scorer == Team::T ? state.scoreT : state.scoreCT;
@@ -5028,6 +5036,7 @@ static void versusFlags(GameState& state, float dt) {
             findPlayer(state, f.carrier)->score += 5;
             f.carrier = -1;
             f.dropped = false;
+            f.captureProgress = 0.0f;
             f.pos = f.home;
             SimEvent ev{SimEventKind::FlagCaptured};
             ev.sourceId = c->id;
@@ -5063,7 +5072,7 @@ static void versusFlags(GameState& state, float dt) {
                 ev.pos = f.pos;
                 state.events.push_back(ev);
                 char buf[96];
-                if (&p == humanPlayer(state)) std::snprintf(buf, sizeof(buf), "You have the flag - get it to your base!");
+                if (&p == humanPlayer(state)) std::snprintf(buf, sizeof(buf), "You have the flag - stand in your base circle for 7s!");
                 else std::snprintf(buf, sizeof(buf), "%s has the %s flag", p.name.c_str(), teamShort(owner));
                 strikeBanner(state, buf);
                 break;
@@ -5237,10 +5246,11 @@ static StrikeOrder versusBotOrder(GameState& state, Player& p, bool visible, con
     if (V.objective == Objective::Flag) {
         const TeamFlag& own = V.flags[vSide(p.team)];
         const TeamFlag& enemy = V.flags[1 - vSide(p.team)];
-        if (enemy.carrier == p.id) { // run it home
+        if (enemy.carrier == p.id) { // run it home and hold inside the base circle for 7 seconds to capture
             o.goal = own.home;
             o.moveFiring = true;
             o.pushPast = 6.0f;
+            if (distXZ(p.pos, own.home) <= VersusConfig::kBaseRadius * 0.55f) o.hold = true;
             return o;
         }
         // Every third soldier still up stays back; the rest go for the flag (so a team worn down to its guards attacks).

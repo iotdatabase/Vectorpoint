@@ -601,7 +601,7 @@ void Renderer::drawEditorUi(const FrameParams& fp) {
         y += sc(6);
     } else if (sel.kind == EdSelKind::SpawnT || sel.kind == EdSelKind::SpawnCT) {
         const SpawnPoint& s = (sel.kind == EdSelKind::SpawnT ? L.spawnsT : L.spawnsCT)[sel.index];
-        std::snprintf(buf, sizeof(buf), "%s spawn %d", sel.kind == EdSelKind::SpawnT ? "Vectorpoint" : "Humanoid", sel.index + 1);
+        std::snprintf(buf, sizeof(buf), "%s spawn %d", sel.kind == EdSelKind::SpawnT ? "Team A" : "Team B", sel.index + 1);
         header(buf);
         row("X", num(s.x), EdProp::PosX);
         row("Y", num(s.y), EdProp::PosY);
@@ -651,9 +651,9 @@ void Renderer::drawEditorUi(const FrameParams& fp) {
         y += sc(40);
         std::snprintf(buf, sizeof(buf), "%zu brushes, %zu props", L.brushes.size(), L.props.size());
         line(buf, kEdText);
-        std::snprintf(buf, sizeof(buf), "Vectorpoint spawns: %zu", L.spawnsT.size());
+        std::snprintf(buf, sizeof(buf), "Team A spawns: %zu", L.spawnsT.size());
         line(buf, kEdText);
-        std::snprintf(buf, sizeof(buf), "Humanoid spawns: %zu   Sites: %s%s", L.spawnsCT.size(), L.hasSite[0] ? "A " : "",
+        std::snprintf(buf, sizeof(buf), "Team B spawns: %zu   Sites: %s%s", L.spawnsCT.size(), L.hasSite[0] ? "A " : "",
                       L.hasSite[1] ? "B" : "");
         line(buf, kEdText);
         std::vector<std::string> issues = ed.issues();
