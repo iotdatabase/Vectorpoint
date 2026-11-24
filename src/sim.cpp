@@ -612,6 +612,7 @@ static void beginRound(GameState& state, bool forceResetLoadouts) {
     state.phaseTime = state.mode == GameMode::Versus ? VersusConfig::kStartTime : MatchConfig::kFreezeTime;
     state.bombPlantedThisRound = false;
     state.drops.clear();
+    state.corpseLoot.clear();
     state.grenades.clear();
     state.smokes.clear();
     state.fires.clear();
@@ -1439,6 +1440,19 @@ static void applyPlayerDamage(
         victim.vel = {};
         victim.scopeLevel = 0;
         victim.reScopeLevel = 0;
+
+        // Leave remaining ammo and grenades at the body so players walking/running over it automatically scavenge them.
+        if (!victim.dog) {
+            CorpseLoot loot;
+            loot.pos = victim.pos;
+            loot.primaryAmmo = std::max(0, victim.primaryMag + victim.primaryReserve);
+            loot.secondaryAmmo = std::max(0, victim.secondaryMag + victim.secondaryReserve);
+            loot.grenades = victim.grenades;
+            victim.grenades.clear();
+            if (loot.primaryAmmo > 0 || loot.secondaryAmmo > 0 || !loot.grenades.empty()) {
+                state.corpseLoot.push_back(std::move(loot));
+            }
+        }
 
         // Drop primary weapon & defuse kit & C4 (not in the strike mode: everyone respawns armed, nothing to pick up)
         if (state.mode == GameMode::Strike || state.mode == GameMode::Versus) {
@@ -2580,6 +2594,88 @@ static void updateDroppedItems(GameState& state, float dt) {
                 giveWeaponToPlayer(*picker, d.weapon, d.mag, d.reserve);
             }
             state.drops.erase(state.drops.begin() + i);
+        }
+    }
+
+    // Auto-scavenge ammo and grenades when walking or running over a killed player's body.
+    for (int i = static_cast<int>(state.corpseLoot.size()) - 1; i >= 0; --i) {
+        CorpseLoot& loot = state.corpseLoot[i];
+        loot.ttl -= dt;
+        if (loot.ttl <= 0.0f) {
+            state.corpseLoot.erase(state.corpseLoot.begin() + i);
+            continue;
+        }
+        auto tryScavenge = [&](Player& p) {
+            if (!p.alive || p.dog) return;
+            if (distXZ(p.pos, loot.pos) > 1.55f || std::fabs(p.pos.y - loot.pos.y) > 1.4f) return;
+            int ammoGot = 0;
+            std::vector<WeaponId> nadesGot;
+            if (p.primary != WeaponId::None && loot.primaryAmmo > 0) {
+                const WeaponSpec& sp = getWeaponSpec(p.primary);
+                const int need = std::max(0, sp.reserveMax - p.primaryReserve);
+                const int take = std::min(need, loot.primaryAmmo);
+                if (take > 0) {
+                    p.primaryReserve += take;
+                    if (p.arsenal) p.stashReserve[wIdx(p.primary)] = p.primaryReserve;
+                    loot.primaryAmmo -= take;
+                    ammoGot += take;
+                }
+            }
+            if (p.secondary != WeaponId::None && loot.secondaryAmmo > 0) {
+                const WeaponSpec& sp = getWeaponSpec(p.secondary);
+                const int need = std::max(0, sp.reserveMax - p.secondaryReserve);
+                const int take = std::min(need, loot.secondaryAmmo);
+                if (take > 0) {
+                    p.secondaryReserve += take;
+                    if (p.arsenal) p.stashReserve[wIdx(p.secondary)] = p.secondaryReserve;
+                    loot.secondaryAmmo -= take;
+                    ammoGot += take;
+                }
+            }
+            auto isFireNade = [](WeaponId w) { return w == WeaponId::Molotov || w == WeaponId::Incendiary; };
+            for (int gi = static_cast<int>(loot.grenades.size()) - 1; gi >= 0; --gi) {
+                if (p.grenades.size() >= 4) break;
+                const WeaponId gw = loot.grenades[gi];
+                bool canCarry = false;
+                if (gw == WeaponId::Flashbang) {
+                    int cnt = 0;
+                    for (WeaponId owned : p.grenades)
+                        if (owned == WeaponId::Flashbang) ++cnt;
+                    canCarry = cnt < 2;
+                } else if (isFireNade(gw)) {
+                    bool hasFire = false;
+                    for (WeaponId owned : p.grenades)
+                        if (isFireNade(owned)) hasFire = true;
+                    canCarry = !hasFire;
+                } else {
+                    canCarry = std::find(p.grenades.begin(), p.grenades.end(), gw) == p.grenades.end();
+                }
+                if (canCarry) {
+                    p.grenades.push_back(gw);
+                    nadesGot.push_back(gw);
+                    loot.grenades.erase(loot.grenades.begin() + gi);
+                }
+            }
+            if (ammoGot > 0 || !nadesGot.empty()) {
+                std::string summary;
+                if (ammoGot > 0) summary += "+" + std::to_string(ammoGot) + " AMMO";
+                for (WeaponId gw : nadesGot) {
+                    if (!summary.empty()) summary += "  ";
+                    summary += std::string("+") + getWeaponSpec(gw).shortName;
+                }
+                SimEvent ev{SimEventKind::LootPickup, p.id};
+                ev.pos = loot.pos;
+                ev.text = std::move(summary);
+                state.events.push_back(std::move(ev));
+            }
+        };
+        // Give human players priority if overlapping a body with AI teammates.
+        for (auto& p : state.players)
+            if (p.human) tryScavenge(p);
+        for (auto& p : state.players)
+            if (!p.human) tryScavenge(p);
+        if (loot.primaryAmmo <= 0 && loot.secondaryAmmo <= 0 && loot.grenades.empty()) {
+            state.corpseLoot.erase(state.corpseLoot.begin() + i);
         }
     }
 

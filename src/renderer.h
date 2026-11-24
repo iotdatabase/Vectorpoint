@@ -1057,6 +1057,8 @@ private:
     std::string killToastSub_;
     bool killToastHead_ = false;
     int killToastStreak_ = 1;
+    float pickupToastT_ = 0.0f;
+    std::string pickupToastText_;
     struct DamageArc {
         Vec3 sourcePos{};
         float ttl = 0.0f;

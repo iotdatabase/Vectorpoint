@@ -5896,6 +5896,58 @@ static void testMovementProneAndSniper() {
         CHECK(loadLevelFile("levels/downtown.lvl", dtDisk, &err));
         for (const MapSound& ms : dtDisk.sounds) CHECK(ms.kind != AmbientKind::Traffic);
     }
+
+    // 5. Walking over a killed enemy automatically collects their ammo and grenades.
+    {
+        GameState s = liveMatch(Team::CT);
+        enableFreeArsenal(s);
+        Player& me = human(s);
+        Player* enemy = nullptr;
+        for (auto& q : s.players) {
+            if (q.team != me.team) { enemy = &q; break; }
+        }
+        CHECK(enemy != nullptr);
+        parkEveryoneElse(s, me.id, enemy->id);
+        me.pos = {36.0f, 0.0f, 30.0f};
+        me.yaw = 0.0f;
+        me.pitch = 0.0f;
+        me.primary = WeaponId::Awp;
+        me.activeSlot = WeaponSlot::Primary;
+        me.scopeLevel = 1;
+        me.primaryMag = 5;
+        me.primaryReserve = 5;   // low reserve (max 30)
+        me.secondaryReserve = 4; // low pistol reserve (max 24)
+        me.grenades.clear();
+
+        enemy->pos = {36.0f, 0.0f, 35.0f};
+        enemy->health = 50.0f;
+        enemy->armor = 0.0f;
+        enemy->primary = WeaponId::M4A4;
+        enemy->primaryMag = 20;
+        enemy->primaryReserve = 40;
+        enemy->secondaryMag = 10;
+        enemy->secondaryReserve = 12;
+        enemy->grenades = {WeaponId::HeGrenade, WeaponId::SmokeGrenade};
+
+        // Kill enemy with sniper shot.
+        PlayerInput in = idle(me);
+        in.fire = true;
+        tickMatch(s, dt, in);
+        in.fire = false;
+        CHECK(!enemy->alive && !s.corpseLoot.empty());
+
+        // Run over the fallen enemy's position and verify ammo + grenades are collected automatically.
+        me.pos = {36.0f, 0.0f, 34.4f};
+        s.events.clear();
+        tickMatch(s, dt, in);
+        bool sawLootEv = false;
+        for (const SimEvent& ev : s.events)
+            if (ev.kind == SimEventKind::LootPickup && ev.sourceId == me.id) sawLootEv = true;
+        CHECK(sawLootEv);
+        CHECK(me.primaryReserve == getWeaponSpec(WeaponId::Awp).reserveMax);
+        CHECK(me.secondaryReserve == getWeaponSpec(me.secondary).reserveMax);
+        CHECK(me.grenades.size() == 2);
+    }
 }
 
 int main(int argc, char** argv) {

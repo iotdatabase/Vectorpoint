@@ -834,12 +834,19 @@ void Renderer::onSimEvents(const GameState& state, int viewerId) {
                 vmHurtSide_ = side >= 0.0f ? 1.0f : -1.0f;
             }
             break;
+        case SimEventKind::LootPickup:
+            if (viewer && ev.sourceId == viewer->id && !ev.text.empty()) {
+                pickupToastText_ = ev.text;
+                pickupToastT_ = 2.0f;
+            }
+            break;
         case SimEventKind::RoundStart:
             vfx_.clear();
             particles_.clear();
             dmgArcs_.clear();
             hitMarkerT_ = 0.0f;
             killToastT_ = 0.0f;
+            pickupToastT_ = 0.0f;
             postShock_ = 0.0f;
             for (HitReaction& h : hitReact_) h.reset();
             for (bool& b : poolSpawned_) b = false;
@@ -4592,6 +4599,7 @@ void Renderer::render(const FrameParams& fp) {
     postShock_ = std::max(0.0f, postShock_ - dt * 2.4f);
     hitMarkerT_ = std::max(0.0f, hitMarkerT_ - dt);
     killToastT_ = std::max(0.0f, killToastT_ - dt);
+    pickupToastT_ = std::max(0.0f, pickupToastT_ - dt);
     for (auto& da : dmgArcs_) da.ttl -= dt;
     dmgArcs_.erase(std::remove_if(dmgArcs_.begin(), dmgArcs_.end(), [](const DamageArc& d) { return d.ttl <= 0.0f; }), dmgArcs_.end());
 

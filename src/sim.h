@@ -160,6 +160,15 @@ struct DroppedItem {
     float pickupCooldown = 0.0f;
 };
 
+// Remaining ammo and grenades left on a killed player's body; walking or running over it automatically scavenges them.
+struct CorpseLoot {
+    Vec3 pos{};
+    int primaryAmmo = 0;
+    int secondaryAmmo = 0;
+    std::vector<WeaponId> grenades;
+    float ttl = 45.0f;
+};
+
 struct ActiveGrenade {
     int id = 0;
     WeaponId type = WeaponId::HeGrenade;
@@ -470,7 +479,8 @@ enum class SimEventKind : uint8_t {
     FlagReturned,
     RobotPowerDown,
     Respawn,
-    FlagCaptured // Versus (team: who scored, pos: where)
+    FlagCaptured, // Versus (team: who scored, pos: where)
+    LootPickup    // Scavenged ammo and/or grenades from a fallen player (sourceId: picker, text: summary)
 };
 
 struct SimEvent {
@@ -540,6 +550,7 @@ struct GameState {
     std::vector<Player> players;
     BombInfo bomb;
     std::vector<DroppedItem> drops;
+    std::vector<CorpseLoot> corpseLoot;
     std::vector<ActiveGrenade> grenades;
     std::vector<SmokeCloud> smokes;
     std::vector<FireZone> fires;

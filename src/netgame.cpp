@@ -105,6 +105,7 @@ bool eventForPlayer(const SimEvent& e, int id) {
     if (e.kind == SimEventKind::HitConfirm) return e.sourceId == id;
     if (e.kind == SimEventKind::PlayerHurt) return e.targetId == id;
     if (e.kind == SimEventKind::BuyResult) return e.sourceId == id;
+    if (e.kind == SimEventKind::LootPickup) return e.sourceId == id;
     return true;
 }
 
@@ -139,7 +140,7 @@ void writeEvent(net::Writer& w, uint32_t seq, const SimEvent& e) {
 bool readEvent(net::Reader& r, uint32_t& seq, SimEvent& e) {
     seq = r.u32();
     const uint8_t kind = r.u8();
-    if (kind > static_cast<uint8_t>(SimEventKind::FlagCaptured)) return false;
+    if (kind > static_cast<uint8_t>(SimEventKind::LootPickup)) return false;
     e.kind = static_cast<SimEventKind>(kind);
     e.sourceId = static_cast<int>(r.u8()) - 1;
     e.targetId = static_cast<int>(r.u8()) - 1;

@@ -982,6 +982,15 @@ void Renderer::drawAmmo(const Player& p) {
     } else {
         text(spec.name, x, y, pw - sc(18), ph, tfMed_, kWhite, DWRITE_TEXT_ALIGNMENT_TRAILING);
     }
+    if (pickupToastT_ > 0.01f && !pickupToastText_.empty()) {
+        const float a = clampf(pickupToastT_ / 0.4f, 0.0f, 1.0f);
+        const float pw2 = textWidth(pickupToastText_, tfSmall_) + sc(24);
+        const float px2 = x + pw - pw2;
+        const float py2 = y - (p.reloadLeft > 0.0f ? sc(72) : sc(36));
+        fillRound(px2, py2, pw2, sc(26), sc(13), rgba(0.18f, 0.85f, 0.42f, 0.22f * a));
+        strokeRound(px2 + 0.5f, py2 + 0.5f, pw2 - 1, sc(25), sc(13), rgba(0.28f, 0.92f, 0.48f, 0.85f * a));
+        text(pickupToastText_, px2, py2, pw2, sc(26), tfSmall_, rgba(0.75f, 1.0f, 0.82f, a), DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
 
     // The inventory above: a key cap with the slot, the name; the one in hand on a glass row with an amber edge.
     struct Row {

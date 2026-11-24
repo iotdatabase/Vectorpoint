@@ -1042,6 +1042,7 @@ void AudioEngine::pushEvents(const GameState& state, const Player* listener) {
             emitGlobal(sound({"bomb_defused"}, tone(0.22f, 520.0f, 880.0f, 0.24f), 0.6f, 1.0f), AudioBus::Ui);
             break;
         case SimEventKind::BombPickup:
+        case SimEventKind::LootPickup:
             if (mine) emitGlobal(sound({"pickup"}, click(1400.0f, 500.0f, 0.6f, 0.05f, 0.5f, rng_, 0.12f), 0.2f, 0.2f));
             break;
         case SimEventKind::RoundStart:
