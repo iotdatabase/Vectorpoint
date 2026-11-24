@@ -887,10 +887,18 @@ void AudioEngine::pushEvents(const GameState& state, const Player* listener) {
             else if (ev.pos.y < 0.03f && ev.endPos.y > 0.9f) surf = soundSurfaceOf(map.ground);
             else surf = soundSurfaceOf(static_cast<SurfaceMat>(ev.mat));
             VoiceDesc d = sound({std::string("impact_") + soundSurfaceName(surf), "impact"},
-                                impactVoice(surf, rng_ ^ static_cast<uint32_t>(state.time * 7919.0f), rand01()), 0.45f, 0.55f);
+                                impactVoice(surf, rng_ ^ static_cast<uint32_t>(state.time * 7919.0f), rand01()),
+                                (ev.weapon == WeaponId::Knife && ev.flag) ? 0.65f : 0.45f,
+                                (ev.weapon == WeaponId::Knife && ev.flag) ? 0.80f : 0.55f);
             d.refDist = 2.5f;
             d.reverbSend = 0.3f;
             if (emitAt(d, ev.pos + ev.endPos * 0.06f, listener, 32.0f, kOcclude | kSoundSpeed)) ++impactsThisTick_;
+            if (ev.weapon == WeaponId::Knife && ev.flag && mine) {
+                // Visceral melee stab crunch layer so connecting a knife hit feels unmistakable.
+                VoiceDesc stab;
+                stab.synth = noiseBurst(ev.scalar > 1.4f ? 0.11f : 0.075f, 340.0f, 140.0f, 0.34f, 0.20f);
+                emitGlobal(stab);
+            }
             break;
         }
         case SimEventKind::DryFire:

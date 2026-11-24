@@ -5950,6 +5950,133 @@ static void testMovementProneAndSniper() {
     }
 }
 
+static void testKnifeModelAndStabDamage() {
+    const float dt = 1.0f / 64.0f;
+
+    // 1. Verify the updated knife glTF asset and its PBR textures on disk.
+    {
+        std::string kdir;
+        for (const char* d : {"models\\weapons\\models\\knife_tac\\", "..\\models\\weapons\\models\\knife_tac\\"}) {
+            if (std::ifstream(std::string(d) + "knife_tac.gltf")) {
+                kdir = d;
+                break;
+            }
+        }
+        CHECK(!kdir.empty());
+        std::ifstream kf(kdir + "knife_tac.gltf");
+        std::string kt((std::istreambuf_iterator<char>(kf)), std::istreambuf_iterator<char>());
+        CHECK(kt.find("\"weapon_hand_r\"") != std::string::npos);
+        CHECK(kt.find("knife_tac_albedo.png") != std::string::npos);
+        CHECK(kt.find("knife_tac_n.png") != std::string::npos);
+        CHECK(kt.find("knife_tac_orm.png") != std::string::npos);
+        CHECK(static_cast<bool>(std::ifstream(kdir + "knife_tac.bin")));
+        CHECK(static_cast<bool>(std::ifstream(kdir + "knife_tac_albedo.png")));
+        CHECK(static_cast<bool>(std::ifstream(kdir + "knife_tac_n.png")));
+        CHECK(static_cast<bool>(std::ifstream(kdir + "knife_tac_orm.png")));
+    }
+
+    // 2. Light slash (left click) damages an enemy even while sprinting and emits impact + hit confirm.
+    {
+        GameState s = liveMatch(Team::CT);
+        Player& me = human(s);
+        Player* enemy = nullptr;
+        for (auto& q : s.players) {
+            if (q.team != me.team) { enemy = &q; break; }
+        }
+        CHECK(enemy != nullptr);
+        parkEveryoneElse(s, me.id, enemy->id);
+        me.pos = {36.0f, 0.0f, 30.0f};
+        me.yaw = 0.0f;
+        me.pitch = 0.0f;
+        me.activeSlot = WeaponSlot::Knife;
+        me.shootCooldown = 0.0f;
+        me.sprinting = true;
+
+        enemy->pos = {36.0f, 0.0f, 31.6f};
+        enemy->yaw = kPi; // facing us
+        enemy->health = 100.0f;
+        enemy->armor = 100.0f;
+
+        PlayerInput in = idle(me);
+        in.fire = true;
+        in.forward = 1.0f;
+        in.sprint = true;
+        s.events.clear();
+        tickMatch(s, dt, in);
+        CHECK(enemy->alive && enemy->health < 70.0f);
+        bool sawSwing = false, sawImpact = false, sawConfirm = false;
+        for (const SimEvent& ev : s.events) {
+            if (ev.kind == SimEventKind::KnifeSwing && ev.sourceId == me.id && !ev.flag) sawSwing = true;
+            if (ev.kind == SimEventKind::BulletImpact && ev.weapon == WeaponId::Knife && ev.flag && ev.targetId == enemy->id) sawImpact = true;
+            if (ev.kind == SimEventKind::HitConfirm && ev.sourceId == me.id && ev.targetId == enemy->id) sawConfirm = true;
+        }
+        CHECK(sawSwing && sawImpact && sawConfirm);
+    }
+
+    // 3. Heavy stab (right click) kills an armored enemy in one stab.
+    {
+        GameState s = liveMatch(Team::CT);
+        Player& me = human(s);
+        Player* enemy = nullptr;
+        for (auto& q : s.players) {
+            if (q.team != me.team) { enemy = &q; break; }
+        }
+        CHECK(enemy != nullptr);
+        parkEveryoneElse(s, me.id, enemy->id);
+        me.pos = {36.0f, 0.0f, 30.0f};
+        me.yaw = 0.0f;
+        me.pitch = 0.0f;
+        me.activeSlot = WeaponSlot::Knife;
+        me.shootCooldown = 0.0f;
+
+        enemy->pos = {36.0f, 0.0f, 31.7f};
+        enemy->yaw = kPi;
+        enemy->health = 100.0f;
+        enemy->armor = 100.0f;
+
+        PlayerInput in = idle(me);
+        in.altFire = true;
+        s.events.clear();
+        tickMatch(s, dt, in);
+        CHECK(!enemy->alive);
+        bool sawHeavySwing = false, sawKillImpact = false;
+        for (const SimEvent& ev : s.events) {
+            if (ev.kind == SimEventKind::KnifeSwing && ev.sourceId == me.id && ev.flag) sawHeavySwing = true;
+            if (ev.kind == SimEventKind::BulletImpact && ev.weapon == WeaponId::Knife && ev.flag && ev.flag2) sawKillImpact = true;
+        }
+        CHECK(sawHeavySwing && sawKillImpact);
+    }
+
+    // 4. Stabbing a prone enemy at close range connects reliably.
+    {
+        GameState s = liveMatch(Team::CT);
+        Player& me = human(s);
+        Player* enemy = nullptr;
+        for (auto& q : s.players) {
+            if (q.team != me.team) { enemy = &q; break; }
+        }
+        CHECK(enemy != nullptr);
+        parkEveryoneElse(s, me.id, enemy->id);
+        me.pos = {36.0f, 0.0f, 30.0f};
+        me.yaw = 0.0f;
+        me.pitch = -0.65f; // looking down at prone target
+        me.activeSlot = WeaponSlot::Knife;
+        me.shootCooldown = 0.0f;
+
+        enemy->pos = {36.0f, 0.0f, 31.3f};
+        enemy->yaw = kPi;
+        enemy->prone = true;
+        enemy->isProne = true;
+        enemy->health = 100.0f;
+        enemy->armor = 0.0f;
+
+        PlayerInput in = idle(me);
+        in.altFire = true;
+        tickMatch(s, dt, in);
+        CHECK(!enemy->alive);
+    }
+}
+
 int main(int argc, char** argv) {
     struct Test {
         const char* name;
@@ -6037,6 +6164,8 @@ int main(int argc, char** argv) {
         {"keybindings: defaults, mouse/keyboard rebind, conflict swap, reserved rejection, reset", testKeybindings},
         {"movement, prone sniping & sniper reload: faster sprint, scoped strafe, prone stance/hitbox/recoil, fast sniper reload",
          testMovementProneAndSniper},
+        {"knife model & stab damage: updated combat knife glTF, slash/stab hit detection, prone stab, impact feedback",
+         testKnifeModelAndStabDamage},
     };
 
     for (const auto& t : tests) {

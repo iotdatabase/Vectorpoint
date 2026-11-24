@@ -1,464 +1,173 @@
 {
-	"asset":{
-		"generator":"Khronos glTF Blender I/O v5.3.43",
-		"version":"2.0"
-	},
-	"scene":0,
-	"scenes":[
-		{
-			"name":"Scene",
-			"nodes":[
-				0,
-				1
-			]
-		}
-	],
-	"nodes":[
-		{
-			"mesh":0,
-			"name":"knife_tac"
-		},
-		{
-			"name":"weapon_hand_r"
-		}
-	],
-	"materials":[
-		{
-			"doubleSided":true,
-			"extras":{
-				"finish":true
-			},
-			"name":"knife_tac_grip",
-			"pbrMetallicRoughness":{
-				"baseColorFactor":[
-					0.10999999940395355,
-					0.12999999523162842,
-					0.10000000149011612,
-					1
-				],
-				"metallicFactor":0.07999999821186066,
-				"roughnessFactor":0.7799999713897705
-			}
-		},
-		{
-			"doubleSided":true,
-			"extras":{
-				"finish":false
-			},
-			"name":"knife_tac_bolt",
-			"pbrMetallicRoughness":{
-				"baseColorFactor":[
-					0.550000011920929,
-					0.5600000023841858,
-					0.5799999833106995,
-					1
-				],
-				"metallicFactor":0.8999999761581421,
-				"roughnessFactor":0.25
-			}
-		},
-		{
-			"doubleSided":true,
-			"extras":{
-				"finish":true
-			},
-			"name":"knife_tac_guard",
-			"pbrMetallicRoughness":{
-				"baseColorFactor":[
-					0.10000000149011612,
-					0.10499999672174454,
-					0.10999999940395355,
-					1
-				],
-				"metallicFactor":0.75,
-				"roughnessFactor":0.41999998688697815
-			}
-		},
-		{
-			"doubleSided":true,
-			"extras":{
-				"finish":true
-			},
-			"name":"knife_tac_blade",
-			"pbrMetallicRoughness":{
-				"baseColorFactor":[
-					0.1599999964237213,
-					0.17000000178813934,
-					0.1899999976158142,
-					1
-				],
-				"metallicFactor":0.8799999952316284,
-				"roughnessFactor":0.2800000011920929
-			}
-		},
-		{
-			"doubleSided":true,
-			"extras":{
-				"finish":false
-			},
-			"name":"knife_tac_edge",
-			"pbrMetallicRoughness":{
-				"baseColorFactor":[
-					0.7599999904632568,
-					0.7799999713897705,
-					0.8199999928474426,
-					1
-				],
-				"metallicFactor":0.9599999785423279,
-				"roughnessFactor":0.14000000059604645
-			}
-		}
-	],
-	"meshes":[
-		{
-			"name":"handle_core",
-			"primitives":[
-				{
-					"attributes":{
-						"POSITION":0,
-						"NORMAL":1,
-						"TEXCOORD_0":2
-					},
-					"indices":3,
-					"material":0
-				},
-				{
-					"attributes":{
-						"POSITION":4,
-						"NORMAL":5,
-						"TEXCOORD_0":6
-					},
-					"indices":7,
-					"material":1
-				},
-				{
-					"attributes":{
-						"POSITION":8,
-						"NORMAL":9,
-						"TEXCOORD_0":10
-					},
-					"indices":11,
-					"material":2
-				},
-				{
-					"attributes":{
-						"POSITION":12,
-						"NORMAL":13,
-						"TEXCOORD_0":14
-					},
-					"indices":15,
-					"material":3
-				},
-				{
-					"attributes":{
-						"POSITION":16,
-						"NORMAL":17,
-						"TEXCOORD_0":18
-					},
-					"indices":19,
-					"material":4
-				}
-			]
-		}
-	],
-	"accessors":[
-		{
-			"bufferView":0,
-			"componentType":5126,
-			"count":576,
-			"max":[
-				0.011250000447034836,
-				0.014499999582767487,
-				0.05400000140070915
-			],
-			"min":[
-				-0.011250000447034836,
-				-0.014499999582767487,
-				-0.06400000303983688
-			],
-			"type":"VEC3"
-		},
-		{
-			"bufferView":1,
-			"componentType":5126,
-			"count":576,
-			"type":"VEC3"
-		},
-		{
-			"bufferView":2,
-			"componentType":5126,
-			"count":576,
-			"type":"VEC2"
-		},
-		{
-			"bufferView":3,
-			"componentType":5123,
-			"count":1080,
-			"type":"SCALAR"
-		},
-		{
-			"bufferView":4,
-			"componentType":5126,
-			"count":192,
-			"max":[
-				0.011749999597668648,
-				0.0032500000670552254,
-				0.029249999672174454
-			],
-			"min":[
-				-0.011749999597668648,
-				-0.0032500000670552254,
-				-0.03924999758601189
-			],
-			"type":"VEC3"
-		},
-		{
-			"bufferView":5,
-			"componentType":5126,
-			"count":192,
-			"type":"VEC3"
-		},
-		{
-			"bufferView":6,
-			"componentType":5126,
-			"count":192,
-			"type":"VEC2"
-		},
-		{
-			"bufferView":7,
-			"componentType":5123,
-			"count":360,
-			"type":"SCALAR"
-		},
-		{
-			"bufferView":8,
-			"componentType":5126,
-			"count":768,
-			"max":[
-				0.010999999940395355,
-				0.024000000208616257,
-				0.10324999690055847
-			],
-			"min":[
-				-0.010999999940395355,
-				-0.02800000086426735,
-				-0.07899999618530273
-			],
-			"type":"VEC3"
-		},
-		{
-			"bufferView":9,
-			"componentType":5126,
-			"count":768,
-			"type":"VEC3"
-		},
-		{
-			"bufferView":10,
-			"componentType":5126,
-			"count":768,
-			"type":"VEC2"
-		},
-		{
-			"bufferView":11,
-			"componentType":5123,
-			"count":1440,
-			"type":"SCALAR"
-		},
-		{
-			"bufferView":12,
-			"componentType":5126,
-			"count":56,
-			"max":[
-				0.0036800000816583633,
-				0.01549999974668026,
-				0.23800000548362732
-			],
-			"min":[
-				-0.0036800000816583633,
-				-0.01549999974668026,
-				0.06199999898672104
-			],
-			"type":"VEC3"
-		},
-		{
-			"bufferView":13,
-			"componentType":5126,
-			"count":56,
-			"type":"VEC3"
-		},
-		{
-			"bufferView":14,
-			"componentType":5126,
-			"count":56,
-			"type":"VEC2"
-		},
-		{
-			"bufferView":15,
-			"componentType":5123,
-			"count":90,
-			"type":"SCALAR"
-		},
-		{
-			"bufferView":16,
-			"componentType":5126,
-			"count":28,
-			"max":[
-				0.0036800000816583633,
-				0.003000000026077032,
-				0.23800000548362732
-			],
-			"min":[
-				-0.0036800000816583633,
-				-0.01549999974668026,
-				0.06199999898672104
-			],
-			"type":"VEC3"
-		},
-		{
-			"bufferView":17,
-			"componentType":5126,
-			"count":28,
-			"type":"VEC3"
-		},
-		{
-			"bufferView":18,
-			"componentType":5126,
-			"count":28,
-			"type":"VEC2"
-		},
-		{
-			"bufferView":19,
-			"componentType":5123,
-			"count":42,
-			"type":"SCALAR"
-		}
-	],
-	"bufferViews":[
-		{
-			"buffer":0,
-			"byteLength":6912,
-			"byteOffset":0,
-			"target":34962
-		},
-		{
-			"buffer":0,
-			"byteLength":6912,
-			"byteOffset":6912,
-			"target":34962
-		},
-		{
-			"buffer":0,
-			"byteLength":4608,
-			"byteOffset":13824,
-			"target":34962
-		},
-		{
-			"buffer":0,
-			"byteLength":2160,
-			"byteOffset":18432,
-			"target":34963
-		},
-		{
-			"buffer":0,
-			"byteLength":2304,
-			"byteOffset":20592,
-			"target":34962
-		},
-		{
-			"buffer":0,
-			"byteLength":2304,
-			"byteOffset":22896,
-			"target":34962
-		},
-		{
-			"buffer":0,
-			"byteLength":1536,
-			"byteOffset":25200,
-			"target":34962
-		},
-		{
-			"buffer":0,
-			"byteLength":720,
-			"byteOffset":26736,
-			"target":34963
-		},
-		{
-			"buffer":0,
-			"byteLength":9216,
-			"byteOffset":27456,
-			"target":34962
-		},
-		{
-			"buffer":0,
-			"byteLength":9216,
-			"byteOffset":36672,
-			"target":34962
-		},
-		{
-			"buffer":0,
-			"byteLength":6144,
-			"byteOffset":45888,
-			"target":34962
-		},
-		{
-			"buffer":0,
-			"byteLength":2880,
-			"byteOffset":52032,
-			"target":34963
-		},
-		{
-			"buffer":0,
-			"byteLength":672,
-			"byteOffset":54912,
-			"target":34962
-		},
-		{
-			"buffer":0,
-			"byteLength":672,
-			"byteOffset":55584,
-			"target":34962
-		},
-		{
-			"buffer":0,
-			"byteLength":448,
-			"byteOffset":56256,
-			"target":34962
-		},
-		{
-			"buffer":0,
-			"byteLength":180,
-			"byteOffset":56704,
-			"target":34963
-		},
-		{
-			"buffer":0,
-			"byteLength":336,
-			"byteOffset":56884,
-			"target":34962
-		},
-		{
-			"buffer":0,
-			"byteLength":336,
-			"byteOffset":57220,
-			"target":34962
-		},
-		{
-			"buffer":0,
-			"byteLength":224,
-			"byteOffset":57556,
-			"target":34962
-		},
-		{
-			"buffer":0,
-			"byteLength":84,
-			"byteOffset":57780,
-			"target":34963
-		}
-	],
-	"buffers":[
-		{
-			"byteLength":57864,
-			"uri":"knife_tac.bin"
-		}
-	]
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint knife_animated converter"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "name": "Scene",
+   "nodes": [
+    0,
+    1
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "knife_tac",
+   "mesh": 0
+  },
+  {
+   "name": "weapon_hand_r",
+   "translation": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "knife_combat",
+   "doubleSided": false,
+   "extras": {
+    "finish": false
+   },
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 1.0,
+    "roughnessFactor": 1.0,
+    "metallicRoughnessTexture": {
+     "index": 2
+    }
+   },
+   "normalTexture": {
+    "index": 1
+   },
+   "occlusionTexture": {
+    "index": 2
+   }
+  }
+ ],
+ "textures": [
+  {
+   "sampler": 0,
+   "source": 0
+  },
+  {
+   "sampler": 0,
+   "source": 1
+  },
+  {
+   "sampler": 0,
+   "source": 2
+  }
+ ],
+ "images": [
+  {
+   "uri": "knife_tac_albedo.png"
+  },
+  {
+   "uri": "knife_tac_n.png"
+  },
+  {
+   "uri": "knife_tac_orm.png"
+  }
+ ],
+ "samplers": [
+  {
+   "magFilter": 9729,
+   "minFilter": 9987,
+   "wrapS": 10497,
+   "wrapT": 10497
+  }
+ ],
+ "meshes": [
+  {
+   "name": "knife_combat",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0,
+     "mode": 4
+    }
+   ]
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 2399,
+   "type": "VEC3",
+   "min": [
+    -0.017439,
+    -0.045008,
+    -0.06585
+   ],
+   "max": [
+    0.017439,
+    0.03836,
+    0.261108
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 2399,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 2399,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5123,
+   "count": 8538,
+   "type": "SCALAR"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 28788,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 28788,
+   "byteLength": 28788,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 57576,
+   "byteLength": 19192,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 76768,
+   "byteLength": 17076,
+   "target": 34963
+  }
+ ],
+ "buffers": [
+  {
+   "uri": "knife_tac.bin",
+   "byteLength": 93844
+  }
+ ]
 }

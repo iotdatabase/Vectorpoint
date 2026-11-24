@@ -1590,34 +1590,138 @@ static void fireKnife(GameState& state, Player& p, bool heavy) {
     const GameMap& map = getGameMap();
     Vec3 eye = playerEyePos(p);
     Vec3 fwd = anglesToDir(p.yaw, p.pitch);
-    float range = heavy ? 1.85f : 2.10f;
-
-    Player* best = nullptr;
-    float bestDist = 1e9f;
-    for (auto& other : state.players) {
-        if (!other.alive || other.id == p.id || other.team == p.team) continue;
-        Vec3 chest = playerChestPos(other);
-        Vec3 d = chest - eye;
-        float dist = length(d);
-        if (dist > range || dist < 0.01f) continue;
-        if (dot(d / dist, fwd) < 0.68f) continue;
-        if (wallBetween(map, eye, chest)) continue;
-        if (dist < bestDist) {
-            bestDist = dist;
-            best = &other;
-        }
-    }
+    float range = heavy ? 2.25f : 2.35f;
 
     SimEvent sw{SimEventKind::KnifeSwing};
     sw.sourceId = p.id;
     sw.flag = heavy;
     state.events.push_back(sw);
 
-    if (!best) return;
-    float facing = std::sin(best->yaw) * std::sin(p.yaw) + std::cos(best->yaw) * std::cos(p.yaw);
-    bool backstab = (facing > 0.42f);
-    float dmg = heavy ? (backstab ? 180.0f : 65.0f) : (backstab ? 90.0f : 40.0f);
-    applyPlayerDamage(state, &p, *best, dmg, WeaponId::Knife, false, false);
+    // Build enemy-only hitboxes so nearby teammates never absorb a close-range knife thrust.
+    std::vector<PlayerHitbox> hbs = gatherHitboxes(state, &p);
+    hbs.erase(std::remove_if(hbs.begin(), hbs.end(),
+                             [&](const PlayerHitbox& hb) { return hb.id == p.id || hb.team == p.team || !hb.alive; }),
+              hbs.end());
+
+    Player* best = nullptr;
+    Vec3 hitPos{};
+    Vec3 hitNormal = fwd * -1.0f;
+    int hitGroup = HitChest;
+    bool headshot = false;
+
+    // Pass 1: exact center raycast against enemy hitboxes (catches head, torso, legs, crouched, prone, and dogs).
+    RayHit rh = raycastWorld(map, eye, fwd, range, hbs, p.id, nullptr, true);
+    int stationHit = -1;
+    float stationT = range;
+    Vec3 stationN = fwd * -1.0f;
+    if (state.mode == GameMode::Strike && p.team == Team::T) {
+        stationHit = strikeRayStation(state, eye, fwd, rh.hit ? rh.t : range, stationT, stationN);
+    }
+
+    if (stationHit < 0 && rh.hit && rh.hitPlayer) {
+        Player* victim = findPlayer(state, rh.playerId);
+        if (victim && victim->alive && victim->team != p.team) {
+            best = victim;
+            hitPos = rh.point;
+            hitNormal = rh.normal;
+            hitGroup = rh.hitGroup;
+            headshot = rh.headshot;
+        }
+    }
+
+    // Pass 2: forgiving close-quarters melee sweep cone across each enemy's body (standing, crouched, prone, dog).
+    if (!best) {
+        float bestDist = 1e9f;
+        for (auto& other : state.players) {
+            if (!other.alive || other.id == p.id || other.team == p.team) continue;
+            Vec3 pts[3];
+            int nPts = 0;
+            if (other.dog) {
+                pts[nPts++] = playerChestPos(other);
+                pts[nPts++] = other.pos + Vec3{0.0f, 0.30f, 0.0f};
+            } else if (other.prone) {
+                const float sy = std::sin(other.yaw), cy = std::cos(other.yaw);
+                pts[nPts++] = playerChestPos(other);
+                pts[nPts++] = other.pos + Vec3{sy * 0.50f, 0.24f, cy * 0.50f};
+                pts[nPts++] = other.pos - Vec3{sy * 0.45f, -0.22f, cy * 0.45f};
+            } else {
+                float h = playerHullHeight(other);
+                pts[nPts++] = playerChestPos(other);
+                pts[nPts++] = other.pos + Vec3{0.0f, h - 0.14f, 0.0f};
+                pts[nPts++] = other.pos + Vec3{0.0f, h * 0.42f, 0.0f};
+            }
+            for (int k = 0; k < nPts; ++k) {
+                Vec3 d = pts[k] - eye;
+                float dist = length(d);
+                if (dist > range || dist < 0.001f) continue;
+                float align = dot(d / dist, fwd);
+                float minAlign = (dist < 0.80f) ? 0.25f : 0.50f;
+                if (align < minAlign) continue;
+                if (wallBetween(map, eye, pts[k])) continue;
+                if (dist < bestDist) {
+                    bestDist = dist;
+                    best = &other;
+                    hitPos = pts[k];
+                    hitNormal = (eye - pts[k]) / dist;
+                    headshot = (!other.dog && !other.prone && k == 1 && align >= 0.90f);
+                    hitGroup = headshot ? HitHead : HitChest;
+                }
+            }
+        }
+    }
+
+    if (best) {
+        float facing = std::sin(best->yaw) * std::sin(p.yaw) + std::cos(best->yaw) * std::cos(p.yaw);
+        bool backstab = !best->dog && (facing > 0.35f);
+        float dmg = heavy ? (backstab ? 220.0f : 120.0f) : (backstab ? 115.0f : (headshot ? 75.0f : 55.0f));
+        float hlen = std::hypot(fwd.x, fwd.z);
+        if (hlen > 1e-4f && !best->dog) {
+            float push = heavy ? 1.35f : 0.65f;
+            best->vel.x += (fwd.x / hlen) * push;
+            best->vel.z += (fwd.z / hlen) * push;
+        }
+        applyPlayerDamage(state, &p, *best, dmg, WeaponId::Knife, headshot, false, hitGroup);
+
+        SimEvent imp{SimEventKind::BulletImpact};
+        imp.pos = hitPos;
+        imp.endPos = hitNormal;
+        imp.dir = fwd;
+        imp.sourceId = p.id;
+        imp.targetId = best->id;
+        imp.weapon = WeaponId::Knife;
+        imp.flag = true;
+        imp.flag2 = !best->alive;
+        imp.group = static_cast<uint8_t>(hitGroup);
+        imp.scalar = heavy ? 1.8f : 1.0f;
+        state.events.push_back(imp);
+        return;
+    }
+
+    if (stationHit >= 0 && p.team == Team::T) {
+        SimEvent imp{SimEventKind::BulletImpact};
+        imp.pos = eye + fwd * stationT;
+        imp.endPos = stationN;
+        imp.dir = fwd;
+        imp.sourceId = p.id;
+        imp.weapon = WeaponId::Knife;
+        imp.flag = false;
+        imp.mat = static_cast<uint8_t>(SurfaceMat::MetalDoor);
+        state.events.push_back(imp);
+        strikeDamageStation(state, stationHit, heavy ? 85.0f : 45.0f, &p);
+        return;
+    }
+
+    if (rh.hit && !rh.hitPlayer) {
+        SimEvent imp{SimEventKind::BulletImpact};
+        imp.pos = rh.point;
+        imp.endPos = rh.normal;
+        imp.dir = fwd;
+        imp.sourceId = p.id;
+        imp.weapon = WeaponId::Knife;
+        imp.flag = false;
+        imp.mat = static_cast<uint8_t>(rh.mat);
+        state.events.push_back(imp);
+    }
 }
 
 static void throwGrenade(GameState& state, Player& p, bool underhand) {
@@ -3618,8 +3722,8 @@ void tickMatch(GameState& state, float dt, const PlayerInput& humanInput, const 
                 p.aimHoldArmed = p.scopeLevel == 0;
                 p.aimHoldTime = 0.0f;
                 p.scopeLevel = p.scopeLevel > 0 ? 0 : 1;
-            } else if (wid == WeaponId::Knife && p.shootCooldown <= 0.0f) {
-                p.shootCooldown = 0.72f;
+            } else if (wid == WeaponId::Knife && p.shootCooldown <= 0.0f && !p.mantling) {
+                p.shootCooldown = 0.68f;
                 fireKnife(state, p, true);
             } else if (isGrenadeWeapon(wid) && p.shootCooldown <= 0.0f) {
                 p.shootCooldown = 0.45f;
@@ -3647,7 +3751,8 @@ void tickMatch(GameState& state, float dt, const PlayerInput& humanInput, const 
             p.fireLatch = false;
             continue;
         }
-        if (p.sprinting || p.sprintRecover > 0.0f || p.mantling) continue; // the gun is down (the press waits until it is up)
+        if (p.mantling) continue;
+        if (wid != WeaponId::Knife && (p.sprinting || p.sprintRecover > 0.0f)) continue; // the gun is down (the press waits until it is up)
         if (!spec.automatic && p.fireLatch) continue;
         if (p.shootCooldown > 0.0f) continue;
 

@@ -570,7 +570,7 @@ void Renderer::onSimEvents(const GameState& state, int viewerId) {
                 // Sandbags bulge in front of and behind their stand-in: a flat hole would float or hide, so they
                 // only puff sand.
                 const MapProp* hitProp = ev.flag ? nullptr : propAt(ev.pos);
-                if (!ev.flag && !(hitProp && hitProp->type == PropType::Sandbags)) {
+                if (!ev.flag && ev.weapon != WeaponId::Knife && !(hitProp && hitProp->type == PropType::Sandbags)) {
                     // Bullet hole: a dark crater with a dirty smudge of broken surface around it.
                     Particle hole;
                     hole.decal = true;
@@ -627,7 +627,10 @@ void Renderer::onSimEvents(const GameState& state, int viewerId) {
             break;
         }
         case SimEventKind::KnifeSwing:
-            if (viewer && ev.sourceId == viewer->id) knifeSwing_ = 0.35f;
+            if (viewer && ev.sourceId == viewer->id) {
+                knifeSwing_ = ev.flag ? 0.42f : 0.32f;
+                knifeHeavy_ = ev.flag;
+            }
             break;
         case SimEventKind::GrenadeThrow:
             if (viewer && ev.sourceId == viewer->id) throwAnim_ = 0.45f;
@@ -4354,12 +4357,27 @@ void Renderer::drawViewmodel(const Player& p, const FrameParams& fp, float yaw, 
         rotZ += 0.16f * mt;
     }
     if (knifeSwing_ > 0.0f) {
-        float ph = 1.0f - knifeSwing_ / 0.35f;
-        float a = std::sin(ph * kPi);
-        rotY -= 1.3f * a;
-        rotX -= 0.4f * a;
-        hand.x -= 0.10f * a;
-        hand.z += 0.08f * a;
+        if (knifeHeavy_) {
+            // Heavy right-click combat stab: crisp pull-back then fast forward lunge/thrust.
+            float ph = clampf(1.0f - knifeSwing_ / 0.42f, 0.0f, 1.0f);
+            float thrust = ph < 0.22f ? -0.35f * std::sin((ph / 0.22f) * kPi)
+                                      : std::sin(clampf((ph - 0.18f) / 0.82f, 0.0f, 1.0f) * kPi);
+            hand.z += 0.21f * thrust;
+            hand.x -= 0.065f * thrust;
+            hand.y += 0.025f * thrust;
+            rotX -= 0.22f * thrust;
+            rotY -= 0.32f * thrust;
+            rotZ += 0.42f * thrust;
+        } else {
+            // Quick left-click diagonal slash across the screen.
+            float ph = clampf(1.0f - knifeSwing_ / 0.32f, 0.0f, 1.0f);
+            float a = std::sin(ph * kPi);
+            rotY -= 1.35f * a;
+            rotX -= 0.38f * a;
+            rotZ += 0.52f * a;
+            hand.x -= 0.13f * a;
+            hand.z += 0.10f * a;
+        }
     }
     if (throwAnim_ > 0.0f) {
         float ph = 1.0f - throwAnim_ / 0.45f;

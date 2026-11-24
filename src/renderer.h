@@ -1102,6 +1102,7 @@ private:
     WeaponId lastViewWeapon_ = WeaponId::None;
     int lastViewerId_ = -1;
     float knifeSwing_ = 0.0f;
+    bool knifeHeavy_ = false;
     float throwAnim_ = 0.0f;
     float specYaw_ = 0.0f;
     float specPitch_ = 0.0f;
