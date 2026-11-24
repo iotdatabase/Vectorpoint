@@ -1,0 +1,248 @@
+#pragma once
+// In-game level editor: fly camera, brush tools (walls, boxes, floors, stairs, ramps, rooms), spawns and
+// bombsites, lights, props (drums, pallet stacks, sandbag walls), selection with move / resize / rotate / duplicate,
+// undo, save / load and test play.
+#include "level.h"
+#include <string>
+#include <vector>
+
+namespace us {
+
+// Wall..Rail are dragged out on the floor; Door and Window click a wall; SpawnT..Light place points; Prop places props.
+enum class EdTool : uint8_t {
+    Select, Wall, Box, Floor, Stairs, Ramp, Room, Cylinder, Tunnel, Road, Rail, Door, Window, SpawnT, SpawnCT, SiteA, SiteB, Light, Sound, Prop,
+    Count
+};
+
+// The Road tool's pieces: asphalt, a raised sidewalk each side, white edge lines and a dashed yellow centre line, from s0
+// to s1 along x (or z), centred on c across, standing on y0.
+std::vector<Brush> roadBrushes(bool alongX, float s0, float s1, float c, float y0);
+// Lays a new road's pieces where they meet roads already in `brushes` (same height): one asphalt surface through the
+// crossing (no doubled surfaces flickering), each road's sidewalks and painted lines cut where the other's asphalt runs,
+// and a corner's sidewalk kept once. Works for crossings and T-junctions. Changes both lists.
+void joinRoads(std::vector<Brush>& brushes, std::vector<Brush>& road);
+
+enum class EdSelKind : uint8_t { None, Brush, SpawnT, SpawnCT, Site, Light, Prop, Sound };
+
+struct EdSel {
+    EdSelKind kind = EdSelKind::None;
+    int index = -1;
+    bool operator==(const EdSel& o) const { return kind == o.kind && index == o.index; }
+    bool valid() const { return kind != EdSelKind::None && index >= 0; }
+};
+
+// Property rows edited with -/+ buttons in the side panel.
+// PropVariant / PropCount / PropLength edit the selected prop, or the Prop tool's next prop when none is selected.
+enum class EdProp : int {
+    PosX, PosY, PosZ, SizeX, SizeY, SizeZ, Yaw, Radius, LevelW, LevelD, ToolHeight, Intensity, Range, LightColor,
+    PropVariant, // drum paint, pallet weathering
+    PropCount,   // pallets in the stack, sandbag courses
+    PropLength,  // sandbag wall length
+    SoundKind,   // a sound emitter's loop (traffic, birds, wind, train, hum)
+    Count
+};
+
+const char* toolName(EdTool t);
+char toolKey(EdTool t); // its number key, or 0
+const char* toolHint(EdTool t);
+
+// Preset viewport cameras for fast AAA architectural editing (smoothly animated on switch).
+enum class EdCamPreset : uint8_t { Free3D, TopFloor, Wall34, ElevNorth, ElevEast, EyeLevel, Focus, Count };
+const char* camPresetName(EdCamPreset p);
+
+class LevelEditor {
+public:
+    LevelEditor();
+
+    // ---- level / files
+    void newLevel();
+    void openLevel(const LevelEntry& e);
+    bool save();
+    void setLevel(const LevelData& level, const std::string& path);
+    const LevelData& level() const { return level_; }
+    const std::string& path() const { return path_; }
+    bool dirty() const { return dirty_; }
+    // Set when the runtime map / world mesh should be rebuilt from level(); the app clears it.
+    bool worldDirty = true;
+
+    // ---- per-frame update: camera fly from held keys, hover under the mouse
+    struct Keys {
+        bool fwd = false, back = false, left = false, right = false, up = false, down = false, fast = false;
+    };
+    void update(float dt, const Keys& keys, float mouseX, float mouseY, int viewW, int viewH);
+    void look(float dx, float dy);
+    void wheel(int steps);
+
+    // ---- mouse in the 3D view (UI clicks are handled by the app before these)
+    void mouseDown(float x, float y, bool shift, bool ctrl);
+    void mouseMove(float x, float y);
+    void mouseUp(float x, float y);
+    bool dragging() const { return drag_ != Drag::None; }
+
+    // ---- keyboard; returns true when the editor consumed the key
+    bool keyPress(int vk, bool ctrl, bool shift);
+    void charInput(wchar_t c);
+
+    // ---- panel actions
+    void setTool(EdTool t);
+    void setMaterial(SurfaceMat m);
+    void setKind(BoxKind k);
+    void adjust(EdProp p, int sign);
+    void rotateSelection();
+    void deleteSelection();
+    void duplicateSelection();
+    void cycleGround();
+    void undo();
+    void redo();
+    void beginRename();
+    void cycleGrid(int dir);
+    // Viewport camera presets & working floor level (storey plane for easy multi-storey floor/wall building).
+    void setCamPreset(EdCamPreset preset);
+    EdCamPreset camPreset() const { return camPreset_; }
+    float workY() const { return workY_; }
+    int floorLevel() const { return static_cast<int>(std::lround(workY_ / 3.5f)) + 1; }
+    void stepWorkFloor(int delta);
+    void setWorkY(float y);
+    float wallThickness() const { return wallThick_; }
+    void setWallThickness(float t);
+    void setToolHeightPreset(float h);
+    // Prop tool: which prop the next click places; with a prop selected, it also changes that prop's type.
+    void setPropType(PropType t);
+    // Objects (PropType::Model): the browser's category tab and page, and the object the next click places (with an
+    // object selected, it swaps that one).
+    void setObjectCategory(int c);
+    void pageObjects(int dir);
+    void setPropModel(int catalogIndex);
+    int objectCategory() const { return objCategory_; }
+    int objectPage() const { return objPage_; }
+
+    // ---- new map dialog: size (0 small, 1 medium, 2 large), storeys (1 or 2), a town or empty ground
+    bool newDialog = false;
+    int newSize = 1, newStoreys = 2, newKind = 0;
+    void showNewDialog();
+    void createNewLevel();
+
+    // ---- open dialog
+    bool openDialog = false;
+    std::vector<LevelEntry> openList;
+    void showOpenDialog();
+
+    // ---- state for drawing
+    Vec3 camPos{0, 12, -6};
+    float camYaw = 0.0f, camPitch = -0.6f;
+    float fovY = 1.15f; // vertical field of view, radians
+    EdTool tool() const { return tool_; }
+    SurfaceMat material() const { return mat_; }
+    float grid() const { return grid_; }
+    EdSel selection() const { return sel_; }
+    EdSel hover() const { return hover_; }
+    bool cursorValid() const { return cursorValid_; }
+    Vec3 cursor() const { return cursor_; }           // snapped point under the mouse
+    float toolHeight() const;
+    // Brushes the current drag would create, or the moved selection while dragging it.
+    std::vector<Brush> previewBrushes() const;
+    // A spawn / site being placed or moved, for the ghost marker.
+    bool previewPoint(EdSelKind& kind, Vec3& p) const;
+    // The prop the Prop tool would place under the mouse, or the prop being dragged to a new spot.
+    bool previewProp(MapProp& out) const;
+    PropType propType() const { return propType_; }
+    const MapProp& propTemplate() const { return propTpl_[static_cast<int>(propType_)]; }
+    bool renaming() const { return renaming_; }
+    const std::string& renameText() const { return renameBuf_; }
+    const std::string& status() const { return status_; }
+    float statusAge() const { return statusAge_; }
+    std::vector<std::string> issues() const { return validateLevel(level_); }
+    bool exitArmed = false;  // first EXIT click with unsaved changes only warns
+    bool bakedPreview = false; // show baked lighting in the editor (re-bakes after each change) instead of flat light
+    void toggleLightingPreview();
+    // A level drawn from a model (the backrooms): show the model as it looks in play, its boxes outlined over it
+    // (true), or only the boxes, solid (false). Levels without a model always show their boxes.
+    bool showModel = true;
+    void toggleModelView();
+    void flash(const std::string& msg);
+
+    // Bounds of a selectable thing (brush AABB, or a box around a spawn / site marker).
+    bool selectionBounds(const EdSel& s, Vec3& mn, Vec3& mx) const;
+    Vec3 forwardDir() const;
+    Vec3 rightDir() const;
+    Vec3 upDir() const;
+
+private:
+    enum class Drag { None, Place, Move, MovePoint, MoveProp };
+
+    void pushUndo();
+    void modified();
+    bool screenRay(float x, float y, Vec3& o, Vec3& d) const;
+    EdSel pick(const Vec3& o, const Vec3& d, float& t, Vec3& normal, EdSel skip = {}) const;
+    // Where a prop goes for the mouse at (x, y): on the floor or a top surface, or flush against the side of a wall,
+    // crate or prop (turned to run along it), then pushed clear of anything it would cut into. skip = the prop being
+    // moved (index into level_.props), or -1.
+    bool propAt(float x, float y, const MapProp& base, int skip, MapProp& out) const;
+    void settleProp(MapProp& p, int skip) const;
+    uint32_t newSeed();
+    bool surfacePoint(float x, float y, Vec3& p, float planeY = -1.0f) const;
+    float snap(float v) const;
+    Vec3 snapXZ(Vec3 p) const;
+    std::vector<Brush> brushesFromDrag(Vec3 a, Vec3 b) const;
+    Vec3 pointOf(const EdSel& s) const;
+    void setPointOf(const EdSel& s, const Vec3& p);
+    void placePoint(EdTool t, Vec3 p);
+    RiseDir awayFromCamera() const;
+
+    LevelData level_;
+    std::string path_;
+    bool dirty_ = false;
+    std::vector<LevelData> undo_, redo_;
+
+    EdTool tool_ = EdTool::Select;
+    SurfaceMat mat_ = SurfaceMat::DevOrange;
+    float grid_ = 0.5f;
+    float wallHeight_ = 3.0f, wallThick_ = 0.3f, boxSize_ = 1.2f, floorThick_ = 0.25f, stairsRise_ = 2.0f, rampRise_ = 1.0f, roomHeight_ = 3.2f;
+    float pillarHeight_ = 3.0f, tunnelHeight_ = 3.5f;
+    // Preset camera & smooth transition state + active working floor elevation.
+    EdCamPreset camPreset_ = EdCamPreset::Free3D;
+    bool camGliding_ = false;
+    float camGlideT_ = 0.0f;
+    Vec3 camFromPos_{}, camToPos_{};
+    float camFromYaw_ = 0.0f, camToYaw_ = 0.0f;
+    float camFromPitch_ = 0.0f, camToPitch_ = 0.0f;
+    float workY_ = 0.0f;
+    // Cuts a doorway (with a door) or a window into the wall brush under the mouse; false when there is no wall there.
+    bool cutOpening(float x, float y, bool door);
+    // The rail track pieces laid along a rail drag (on top of its ballast).
+    std::vector<MapProp> railTrack(Vec3 a, Vec3 b) const;
+    EdSel sel_, hover_;
+    bool cursorValid_ = false;
+    Vec3 cursor_{};
+    int viewW_ = 1, viewH_ = 1;
+    float mouseX_ = 0, mouseY_ = 0;
+
+    Drag drag_ = Drag::None;
+    Vec3 dragA_{}, dragB_{};
+    float dragPlaneY_ = 0.0f;
+    Vec3 grabOffset_{};
+    Brush moveOrig_{};
+    std::vector<int> moveGroup_;          // brushes moved together (a room)
+    std::vector<Brush> moveGroupOrig_;
+    Vec3 moveDelta_{};
+    Vec3 movePointPos_{};
+
+    bool renaming_ = false;
+    std::string renameBuf_;
+    std::string status_;
+    float statusAge_ = 99.0f;
+    int nextGroup_ = 1;
+
+    PropType propType_ = PropType::Drum;
+    MapProp propTpl_[5];                  // the next prop of each type (paint, stack height, wall length, object...)
+    int objCategory_ = 0, objPage_ = 0;
+    AmbientKind soundKind_ = AmbientKind::Birds; // the Sound tool's next emitter
+    bool ghostValid_ = false;
+    MapProp ghost_{};
+    MapProp moveProp_{};
+    bool moveStarted_ = false;            // a click on a prop only selects it until the mouse really moves
+    float pressX_ = 0.0f, pressY_ = 0.0f;
+    uint32_t seedCounter_ = 1;
+};
+
+} // namespace us

@@ -1,0 +1,34 @@
+# Build output (compiler objects only at the top level: the soldiers' .obj files are models)
+build/
+*.exe
+/*.obj
+*.pdb
+*.ilk
+
+# Made by the game: the light bake cache (rebuilt on first launch). The player's choices it writes (settings.txt,
+# operators.txt, characters.txt) and the wrap pictures (wraps/) are kept in the repository since 2026-11-20.
+levels/cache/
+
+# Counter-Strike (Valve) models were removed from the project on 2026-11-18. Never add any back.
+
+# Third-party weapon pack with no licence file (unused by the game)
+models/FBX/
+
+# MakeHuman / MPFB source packs (651 MB, CC0, re-downloadable - see humans/CREDITS.txt). humans/human.bin is kept.
+humans/source/
+
+# tools/wpnbuild.cpp --grid side views
+models/weapons/models/*_side.png
+# tools/mapbuild.cpp --plan: the floor plan it measured
+models/maps/*/game/_plan.png
+
+# Python caches
+__pycache__/
+*.pyc
+
+# The Humanoids' Patrol Bot: its ASCII FBX is over GitHub's 100 MB limit, so the repository keeps
+# simple_robot.fbx.gz (tools/charbuild.cpp reads either); converted/ was the old Python tools' OBJ cache, and the
+# Arnold .tx textures duplicate the PNGs.
+models/characters/robots/humanoid_robot/simple_robot.fbx
+models/characters/robots/humanoid_robot/converted/
+models/characters/robots/humanoid_robot/**/*.tx

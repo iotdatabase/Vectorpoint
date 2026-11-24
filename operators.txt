@@ -1,0 +1,3 @@
+# Vectorpoint operators (written by the game's operator screen)
+operator T armor
+operator CT robot4

@@ -1,0 +1,113 @@
+# Vectorpoint characters (written by the game's character screen)
+custom 1
+team T 0
+team CT 1
+
+character Character 1
+body 1.0000 0.6109 0.9648 0.7172 0.5157 0.7569
+ancestry 0.0000 0.0000 0.0408
+skin middleage_asian_female
+eyes brownlight
+eyebrows eyebrow008
+eyelashes eyelashes01
+hair short03
+clothes female_casualsuit01 shoes02
+gear T 1 1 1 0 1
+gear CT 1 1 1 0 1
+shape cheek-volume-decr-incr 0.2672
+shape cheek-bones-decr-incr -0.1840
+shape chin-height-decr-incr -0.2641
+shape chin-prominent-decr-incr -0.1462
+shape chin-cleft-decr-incr -0.0307
+shape ear-lobe-decr-incr 0.4412
+shape ear-trans-backward-forward -0.1143
+shape ear-rot-backward-forward -0.0702
+shape ear-trans-down-up -0.3041
+shape ear-scale-vert-decr-incr 0.3290
+shape ear-flap-decr-incr -0.0096
+shape ear-shape-pointed-triangle 0.0129
+shape eye-height3-decr-incr 0.3179
+shape eye-trans-down-up -0.3019
+shape eye-bag-height-decr-incr 0.0840
+shape eye-epicanthus-in-out 0.0448
+shape eye-bag-in-out -0.2855
+shape eye-corner2-down-up -0.0751
+shape eye-trans-in-out 0.0494
+shape forehead-temple-decr-incr 0.1644
+shape forehead-trans-backward-forward -0.1827
+shape head-angle-in-out -0.2091
+shape head-back-scale-depth-decr-incr -0.3017
+shape mouth-laugh-lines-in-out -0.1066
+shape mouth-angles-down-up 0.0409
+shape mouth-cupidsbow-width-decr-incr 0.2641
+shape mouth-lowerlip-middle-down-up -0.1554
+shape measure-neck-circ-decr-incr 0.2054
+shape measure-neck-height-decr-incr -0.1163
+shape neck-trans-in-out 0.2736
+shape neck-scale-horiz-decr-incr 0.2624
+shape neck-trans-down-up -0.2541
+shape nose-flaring-decr-incr -0.0691
+shape nose-point-width-decr-incr -0.1992
+shape nose-point-down-up -0.1663
+shape nose-width2-decr-incr -0.0367
+shape head-scale-horiz-decr-incr 0.2384
+shape eyebrows-trans-down-up -0.3184
+shape chin-bones-decr-incr -0.2896
+end
+
+character Character 2
+body 0.0034 0.6222 0.6346 0.5645 0.4690 0.6908
+ancestry 1.0000 0.1569 0.0521
+skin middleage_african_female
+eyes brownlight
+eyebrows eyebrow004
+eyelashes eyelashes01
+hair braid01
+clothes female_sportsuit01 shoes05
+gear T 1 1 1 0 1
+gear CT 1 1 1 0 1
+shape cheek-trans-down-up -0.1267
+shape chin-jaw-drop-decr-incr -0.1940
+shape chin-width-decr-incr 0.1011
+shape chin-triangle 0.0541
+shape ear-trans-backward-forward 0.0668
+shape ear-trans-down-up -0.0226
+shape ear-scale-vert-decr-incr -0.2156
+shape eyebrows-angle-down-up 0.4029
+shape eye-corner1-down-up 0.1791
+shape eye-height1-decr-incr -0.1772
+shape eye-push1-in-out 0.2713
+shape eye-eyefold-down-up 0.0212
+shape eye-height3-decr-incr -0.0492
+shape eye-push2-in-out -0.4333
+shape eye-corner2-down-up -0.0075
+shape eye-trans-in-out -0.3730
+shape head-trans-down-up 0.0440
+shape head-invertedtriangular 0.0027
+shape head-oval 0.0854
+shape head-rectangular 0.3387
+shape head-back-scale-depth-decr-incr 0.2740
+shape head-scale-depth-decr-incr -0.1395
+shape head-scale-horiz-decr-incr 0.2266
+shape head-triangular 0.1114
+shape head-square 0.2030
+shape mouth-lowerlip-height-decr-incr 0.2136
+shape mouth-scale-horiz-decr-incr -0.0777
+shape mouth-laugh-lines-in-out -0.0171
+shape mouth-lowerlip-volume-decr-incr 0.1123
+shape mouth-upperlip-ext-down-up -0.0892
+shape mouth-lowerlip-width-decr-incr -0.2887
+shape mouth-lowerlip-ext-down-up 0.0868
+shape mouth-trans-down-up 0.4500
+shape mouth-trans-in-out 0.1070
+shape mouth-philtrum-volume-decr-incr 0.3393
+shape measure-neck-circ-decr-incr -0.4500
+shape measure-neck-height-decr-incr -0.0696
+shape neck-double-decr-incr -0.0404
+shape neck-scale-horiz-decr-incr 0.0955
+shape neck-trans-down-up -0.1304
+shape nose-nostrils-angle-down-up 0.4420
+shape nose-trans-down-up 0.1026
+shape nose-point-down-up 0.0648
+shape nose-width2-decr-incr -0.3197
+end

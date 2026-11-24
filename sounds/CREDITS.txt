@@ -1,0 +1,58 @@
+Sound credits
+=============
+
+Every recording in this folder is CC0 (public domain): free for any use, no credit required. They are
+listed here anyway, so you know where each sound came from. The clips were cut, resampled to 44.1 kHz,
+trimmed, faded and normalised to -1 dB for the game; explosion_he, explosion_c4 and flashbang also have
+the sharp front of a gunshot (from the firearm library) layered over the boom.
+
+Gunshots: shot_*, shot_distant_*
+  The Free Firearm Sound Library ("Prepared SFX Library") by Ben Jaszczak, Brian Nelson, Kevin Heras and
+  Matthew Nanney - https://opengameart.org/content/the-free-firearm-sound-library
+    shot_glock18    Walther PPQ 9mm             shot_mac10   Carl Gustav M45 9mm
+    shot_p250       Bersa .380                  shot_mp9     PPSh 7.62x25
+    shot_deagle     Colt 1911 .45 (pitched down) shot_nova   Benelli Nova 12 gauge
+    shot_galil      Norinco SKS 7.62x39         shot_ak47    AK-47 7.62x39
+    shot_famas      AR-15 5.56 (pitched up)     shot_awp     Mosin Nagant 7.62x54
+    shot_m4a4       AR-15 5.56
+    shot_distant_*  the library's mid-distance takes (PPQ, 1911, M45, AK-47, AR-15, Nova, Mosin Nagant)
+  The USP-S and M4A1-S are silenced; the library has no suppressed recordings, so they keep the
+  synthesized sound.
+
+Reloads
+  reload_magout_pistol, reload_magin_pistol, reload_bolt_pistol (variation 1):
+    "Handgun Reload Sound Effect" by zer0_sol - https://opengameart.org/content/handgun-reload-sound-effect
+  reload_*_pistol (variation 2), reload_magout, reload_magin (1), reload_bolt, pump (2):
+    "Gun reload sounds" by SpringySpringo - https://opengameart.org/content/gun-reload-sounds
+  reload_magin (2, 3), reload_shell (4):
+    "Gun Reload Sound Effects" by BMacZero - https://opengameart.org/content/gun-reload-sound-effects
+  reload_shell (1-3), pump (1):
+    "Shotgun Reload Sound effects" by zer0_sol - https://opengameart.org/content/shotgun-reload-sound-effects
+
+Handling: draw, dryfire, scope_in, scope_out, pickup
+  "Equipment Clicks II" by LFA - https://opengameart.org/content/equipment-clicks-ii
+
+Footsteps
+  step_concrete (1-6, stone), step_dirt (sand): "Fantozzi's Footsteps (Grass/Sand & Stone)" by Fantozzi,
+    submitted by qubodup - https://opengameart.org/content/fantozzis-footsteps-grasssand-stone
+  step_concrete (7-11), step_wood: "Impact Sounds" by Kenney - https://kenney.nl/assets/impact-sounds
+  step_tile: "Footsteps" by GboxMikeFozzy (recorded in a subway) - https://opengameart.org/content/footsteps-0
+
+Impacts and grenades
+  impact_metal (1-3), grenade_bounce: "Metal Impact Sounds" by BMacZero - https://opengameart.org/content/metal-impact-sounds
+  impact_metal (4-10), impact_wood, impact_flesh, impact_concrete (a pickaxe on rock):
+    "Impact Sounds" by Kenney - https://kenney.nl/assets/impact-sounds
+  explosion_he, explosion_c4: "Chunky Explosion" by Joth - https://opengameart.org/content/chunky-explosion
+  explosion_distant (1): "Muffled Distant Explosion" by NenadSimic - https://opengameart.org/content/muffled-distant-explosion
+  explosion_distant (2): "Explosion somewhere far" by pauliuw - https://opengameart.org/content/explosion-somewhere-far
+  flashbang: "Flash bang sound" by teeeece - https://opengameart.org/content/flash-bang-sound
+  molotov: "Glass Break" by Till Behrend (submitted by TinyWorlds) - https://opengameart.org/content/glass-break
+  knife_swing, grenade_throw: "Swish - bamboo stick weapon swooshes" by qubodup (Iwan Gabovitch) -
+    https://opengameart.org/content/swish-bamboo-stick-weapon-swhoshes
+
+Ambience (amb_*.wav, made by tools/sndbuild.cpp: mixed to mono, cut into seamless loops and levelled quiet)
+  amb_traffic: "High traffic road sounds" by IgnasD - https://opengameart.org/content/high-traffic-road-sounds
+  amb_birds: "Amb Outside 1" by Kresiek The Furry - https://opengameart.org/content/amb-outside-1
+  amb_wind: "Mild Wind Background Noise" by Bashar3A - https://opengameart.org/content/mild-wind-background-noise
+  amb_train (a freight train's rumble and wheel clacks) and amb_hum (a street lamp's mains hum) are synthesized
+    by the tool and need no credit.

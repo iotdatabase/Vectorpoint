@@ -1,0 +1,27 @@
+# Vectorpoint settings (written by the game)
+primary Tactical M4
+secondary USP-S
+gun_position right
+render_scale 100
+vsync on
+show_fps on
+graphics_preset 1
+shadows 1
+msaa 2
+ssao 1
+anisotropy 8
+bloom 1
+sharpen 1
+effects 1
+mood 0
+bind crouch 70
+bind inspect 17
+squad 1
+objective points
+team_size 5
+net_name Player
+wrap Blue-liquid|Blue-liquid.jpg|1|0|0|0|0.31|2
+skin M4|Urban Digital
+skin Custom AR-15|Urban Digital
+skin Tactical M4|wrap:Blue-liquid
+skin MP7|Crimson

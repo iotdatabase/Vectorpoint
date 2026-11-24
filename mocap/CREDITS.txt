@@ -1,0 +1,15 @@
+Motion capture
+==============
+
+mocap/source/100style: 24 BVH clips (Neutral, Swat and Crouched styles; forward, backward and sideways walks and runs,
+idle and transitions) from
+
+  The 100STYLE Dataset - Ian Mason (Mason, Starke and Komura, 2022)
+  https://www.ianxmason.com/100style
+  Licence: Creative Commons Attribution 4.0 International (CC BY 4.0)
+
+CC BY 4.0 requires credit: keep this line in the game's credits if the clips are used in a release.
+
+Used in the game: mocap/motion.bin (built by tools/motionbuild.cpp) holds looping idles and gait cycles taken and averaged
+from Swat_ID, Neutral_ID, Crouched_ID, Neutral_FW/BW/SW/FR/BR/SR/TR1 (standing gait, since 2026-11-18; Swat before) and
+Crouched_FW/BW/SW/FR/BR/SR/TR1.
