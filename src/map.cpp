@@ -697,6 +697,7 @@ static bool rayPlayer(const Vec3& orig, const Vec3& dir, const PlayerHitbox& p, 
     const float sc = clampf(height / MatchConfig::kStandHeight, 0.55f, 1.15f);
     const float headR = MatchConfig::kHeadRadius;
     const float crouch = clampf(1.0f - sc, 0.0f, 1.0f);
+    const float pr = clampf(p.prone, 0.0f, 1.0f);
 
     struct Cap {
         Vec3 a, b;
@@ -704,22 +705,30 @@ static bool rayPlayer(const Vec3& orig, const Vec3& dir, const PlayerHitbox& p, 
         int group;
     };
     const float chestTop = std::max(1.16f * sc, height - headR * 2.05f);
-    // Tactical corner lean shifts head & upper torso laterally while keeping legs planted.
-    const float lx = p.lean * 0.34f;
-    const float ly = -0.045f * std::fabs(p.lean);
+    // Tactical corner lean shifts head & upper torso laterally while keeping legs planted (disabled when prone).
+    const float lx = p.lean * 0.34f * (1.0f - pr);
+    const float ly = -0.045f * std::fabs(p.lean) * (1.0f - pr);
+    auto L = [&](Vec3 u, Vec3 q) -> Vec3 { return {lerpf(u.x, q.x, pr), lerpf(u.y, q.y, pr), lerpf(u.z, q.z, pr)}; };
     const Cap caps[7] = {
         // Head (sphere)
-        {{lx, height - headR - 0.02f + ly, 0.04f * crouch}, {lx, height - headR - 0.02f + ly, 0.04f * crouch}, headR, HitHead},
+        {L({lx, height - headR - 0.02f + ly, 0.04f * crouch}, {0.0f, 0.34f, 0.48f}),
+         L({lx, height - headR - 0.02f + ly, 0.04f * crouch}, {0.0f, 0.34f, 0.48f}), headR, HitHead},
         // Upper chest / thorax
-        {{lx * 0.40f, 1.13f * sc + ly * 0.35f, 0.0f}, {lx * 0.78f, chestTop + ly * 0.75f, 0.0f}, 0.195f, HitChest},
+        {L({lx * 0.40f, 1.13f * sc + ly * 0.35f, 0.0f}, {0.0f, 0.25f, 0.06f}),
+         L({lx * 0.78f, chestTop + ly * 0.75f, 0.0f}, {0.0f, 0.30f, 0.32f}), lerpf(0.195f, 0.185f, pr), HitChest},
         // Left & right shoulders / upper arms
-        {{-0.21f + lx * 0.72f, 1.37f * sc + ly * 0.65f, 0.01f}, {-0.23f + lx * 0.45f, 1.04f * sc + ly * 0.35f, 0.09f}, 0.085f, HitChest},
-        {{0.21f + lx * 0.72f, 1.37f * sc + ly * 0.65f, 0.01f}, {0.23f + lx * 0.45f, 1.04f * sc + ly * 0.35f, 0.09f}, 0.085f, HitChest},
+        {L({-0.21f + lx * 0.72f, 1.37f * sc + ly * 0.65f, 0.01f}, {-0.21f, 0.25f, 0.28f}),
+         L({-0.23f + lx * 0.45f, 1.04f * sc + ly * 0.35f, 0.09f}, {-0.14f, 0.23f, 0.52f}), 0.085f, HitChest},
+        {L({0.21f + lx * 0.72f, 1.37f * sc + ly * 0.65f, 0.01f}, {0.21f, 0.25f, 0.28f}),
+         L({0.23f + lx * 0.45f, 1.04f * sc + ly * 0.35f, 0.09f}, {0.14f, 0.23f, 0.52f}), 0.085f, HitChest},
         // Stomach / lower torso
-        {{lx * 0.12f, 0.87f * sc, 0.0f}, {lx * 0.38f, 1.11f * sc + ly * 0.30f, 0.0f}, 0.175f, HitStomach},
+        {L({lx * 0.12f, 0.87f * sc, 0.0f}, {0.0f, 0.20f, -0.25f}),
+         L({lx * 0.38f, 1.11f * sc + ly * 0.30f, 0.0f}, {0.0f, 0.24f, 0.06f}), lerpf(0.175f, 0.17f, pr), HitStomach},
         // Left & right legs (thigh + shin)
-        {{-0.095f, 0.82f * sc, 0.0f}, {-0.095f, 0.08f * sc, 0.0f}, 0.105f, HitLegs},
-        {{0.095f, 0.82f * sc, 0.0f}, {0.095f, 0.08f * sc, 0.0f}, 0.105f, HitLegs},
+        {L({-0.095f, 0.82f * sc, 0.0f}, {-0.12f, 0.15f, -0.28f}),
+         L({-0.095f, 0.08f * sc, 0.0f}, {-0.14f, 0.11f, -0.96f}), 0.105f, HitLegs},
+        {L({0.095f, 0.82f * sc, 0.0f}, {0.12f, 0.15f, -0.28f}),
+         L({0.095f, 0.08f * sc, 0.0f}, {0.14f, 0.11f, -0.96f}), 0.105f, HitLegs},
     };
 
     float bestT = std::numeric_limits<float>::infinity();

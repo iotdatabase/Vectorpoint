@@ -1120,6 +1120,7 @@ private:
     float deathTime_[kMaxAnim]{};
     bool wasAlive_[kMaxAnim]{};
     float duckVis_[kMaxAnim]{};
+    float proneVis_[kMaxAnim]{};
     float gaitPhase_[kMaxAnim]{};
     float gaitAmount_[kMaxAnim]{};
     float fireImpulse_[kMaxAnim]{}; // third-person shot punch, 1 on fire then decays

@@ -91,6 +91,7 @@ struct WeaponAsset {
 // Targets are in character space before the world matrix: +X character right, +Y up, +Z forward.
 struct CharacterAnim {
     float duck = 0.0f;
+    float prone = 0.0f;
     float gaitPhase = 0.0f;  // radians, 0 = right heel strike
     float gait = 0.0f;       // 0 standing .. 1 full locomotion blend
     float speed = 0.0f;      // horizontal m/s (smoothed)

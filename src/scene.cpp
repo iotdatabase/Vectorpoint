@@ -184,10 +184,12 @@ void Renderer::updateAimPresentation(const Player* viewer, float dt) {
     slide_ = std::max(0.0f, slide_ - dt / 0.09f);
 
     float breath = smooth01((scopeBlend_ - 0.55f) / 0.28f);
+    // Laying down (prone) braces the rifle like a bipod, cutting scope breathing sway by ~82%.
+    const float stanceSteady = viewer ? lerpf(lerpf(1.0f, 0.72f, viewer->duck), 0.18f, viewer->prone) : 1.0f;
     float move = viewer ? clampf(viewer->speed / 2.6f, 0.0f, 1.0f) : 0.0f;
     breathPhase_ += dt * (1.05f + move * 1.4f);
-    breathYaw_ = (std::sin(breathPhase_) * 0.0016f + std::sin(breathPhase_ * 2.6f) * 0.0055f * move) * breath;
-    breathPitch_ = (std::sin(breathPhase_ * 1.7f) * 0.0013f + std::cos(breathPhase_ * 3.1f) * 0.0040f * move) * breath;
+    breathYaw_ = (std::sin(breathPhase_) * 0.0016f + std::sin(breathPhase_ * 2.6f) * 0.0055f * move) * breath * stanceSteady;
+    breathPitch_ = (std::sin(breathPhase_ * 1.7f) * 0.0013f + std::cos(breathPhase_ * 3.1f) * 0.0040f * move) * breath * stanceSteady;
 }
 
 const UiRect* Renderer::hitRect(float x, float y) const {
@@ -1915,6 +1917,7 @@ void Renderer::updateCharacterAnim(const GameState& s, float dt, float time, flo
 
         float k = 1.0f - std::exp(-dt * 12.0f);
         duckVis_[id] = lerpf(duckVis_[id], p.duck, k);
+        proneVis_[id] = lerpf(proneVis_[id], p.prone, k);
         if (!p.alive) {
             fireImpulse_[id] = 0.0f;
             kickVis_[id] = 0.0f;
@@ -2162,6 +2165,7 @@ bool Renderer::drawImportedPlayer(const Player& p, const Vec3& pos, bool carryin
         fallDir = hashf(id, static_cast<int>(deathTime_[id] * 7.0f)) > 0.5f ? 1.0f : -1.0f;
     }
     float duck = p.alive ? duckVis_[id] : 0.0f;
+    float prone = p.alive ? proneVis_[id] : 0.0f;
     float gait = p.alive ? gaitAmount_[id] : 0.0f;
     float phase = gaitPhase_[id];
     float pitch = p.alive ? p.pitch : 0.0f;
@@ -2172,9 +2176,10 @@ bool Renderer::drawImportedPlayer(const Player& p, const Vec3& pos, bool carryin
     const wm::Rig& rig = weaponRig(w, p.team);
 
     CharacterAnim anim;
-    anim.duck = duck;
+    anim.duck = duck * (1.0f - prone);
+    anim.prone = prone;
     anim.gaitPhase = phase;
-    anim.gait = gait;
+    anim.gait = gait * (1.0f - 0.85f * prone);
     anim.speed = speedVis_[id];
     anim.hipTurn = p.alive ? hipTurn_[id] : 0.0f;
     anim.sprint = p.alive ? sprintVis_[id] : 0.0f;
@@ -2271,7 +2276,8 @@ bool Renderer::drawImportedPlayer(const Player& p, const Vec3& pos, bool carryin
     bool showGun = p.alive && w != WeaponId::None;
     Mat4 gunLocal = Mat4::identity();
     if (showGun) {
-        WeaponHold hold = computeWeaponHold(rig, spec.category, motion, pitch, aim, kick, gait, phase, anim.sprint);
+        const float holdPitch = pitch + prone * (kPi * 0.44f);
+        WeaponHold hold = computeWeaponHold(rig, spec.category, motion, holdPitch, aim, kick, anim.gait, phase, anim.sprint);
         gunLocal = hold.gun;
         anim.ikRight = true;
         anim.handR = hold.handR;
@@ -2322,7 +2328,11 @@ bool Renderer::drawImportedPlayer(const Player& p, const Vec3& pos, bool carryin
     float sc = models_.characterScale(charSlot(p));
     float lift = -std::min(0.0f, models_.characterFoot(charSlot(p)));
     Mat4 world = Mat4::translation(0, lift, 0) * Mat4::scale(sc, sc, sc) * Mat4::rotationY(p.yaw) * at(pos);
-    if (!p.alive) {
+    if (p.alive && prone > 1e-3f) {
+        // Lay the soldier flat on their stomach facing +Z with legs trailing behind, matching the prone hitbox.
+        world = Mat4::translation(0, lift, 0) * Mat4::scale(sc, sc, sc) * Mat4::rotationX(prone * kPi * 0.48f) *
+                Mat4::translation(0, 0.16f * prone, -0.92f * prone) * Mat4::rotationY(p.yaw) * at(pos);
+    } else if (!p.alive) {
         // Topple about the feet with the collapse curve (accelerates, hits, rebounds), twisting a little sideways.
         float f = motion.fall;
         float fall = fallDir * f * kPi * 0.5f;
@@ -4042,6 +4052,10 @@ void Renderer::drawViewmodel(const Player& p, const FrameParams& fp, float yaw, 
     hand.y -= 0.035f * landKick_;
     if (!p.grounded) hand.y += 0.012f;
     if (p.crouch) hand.y += 0.01f;
+    if (p.isProne) {
+        hand.y += 0.016f;
+        hand.z += 0.018f;
+    }
 
     float rotX = -swayY_ * 2.0f + (centred ? aimLevel : 0.0f), rotY = swayX_ * 2.5f, rotZ = -swayX_ * 1.2f;
     vmHurt_ *= std::exp(-dt * 7.0f);
@@ -4639,7 +4653,8 @@ void Renderer::render(const FrameParams& fp) {
         updateAimPresentation(viewer, dt);
         firstPerson = true;
         Vec3 pos = viewer->prevPos + (viewer->pos - viewer->prevPos) * fp.interp;
-        float targetEye = lerpf(MatchConfig::kStandEye, MatchConfig::kCrouchEye, viewer->duck);
+        float standCrouchEye = lerpf(MatchConfig::kStandEye, MatchConfig::kCrouchEye, viewer->duck);
+        float targetEye = lerpf(standCrouchEye, MatchConfig::kProneEye, viewer->prone);
         if (viewer->id != lastViewerId_) {
             eyeHeight_ = targetEye;
             prevPosY_ = pos.y;
@@ -4845,10 +4860,13 @@ cameraReady:
                 Vec3 orig = eye + fDir * 0.42f + rDir * (0.045f * (1.0f - scopeBlend_)) - uDir * (0.045f * (1.0f - scopeBlend_));
                 std::vector<PlayerHitbox> hbs;
                 hbs.reserve(s->players.size());
-                for (const auto& pl : s->players)
-                    hbs.push_back({pl.id, pl.team, pl.alive, pl.pos.x, pl.pos.y, pl.pos.z,
-                                   pl.dog ? StrikeConfig::kDogHeight : lerpf(MatchConfig::kStandHeight, MatchConfig::kCrouchHeight, pl.duck),
-                                   pl.dog ? pl.bodyYaw : pl.yaw, pl.dog, pl.lean});
+                for (const auto& pl : s->players) {
+                    float ph = pl.dog ? StrikeConfig::kDogHeight
+                                      : lerpf(lerpf(MatchConfig::kStandHeight, MatchConfig::kCrouchHeight, pl.duck),
+                                              MatchConfig::kProneHeight, pl.prone);
+                    hbs.push_back({pl.id, pl.team, pl.alive, pl.pos.x, pl.pos.y, pl.pos.z, ph,
+                                   pl.dog ? pl.bodyYaw : pl.yaw, pl.dog, pl.lean, pl.prone});
+                }
                 RayHit lh = raycastWorld(getGameMap(), eye, fDir, 85.0f, hbs, viewer->id, &s->smokes, true);
                 Vec3 endPt = lh.hit ? lh.point : (eye + fDir * 85.0f);
                 float bfL[4] = {0, 0, 0, 0};

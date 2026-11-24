@@ -80,7 +80,8 @@ Vec3 playerEyePos(const Player& p) {
         const Vec3 f = anglesToDir(p.bodyYaw, 0.0f) * StrikeConfig::kDogTurret;
         return {p.pos.x + f.x, p.pos.y + StrikeConfig::kDogEye, p.pos.z + f.z};
     }
-    const float ey = lerpf(MatchConfig::kStandEye, MatchConfig::kCrouchEye, p.duck) - 0.045f * std::fabs(p.lean);
+    const float standCrouchEye = lerpf(MatchConfig::kStandEye, MatchConfig::kCrouchEye, p.duck);
+    const float ey = lerpf(standCrouchEye, MatchConfig::kProneEye, p.prone) - 0.045f * std::fabs(p.lean);
     const float rx = std::cos(p.yaw), rz = -std::sin(p.yaw); // character right (+X in engine axes)
     const float lat = 0.34f * p.lean;
     return {p.pos.x + rx * lat, p.pos.y + ey, p.pos.z + rz * lat};
@@ -88,7 +89,8 @@ Vec3 playerEyePos(const Player& p) {
 
 static float playerHullHeight(const Player& p) {
     if (p.dog) return StrikeConfig::kDogHeight;
-    return lerpf(MatchConfig::kStandHeight, MatchConfig::kCrouchHeight, p.duck);
+    const float standCrouchH = lerpf(MatchConfig::kStandHeight, MatchConfig::kCrouchHeight, p.duck);
+    return lerpf(standCrouchH, MatchConfig::kProneHeight, p.prone);
 }
 
 Vec3 playerChestPos(const Player& p) {
@@ -649,7 +651,11 @@ static void beginRound(GameState& state, bool forceResetLoadouts) {
         p.speed = 0.0f;
         p.grounded = true;
         p.crouch = false;
+        p.isProne = false;
+        p.wantProne = false;
+        p.proneLatch = false;
         p.duck = 0.0f;
+        p.prone = 0.0f;
         p.stamina = 0.0f;
         p.airDucked = false;
         p.lean = 0.0f;
@@ -894,6 +900,10 @@ float computeWeaponSpread(const Player& p) {
     }
 
     float base = p.crouch ? spec.crouchSpread : spec.standSpread;
+    if (p.prone > 0.0f) {
+        // Laying down braces the weapon tightly against the ground, ideal for long-range sniping.
+        base = lerpf(base, spec.crouchSpread * 0.55f, p.prone);
+    }
     if (spec.hasScope && p.scopeLevel == 0) {
         // AWP noscope inaccuracy
         base += 0.055f;
@@ -1038,10 +1048,41 @@ static void movePlayer(const GameMap& map, GameState& state, Player& p, const Pl
         return;
     }
 
+    // Prone (laying down, toggle with X): low profile & rock-steady aim for sniping.
+    // Pressing Crouch transitions cleanly to crouch; pressing Jump or sprinting forward stands back up.
+    if (inp.prone && !p.proneLatch) {
+        p.proneLatch = true;
+        if (p.grounded && !p.dog) p.wantProne = !p.wantProne;
+    } else if (!inp.prone) {
+        p.proneLatch = false;
+    }
+    if (!p.grounded || p.dog) p.wantProne = false;
+    if (p.wantProne && inp.crouch) p.wantProne = false;
+    if (p.wantProne && inp.sprint && inp.forward > 0.5f && p.scopeLevel == 0 && !inp.fire &&
+        !isLockingBombAction(state, p, inp)) {
+        p.wantProne = false;
+    }
+    if (p.wantProne && inp.jump && !p.jumpLatch) {
+        p.wantProne = false;
+        p.jumpLatch = true;
+    }
+
+    bool effWantProne = p.wantProne;
+    if (!effWantProne && p.prone > 0.0f) {
+        float floorY = sampleSupportY(map, p.pos.x, p.pos.z, MatchConfig::kPlayerRadius, p.pos.y);
+        if (circleHitsWorld(map, p.pos.x, p.pos.z, std::max(p.pos.y, floorY) + 0.02f, MatchConfig::kCrouchHeight - 0.04f,
+                            MatchConfig::kPlayerRadius * 0.95f)) {
+            effWantProne = true; // no headroom even to crouch
+        }
+    }
+    float proneStep = dt / MatchConfig::kProneTime;
+    p.prone = clampf(p.prone + (effWantProne ? proneStep : -proneStep), 0.0f, 1.0f);
+    p.isProne = p.prone > 0.5f;
+
     // Ducking blends the hull over kDuckTime. In the air, ducking tucks the legs up instead
     // (crouch-jump), which raises the feet so slightly higher ledges can be cleared.
-    bool wantDuck = inp.crouch;
-    if (!wantDuck && p.duck > 0.0f) {
+    bool wantDuck = inp.crouch && !effWantProne;
+    if (!wantDuck && !effWantProne && (p.duck > 0.0f || p.prone > 0.0f)) {
         float standY = p.pos.y + (p.airDucked ? -MatchConfig::kAirDuckLift : 0.0f);
         float floorY = sampleSupportY(map, p.pos.x, p.pos.z, MatchConfig::kPlayerRadius, p.pos.y);
         if (circleHitsWorld(map, p.pos.x, p.pos.z, std::max(standY, floorY) + 0.02f, MatchConfig::kStandHeight - 0.04f,
@@ -1061,16 +1102,19 @@ static void movePlayer(const GameMap& map, GameState& state, Player& p, const Pl
     }
     if (p.grounded) p.airDucked = false;
     float duckStep = dt / MatchConfig::kDuckTime;
-    p.duck = clampf(p.duck + (wantDuck ? duckStep : -duckStep), 0.0f, 1.0f);
-    p.crouch = p.duck > 0.5f;
+    // When dropping from crouch into prone, keep duck held until nearly flat so the camera descends monotonically.
+    if (!(effWantProne && p.prone < 0.85f)) {
+        p.duck = clampf(p.duck + (wantDuck ? duckStep : -duckStep), 0.0f, 1.0f);
+    }
+    p.crouch = p.duck > 0.5f && !p.isProne;
 
     const WeaponSpec& spec = getWeaponSpec(p.activeWeapon());
     // Sprint (Shift): moving forward or diagonally forward, standing, not aiming and not firing. It carries on through a
     // jump but only starts on the ground. Stopping it leaves the gun coming up for a moment before it can fire.
     {
         const bool forwardish = inp.forward > 0.5f;
-        const bool allowed = inp.sprint && forwardish && p.duck < 0.3f && !inp.crouch && p.scopeLevel == 0 && !inp.fire &&
-                             !isLockingBombAction(state, p, inp);
+        const bool allowed = inp.sprint && forwardish && p.duck < 0.3f && p.prone < 0.3f && !inp.crouch && !effWantProne &&
+                             p.scopeLevel == 0 && !inp.fire && !isLockingBombAction(state, p, inp);
         const bool was = p.sprinting;
         p.sprinting = allowed && (p.grounded || was);
         if (p.sprinting) p.inspectTimer = 0.0f;
@@ -1079,8 +1123,13 @@ static void movePlayer(const GameMap& map, GameState& state, Player& p, const Pl
     p.sprintRecover = std::max(0.0f, p.sprintRecover - dt);
     p.walking = !p.sprinting;
     float maxSpeed = spec.runSpeed * (p.sprinting ? kSprintSpeedMul : kWalkSpeedMul);
-    if (p.scopeLevel > 0) maxSpeed *= kAimWalkMul;
-    maxSpeed *= lerpf(1.0f, 0.72f, p.grounded ? p.duck : 0.0f);
+    if (p.scopeLevel > 0) {
+        const float moveSq = inp.forward * inp.forward + inp.strafe * inp.strafe;
+        const float strafeFrac = moveSq > 1e-4f ? (inp.strafe * inp.strafe) / moveSq : 0.0f;
+        maxSpeed *= lerpf(kAimWalkMul, kAimStrafeMul, strafeFrac);
+    }
+    const float crouchMul = lerpf(1.0f, 0.72f, p.grounded ? p.duck : 0.0f);
+    maxSpeed *= lerpf(crouchMul, 0.38f, p.grounded ? p.prone : 0.0f);
     if (p.tagTimer > 0.0f) maxSpeed *= 0.58f;
     if (state.mode == GameMode::Strike) maxSpeed *= strikeSpeedMul(state, p);
     if (state.mode == GameMode::Versus && (state.versus.flags[0].carrier == p.id || state.versus.flags[1].carrier == p.id))
@@ -1089,11 +1138,12 @@ static void movePlayer(const GameMap& map, GameState& state, Player& p, const Pl
 
     // Tactical corner leaning (Q/E or Z/C): wall-clamped lateral upper-body peek with matched hitboxes & eye pos.
     {
-        float wantLean = (!p.dog && !p.sprinting && p.grounded && !isLockingBombAction(state, p, inp))
+        float wantLean = (!p.dog && !p.sprinting && p.prone < 0.2f && p.grounded && !isLockingBombAction(state, p, inp))
                              ? clampf(inp.lean, -1.0f, 1.0f)
                              : 0.0f;
         if (std::fabs(wantLean) > 0.01f) {
-            const float eyeY = p.pos.y + lerpf(MatchConfig::kStandEye, MatchConfig::kCrouchEye, p.duck);
+            const float standCrouchEye = lerpf(MatchConfig::kStandEye, MatchConfig::kCrouchEye, p.duck);
+            const float eyeY = p.pos.y + lerpf(standCrouchEye, MatchConfig::kProneEye, p.prone);
             const float sign = wantLean > 0.0f ? 1.0f : -1.0f;
             const Vec3 sideDir{std::cos(p.yaw) * sign, 0.0f, -std::sin(p.yaw) * sign};
             static const std::vector<PlayerHitbox> kNoPlayers;
@@ -1109,7 +1159,7 @@ static void movePlayer(const GameMap& map, GameState& state, Player& p, const Pl
     }
 
     // Ledge mantle check: pressing Space while moving forward into a waist-to-chest barrier climbs cleanly onto it.
-    if (!p.dog && inp.jump && inp.forward > 0.35f && p.duck < 0.5f && !isLockingBombAction(state, p, inp) &&
+    if (!p.dog && inp.jump && inp.forward > 0.35f && p.duck < 0.5f && p.prone < 0.2f && !isLockingBombAction(state, p, inp) &&
         (p.grounded || (p.vel.y > -1.5f && p.vel.y < 5.5f))) {
         const float fx = std::sin(p.yaw), fz = std::cos(p.yaw);
         const float wallX = p.pos.x + fx * 0.56f;
@@ -1134,7 +1184,7 @@ static void movePlayer(const GameMap& map, GameState& state, Player& p, const Pl
         }
     }
 
-    if (p.grounded && inp.jump && !p.jumpLatch) {
+    if (p.grounded && inp.jump && !p.jumpLatch && p.prone < 0.25f) {
         p.vel.y = MatchConfig::kJumpSpeed * std::sqrt(clampf(1.0f - p.stamina / 100.0f, 0.4f, 1.0f));
         p.grounded = false;
         p.jumpLatch = true;
@@ -1189,7 +1239,8 @@ static void movePlayer(const GameMap& map, GameState& state, Player& p, const Pl
                     cutAccelMul = 1.0f - 0.25f * cut;
                 }
             }
-            float control = std::max(spd, MatchConfig::kStopSpeed);
+            const float stopFloor = (wishLen > 0.01f) ? std::min(MatchConfig::kStopSpeed, maxSpeed * 0.75f) : MatchConfig::kStopSpeed;
+            float control = std::max(spd, stopFloor);
             float drop = control * (MatchConfig::kFriction * frictionMul) * dt;
             float scale = std::max(0.0f, spd - drop) / spd;
             p.vel.x *= scale;
@@ -1282,7 +1333,7 @@ static void movePlayer(const GameMap& map, GameState& state, Player& p, const Pl
     p.speed = std::hypot(p.vel.x, p.vel.z);
 
     // Emit audible footstep events when sprinting (or running fast) on the ground so AI and spatial systems react.
-    if (p.grounded && p.speed > 3.6f && !p.crouch) {
+    if (p.grounded && p.speed > 3.6f && !p.crouch && !p.isProne) {
         p.stepAccum += p.speed * dt;
         if (p.stepAccum >= 1.75f) {
             p.stepAccum -= 1.75f;
@@ -1485,7 +1536,7 @@ static std::vector<PlayerHitbox> gatherHitboxes(const GameState& state, const Pl
     std::vector<PlayerHitbox> hbs;
     hbs.reserve(state.players.size());
     for (const auto& p : state.players) {
-        hbs.push_back({p.id, p.team, p.alive, p.pos.x, p.pos.y, p.pos.z, playerHullHeight(p), p.dog ? p.bodyYaw : p.yaw, p.dog, p.lean});
+        hbs.push_back({p.id, p.team, p.alive, p.pos.x, p.pos.y, p.pos.z, playerHullHeight(p), p.dog ? p.bodyYaw : p.yaw, p.dog, p.lean, p.prone});
     }
     if (shooter && state.lagCompensation && shooter->lagTicks > 0 && !state.hitHistory.empty()) {
         const size_t n = state.hitHistory.size();
@@ -1499,6 +1550,7 @@ static std::vector<PlayerHitbox> gatherHitboxes(const GameState& state, const Pl
                 hbs[i].z = past[i].z;
                 hbs[i].height = past[i].height;
                 hbs[i].yaw = past[i].yaw;
+                hbs[i].prone = past[i].prone;
             }
     }
     return hbs;
@@ -1850,10 +1902,11 @@ static void fireGun(GameState& state, Player& p) {
     float totalYawKick = p.aimPunchYaw;
 
     RecoilOffset rStep = getWeaponRecoilStep(wid, p.recoilShots);
+    const float proneStab = lerpf(1.0f, 0.55f, p.prone);
     p.recoilShots += 1;
     p.recoilResetTimer = std::max(0.30f, spec.cycleTime * 2.2f);
-    p.aimPunchPitch += rStep.pitch;
-    p.aimPunchYaw += rStep.yaw + (state.rng.nextFloat() - 0.5f) * spec.viewKick * 0.15f;
+    p.aimPunchPitch += rStep.pitch * proneStab;
+    p.aimPunchYaw += (rStep.yaw + (state.rng.nextFloat() - 0.5f) * spec.viewKick * 0.15f) * proneStab;
 
     float spread = computeWeaponSpread(p);
     if (state.mode == GameMode::Versus && !p.human) spread += VersusBot::kShotSpread;
@@ -2636,7 +2689,7 @@ static void separatePlayers(GameState& state) {
             b.pos.x += nx * push;
             b.pos.z += nz * push;
             for (Player* p : {&a, &b}) {
-                float h = p->crouch ? MatchConfig::kCrouchHeight : MatchConfig::kStandHeight;
+                float h = playerHullHeight(*p);
                 Vec2 r = resolvePlayerXZ(map, p->pos.x, p->pos.z, p->pos.y, h, MatchConfig::kPlayerRadius);
                 p->pos.x = r.x;
                 p->pos.z = r.z;
@@ -3998,7 +4051,11 @@ static void respawnAt(GameState& state, Player& p, Vec3 pos, float yaw) {
     p.speed = 0.0f;
     p.grounded = true;
     p.crouch = false;
+    p.isProne = false;
+    p.wantProne = false;
+    p.proneLatch = false;
     p.duck = 0.0f;
+    p.prone = 0.0f;
     p.stamina = 0.0f;
     p.airDucked = false;
     p.walking = false;

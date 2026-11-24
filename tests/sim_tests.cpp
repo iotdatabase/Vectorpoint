@@ -2455,7 +2455,7 @@ static void testNetCodec() {
         in.pitch = -0.5f;
         in.forward = 1.0f;
         in.strafe = -1.0f;
-        in.fire = in.sprint = in.use = true;
+        in.fire = in.sprint = in.use = in.prone = true;
         in.selectSlot = 3;
         in.selectGun = WeaponId::M4A4;
         in.buyItem = WeaponId::Sg553;
@@ -2465,7 +2465,7 @@ static void testNetCodec() {
         PlayerInput out;
         CHECK(readNetInput(r, out) && r.left() == 0);
         CHECK(std::fabs(out.yaw - 1.25f) < 1e-4f && std::fabs(out.pitch + 0.5f) < 1e-4f && out.forward == 1.0f && out.strafe == -1.0f);
-        CHECK(out.fire && out.sprint && out.use && !out.jump && out.selectSlot == 3 && out.selectGun == WeaponId::M4A4 && out.buyItem == WeaponId::Sg553);
+        CHECK(out.fire && out.sprint && out.use && out.prone && !out.jump && out.selectSlot == 3 && out.selectGun == WeaponId::M4A4 && out.buyItem == WeaponId::Sg553);
         for (size_t cut = 0; cut < w.size(); ++cut) {
             net::Reader shortR(w.data(), cut);
             PlayerInput ignored;
@@ -5702,8 +5702,164 @@ static void testKeybindings() {
     CHECK(kb.key(BindAction::Ping) == VK_MBUTTON && kb.isBound(VK_MBUTTON));
     CHECK(!kb.setById("unknown_action", 'K'));
     kb.resetDefaults();
-    CHECK(kb.key(BindAction::Jump) == VK_SPACE && kb.key(BindAction::LeanLeft) == 'Z' && kb.key(BindAction::QuickSwitch) == 'Q');
+    CHECK(kb.key(BindAction::Jump) == VK_SPACE && kb.key(BindAction::Prone) == 'X' && kb.key(BindAction::LeanLeft) == 'Z' &&
+          kb.key(BindAction::QuickSwitch) == 'Q');
     CHECK(kb.key(BindAction::Ping) == 'V' && !kb.isBound(VK_MBUTTON));
+}
+
+static void testMovementProneAndSniper() {
+    const float dt = 1.0f / 64.0f;
+    auto planar = [](const Player& q) { return std::hypot(q.vel.x, q.vel.z); };
+    auto run = [&](GameState& g, PlayerInput in, float secs) {
+        for (float t = 0.0f; t < secs; t += dt) {
+            in.yaw = human(g).yaw;
+            tickMatch(g, dt, in);
+            g.events.clear();
+        }
+    };
+
+    // 1. Faster sprint speed (~8.8 m/s with M4).
+    {
+        GameState s = liveMatch(Team::CT);
+        enableFreeArsenal(s);
+        Player& p = human(s);
+        p.pos = {36.0f, 0.0f, 30.0f};
+        p.yaw = 0.0f;
+        PlayerInput in = idle(p);
+        in.forward = 1.0f;
+        in.sprint = true;
+        run(s, in, 0.8f);
+        CHECK(p.sprinting && planar(p) > 8.2f);
+    }
+
+    // 2. Scoped side-to-side strafe is significantly faster than scoped forward walk.
+    {
+        GameState s = liveMatch(Team::CT);
+        enableFreeArsenal(s);
+        Player& p = human(s);
+        const Vec3 startPos = p.pos;
+        const float startYaw = p.yaw;
+        p.primary = WeaponId::Awp;
+        p.activeSlot = WeaponSlot::Primary;
+        p.scopeLevel = 1;
+        PlayerInput in = idle(p);
+        in.forward = 1.0f;
+        run(s, in, 0.8f);
+        const float fwdScoped = planar(p);
+
+        p.pos = startPos;
+        p.yaw = startYaw;
+        p.vel = {};
+        in.forward = 0.0f;
+        in.strafe = 1.0f;
+        run(s, in, 0.8f);
+        const float strafeScoped = planar(p);
+        std::printf("    scoped fwd %.2f m/s, scoped strafe %.2f m/s\n", fwdScoped, strafeScoped);
+        CHECK(fwdScoped > 1.40f && fwdScoped < 1.80f);
+        CHECK(strafeScoped > 2.85f && strafeScoped > fwdScoped * 1.75f);
+    }
+
+    // 3. Prone stance: toggle down, low eye/hull, tighter spread, reduced recoil, prone hitbox, crouch/jump/sprint exit.
+    {
+        GameState s = liveMatch(Team::CT);
+        enableFreeArsenal(s);
+        Player& p = human(s);
+        p.pos = {36.0f, 0.0f, 30.0f};
+        p.yaw = 0.0f;
+        p.primary = WeaponId::M4A4;
+        p.activeSlot = WeaponSlot::Primary;
+        const float standEye = playerEyePos(p).y;
+        const float standSpread = computeWeaponSpread(p);
+
+        PlayerInput in = idle(p);
+        in.prone = true;
+        tickMatch(s, dt, in);
+        in.prone = false;
+        run(s, in, 0.45f);
+        CHECK(p.isProne && p.prone == 1.0f);
+        CHECK(playerEyePos(p).y < 0.50f && playerEyePos(p).y < standEye - 1.0f);
+        CHECK(computeWeaponSpread(p) < standSpread * 0.65f);
+
+        // Prone horizontal hitbox: a shot at standing chest height (y = 1.2 m) misses cleanly; a low shot at y = 0.28 m hits.
+        PlayerHitbox phb{p.id, p.team, true, p.pos.x, p.pos.y, p.pos.z, MatchConfig::kProneHeight, p.yaw, false, 0.0f, p.prone};
+        std::vector<PlayerHitbox> one{phb};
+        RayHit hi = raycastWorld(getGameMap(), {p.pos.x, 1.20f, p.pos.z + 5.0f}, {0, 0, -1}, 12.0f, one, -1, nullptr, true);
+        RayHit lo = raycastWorld(getGameMap(), {p.pos.x, 0.28f, p.pos.z + 5.0f}, {0, 0, -1}, 12.0f, one, -1, nullptr, true);
+        CHECK(!hi.hitPlayer);
+        CHECK(lo.hitPlayer && lo.playerId == p.id);
+
+        // Prone crawl moves smoothly along the ground (slow tactical crawl, not stuck).
+        in.strafe = 1.0f;
+        run(s, in, 0.6f);
+        const float crawlSpd = planar(p);
+        CHECK(crawlSpd > 0.70f && crawlSpd < 1.30f);
+        in.strafe = 0.0f;
+        run(s, in, 0.3f);
+
+        // Prone recoil kick is lower than standing recoil kick.
+        p.aimPunchPitch = 0.0f;
+        in.fire = true;
+        tickMatch(s, dt, in);
+        const float proneKick = p.aimPunchPitch;
+        in.fire = false;
+
+        // Pressing Crouch transitions smoothly from prone into crouch; pressing Jump while prone stands up without jumping.
+        in.crouch = true;
+        run(s, in, 0.50f);
+        CHECK(!p.isProne && p.prone == 0.0f && p.crouch);
+        in.crouch = false;
+        run(s, in, 0.35f);
+        CHECK(!p.crouch && p.duck == 0.0f);
+
+        // Compare standing recoil kick against prone kick.
+        p.recoilShots = 0;
+        p.shootCooldown = 0.0f;
+        p.aimPunchPitch = 0.0f;
+        in.fire = true;
+        tickMatch(s, dt, in);
+        const float standKick = p.aimPunchPitch;
+        CHECK(proneKick > 0.0f && proneKick < standKick * 0.70f);
+        in.fire = false;
+
+        // Toggle back prone, then press Jump -> stands up cleanly while staying grounded.
+        in.prone = true;
+        tickMatch(s, dt, in);
+        in.prone = false;
+        run(s, in, 0.45f);
+        CHECK(p.isProne);
+        in.jump = true;
+        tickMatch(s, dt, in);
+        CHECK(p.grounded && !p.wantProne);
+        in.jump = false;
+        run(s, in, 0.45f);
+        CHECK(!p.isProne && p.prone == 0.0f);
+    }
+
+    // 4. Faster sniper reload (dry <= 2.2 s, tactical < 1.8 s).
+    {
+        const WeaponSpec& awp = getWeaponSpec(WeaponId::Awp);
+        CHECK(awp.reloadTime <= 2.25f);
+        GameState s = liveMatch(Team::CT);
+        enableFreeArsenal(s);
+        Player& p = human(s);
+        p.primary = WeaponId::Awp;
+        p.activeSlot = WeaponSlot::Primary;
+        p.primaryMag = 0;
+        p.primaryReserve = 10;
+        PlayerInput in = idle(p);
+        in.reload = true;
+        tickMatch(s, dt, in);
+        CHECK(p.dryReload && p.reloadLeft > 0.0f && p.reloadLeft <= 2.25f);
+        in.reload = false;
+        run(s, in, 2.30f);
+        CHECK(p.reloadLeft == 0.0f && p.primaryMag == awp.magSize);
+
+        // Tactical reload (round chambered) is even faster.
+        p.primaryMag = 2;
+        in.reload = true;
+        tickMatch(s, dt, in);
+        CHECK(!p.dryReload && p.reloadLeft > 0.0f && p.reloadLeft < 1.80f);
+    }
 }
 
 int main(int argc, char** argv) {
@@ -5791,6 +5947,8 @@ int main(int argc, char** argv) {
         {"destruction phase 5: shootable lights, splintering crates, bullet-reactive ragdolls", testDestructionPhase5},
         {"killcam & damage report phase 6: itemized hit breakdown, killcam decay, multikill streaks", testKillcamAndDamageReportPhase6},
         {"keybindings: defaults, mouse/keyboard rebind, conflict swap, reserved rejection, reset", testKeybindings},
+        {"movement, prone sniping & sniper reload: faster sprint, scoped strafe, prone stance/hitbox/recoil, fast sniper reload",
+         testMovementProneAndSniper},
     };
 
     for (const auto& t : tests) {

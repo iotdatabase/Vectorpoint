@@ -3283,11 +3283,13 @@ static void solvePoseMocap(const ModelLibrary::CharacterAsset* ch, const Charact
 
     // 4. Aim: spine and head share the look pitch smoothly across vertebrae; the head stays on the aim line (most of
     //    the captured head turn and bob is steadied out, as a shooter's would be).
-    if (std::fabs(anim.pitch) > 0.01f) {
+    const float pr = clampf(anim.prone, 0.0f, 1.0f);
+    const float effPitch = anim.pitch + pr * 0.90f;
+    if (std::fabs(effPitch) > 0.01f) {
         const int sp[4] = {ch->spine0, ch->spine, ch->spine2, ch->spine3};
         const float sw[4] = {0.05f, 0.08f, 0.06f, 0.04f};
         for (int i = 0; i < 4; ++i)
-            if (sp[i] >= 0) rotateJoint(ch, world, sp[i], kX, -anim.pitch * sw[i]);
+            if (sp[i] >= 0) rotateJoint(ch, world, sp[i], kX, -effPitch * sw[i]);
     }
     {
         const CMat& b = ch->bind[ch->head];
@@ -3301,7 +3303,7 @@ static void solvePoseMocap(const ModelLibrary::CharacterAsset* ch, const Charact
             rotateJoint(ch, world, ch->head, kX, 0.7f * std::atan2(f.y, hl)); // eyes up off the weapon, level
         }
     }
-    rotateJoint(ch, world, ch->head, kX, -anim.pitch * 0.45f - 0.68f * ex.leanFwd);
+    rotateJoint(ch, world, ch->head, kX, -effPitch * 0.45f - 0.68f * ex.leanFwd - 0.35f * pr);
     rotateJoint(ch, world, ch->head, kZ, -0.58f * ex.leanSide - 0.25f * mp.pelvisRoll * (1.0f - air));
     // Full-body firing recoil: drives the shooting right shoulder back into the upper spine.
     if (anim.kick > 1e-3f) {

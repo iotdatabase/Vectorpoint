@@ -834,6 +834,7 @@ void Renderer::drawMainMenu(const FrameParams& fp) {
         const std::pair<std::string, const char*> kKeys[] = {
             {moveKeys, "Move"},
             {keyName(kb.key(BindAction::Sprint)), "Sprint"},
+            {keyName(kb.key(BindAction::Prone)), "Prone"},
             {keyName(kb.key(BindAction::Jump)), "Jump / Mantle"},
             {leanKeys, "Lean"},
             {keyName(kb.key(BindAction::Use)), "Use"},

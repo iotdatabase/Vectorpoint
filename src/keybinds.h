@@ -16,6 +16,7 @@ enum class BindAction : int {
     MoveRight,
     Jump,
     Crouch,
+    Prone,
     Sprint,
     // Combat & Leaning
     Fire,
@@ -61,6 +62,7 @@ inline constexpr BindMeta kBindMeta[kBindCount] = {
     {BindAction::MoveRight,    "move_right",    "Move Right",           "MOVEMENT",          'D'},
     {BindAction::Jump,         "jump",          "Jump / Mantle",        "MOVEMENT",          VK_SPACE},
     {BindAction::Crouch,       "crouch",        "Crouch",               "MOVEMENT",          VK_CONTROL},
+    {BindAction::Prone,        "prone",         "Prone / Lay Down",     "MOVEMENT",          'X'},
     {BindAction::Sprint,       "sprint",        "Sprint",               "MOVEMENT",          VK_SHIFT},
 
     {BindAction::Fire,         "fire",          "Fire",                 "COMBAT & LEANING",  VK_LBUTTON},

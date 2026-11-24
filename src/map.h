@@ -241,6 +241,7 @@ struct PlayerHitbox {
     float yaw = 0.0f; // robot dogs: which way the body faces
     bool dog = false; // a robot dog: boxes for its body, legs and turret gun instead of the standing body
     float lean = 0.0f; // -1..+1 tactical corner lean: shifts head & upper torso laterally
+    float prone = 0.0f; // 0 upright .. 1 laying flat on the ground (horizontal body capsules)
 };
 
 RayHit raycastWorld(

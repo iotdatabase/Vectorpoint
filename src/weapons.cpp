@@ -57,7 +57,7 @@ static constexpr WeaponSpec kWeaponSpecs[] = {
 
     // The user's sniper rifle (an Arctic Warfare-style bolt action with its own scope).
     {WeaponId::Awp, "Sniper Rifle", "SNIPER", WeaponSlot::Primary, WeaponCategory::Sniper, 3, 4750, 100,
-     false, false, true, false, 1, 115.0f, 0.975f, 4.0f, 180.0f, 0.01f, 1.45f, 3.65f, 5, 30, 5.40f, 2.70f, 0.0005f, 0.0004f, 0.130f, 0.220f, 1.40f, 0.065f},
+     false, false, true, false, 1, 115.0f, 0.975f, 4.0f, 180.0f, 0.01f, 1.45f, 2.15f, 5, 30, 5.40f, 2.70f, 0.0005f, 0.0004f, 0.130f, 0.220f, 1.40f, 0.065f},
 
     // Grenades
     {WeaponId::HeGrenade, "HE Grenade", "HE", WeaponSlot::Grenade, WeaponCategory::Grenade, 3, 300, 300,
@@ -89,7 +89,7 @@ static constexpr WeaponSpec kWeaponSpecs[] = {
      true, false, false, false, 1, 30.0f, 1.0f, 4.0f, 130.0f, 0.02f, 0.0896f, 2.8f, 30, 90, 5.67f, 5.67f, 0.0030f, 0.0021f, 0.074f, 0.150f, 1.05f, 0.016f},
 
     {WeaponId::Scar20, "SCAR-20", "SCAR-20", WeaponSlot::Primary, WeaponCategory::Sniper, 3, 5000, 300,
-     false, false, true, false, 1, 80.0f, 0.825f, 4.0f, 180.0f, 0.02f, 0.25f, 3.1f, 20, 90, 5.80f, 3.24f, 0.0009f, 0.0007f, 0.120f, 0.210f, 1.00f, 0.035f},
+     false, false, true, false, 1, 80.0f, 0.825f, 4.0f, 180.0f, 0.02f, 0.25f, 2.10f, 20, 90, 5.80f, 3.24f, 0.0009f, 0.0007f, 0.120f, 0.210f, 1.00f, 0.035f},
 };
 
 const WeaponSpec& getWeaponSpec(WeaponId id) {

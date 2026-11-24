@@ -154,6 +154,7 @@ struct MatchConfig {
     static constexpr float kAirAccel = 12.0f;
     static constexpr float kAirWishCap = 0.78f; // air strafing: wish speed clamp in the air
     static constexpr float kDuckTime = 0.2f;
+    static constexpr float kProneTime = 0.35f;
     static constexpr float kAirDuckLift = 0.27f;
     static constexpr float kStaminaMax = 80.0f;
     static constexpr float kStaminaJumpCost = 22.0f;
@@ -161,8 +162,10 @@ struct MatchConfig {
     static constexpr float kPlayerRadius = 0.38f;
     static constexpr float kStandHeight = 1.78f;
     static constexpr float kCrouchHeight = 1.24f;
+    static constexpr float kProneHeight = 0.56f;
     static constexpr float kStandEye = 1.62f;
     static constexpr float kCrouchEye = 1.12f;
+    static constexpr float kProneEye = 0.42f;
     static constexpr float kHeadRadius = 0.16f;
     static constexpr float kStepHeight = 0.42f;
     static constexpr float kUseRadius = 2.35f;
@@ -210,10 +213,11 @@ constexpr float kRedDotFovDeg = 64.0f;      // horizontal 4:3 degrees (hip is 90
 constexpr float kRedDotSpreadMul = 0.65f;
 constexpr float kRedDotSpeedMul = 0.78f;
 // Movement: the player walks by default and sprints while Shift is held (forward or diagonally forward, not while aiming,
-// crouching or firing). Speeds are shares of the held weapon's runSpeed (the M4A1-S: walk 2.5 m/s, sprint 6.8 m/s).
+// crouching, prone or firing). Speeds are shares of the held weapon's runSpeed (the M4A1-S: walk 2.5 m/s, sprint 8.8 m/s).
 constexpr float kWalkSpeedMul = 0.42f;
-constexpr float kSprintSpeedMul = 1.12f;
-constexpr float kAimWalkMul = 0.70f;     // aiming down sights or scoped: a share of the walk
+constexpr float kSprintSpeedMul = 1.45f;
+constexpr float kAimWalkMul = 0.70f;     // aiming down sights or scoped (forward/back): a share of the walk
+constexpr float kAimStrafeMul = 1.35f;   // aiming down sights or scoped (side-to-side strafe): faster lateral peek
 // Centred hold (the default gun position): the hip-fire crosshair sits this far under the middle of the screen, just
 // over the gun, and hip shots go along it; aiming down sights brings the aim point back to the middle.
 constexpr float kHipAimDropDeg = 3.0f;

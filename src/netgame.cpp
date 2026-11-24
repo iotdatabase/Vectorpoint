@@ -192,7 +192,7 @@ void writeNetInput(net::Writer& w, const PlayerInput& in) {
     w.u8(static_cast<uint8_t>(std::clamp((in.strafe + 1.0f) * 127.0f + 0.5f, 0.0f, 254.0f)));
     uint16_t b = 0;
     const bool flags[] = {in.jump, in.crouch, in.sprint, in.fire, in.altFire, in.aimHold, in.reload, in.use, in.drop, in.quickSwitch, in.inspect,
-                          in.lean < -0.5f, in.lean > 0.5f};
+                          in.lean < -0.5f, in.lean > 0.5f, in.prone};
     for (size_t i = 0; i < std::size(flags); ++i) b |= flags[i] ? static_cast<uint16_t>(1u << i) : 0;
     w.u16(b);
     w.u8(static_cast<uint8_t>(std::clamp(in.hipAimDrop * 1000.0f, 0.0f, 255.0f)));
@@ -223,6 +223,7 @@ bool readNetInput(net::Reader& r, PlayerInput& out) {
     in.quickSwitch = b & 512;
     in.inspect = b & 1024;
     in.lean = ((b & 4096) ? 1.0f : 0.0f) - ((b & 2048) ? 1.0f : 0.0f);
+    in.prone = b & 8192;
     in.hipAimDrop = clampf(static_cast<float>(r.u8()) / 1000.0f, 0.0f, 0.2f);
     const int slot = static_cast<int>(r.u8()) - 1;
     in.selectSlot = slot >= 0 && slot <= 5 ? slot : -1;
@@ -1040,10 +1041,12 @@ void NetSession::sendSnapshots(GameState& s, double now) {
             writeVec(w, own->pos);
             writeVec(w, own->vel);
             w.f32(own->duck);
+            w.f32(own->prone);
             w.f32(own->stamina);
             w.f32(own->sprintRecover);
             w.f32(own->tagTimer);
-            w.u8(static_cast<uint8_t>((own->grounded ? 1 : 0) | (own->airDucked ? 2 : 0) | (own->jumpLatch ? 4 : 0)));
+            w.u8(static_cast<uint8_t>((own->grounded ? 1 : 0) | (own->airDucked ? 2 : 0) | (own->jumpLatch ? 4 : 0) |
+                                      (own->wantProne ? 8 : 0) | (own->proneLatch ? 16 : 0)));
             w.u8(static_cast<uint8_t>(own->primary));
             w.u8(static_cast<uint8_t>(own->secondary));
             w.u8(static_cast<uint8_t>(own->activeSlot));
@@ -1085,6 +1088,7 @@ void NetSession::sendSnapshots(GameState& s, double now) {
             w.u8(static_cast<uint8_t>(p.activeSlot));
             w.u8(static_cast<uint8_t>(p.activeWeapon()));
             w.u8(packUnit(p.duck));
+            w.u8(packUnit(p.prone));
             w.u8(static_cast<uint8_t>(std::clamp(p.health, 0.0f, 255.0f)));
         }
         sendRaw(peer.addr, w, now);
@@ -1216,6 +1220,8 @@ void NetSession::applyPlayers(net::Reader& r, double now) {
         own.pos = readVec(r);
         own.vel = readVec(r);
         own.duck = r.f32();
+        own.prone = r.f32();
+        own.isProne = own.prone > 0.5f;
         own.stamina = r.f32();
         own.sprintRecover = r.f32();
         own.tagTimer = r.f32();
@@ -1223,6 +1229,8 @@ void NetSession::applyPlayers(net::Reader& r, double now) {
         own.grounded = bits & 1;
         own.airDucked = bits & 2;
         own.jumpLatch = bits & 4;
+        own.wantProne = bits & 8;
+        own.proneLatch = bits & 16;
         own.primary = readWeapon(r);
         own.secondary = readWeapon(r);
         const uint8_t slot = r.u8();
@@ -1291,6 +1299,7 @@ void NetSession::applyPlayers(net::Reader& r, double now) {
         const uint8_t slot = r.u8();
         const WeaponId held = readWeapon(r);
         const float duck = static_cast<float>(r.u8()) / 255.0f;
+        const float prone = static_cast<float>(r.u8()) / 255.0f;
         const float health = static_cast<float>(r.u8());
         if (!r.ok()) return;
         Player* p = findPlayer(s, id);
@@ -1316,6 +1325,8 @@ void NetSession::applyPlayers(net::Reader& r, double now) {
             p->prevLean = p->lean;
             p->lean = ((bits & 32768) ? 1.0f : 0.0f) - ((bits & 16384) ? 1.0f : 0.0f);
             p->duck = duck;
+            p->prone = prone;
+            p->isProne = prone > 0.5f;
             p->health = health;
             p->activeSlot = slot <= static_cast<uint8_t>(WeaponSlot::Bomb) ? static_cast<WeaponSlot>(slot) : WeaponSlot::Knife;
             switch (p->activeSlot) { // so activeWeapon() names what they hold

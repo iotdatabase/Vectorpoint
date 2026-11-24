@@ -1163,7 +1163,7 @@ void AudioEngine::trackPlayers(const GameState& state, const Player* listener, f
             }
         }
         // (Machines do not sneak: they are heard however slowly they move.)
-        bool quiet = machine ? p.speed < 0.6f : (p.crouch || p.speed < 1.2f); // silent to others
+        bool quiet = machine ? p.speed < 0.6f : (p.crouch || p.isProne || p.speed < 1.2f); // silent to others
         float stepLen = 0.5f * characterStrideLength(p.speed, p.duck, Vec3{0.0f, 0.0f, 1.0f}, walkGaitTop(p.sprinting ? 1.0f : 0.0f));
         if (p.dog) stepLen = 0.5f * clampf(0.16f + 0.22f * p.speed, 0.16f, 0.5f); // a trot: a pair of feet each half stride
         if (p.grounded) {

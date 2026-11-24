@@ -270,10 +270,14 @@ struct Player {
     float stepAccum = 0.0f;  // stride distance accumulator for acoustic Footstep events
     bool grounded = true;
     bool crouch = false;
+    bool isProne = false;    // laying down (prone > 0.5)
+    bool wantProne = false;  // toggled prone stance request
+    bool proneLatch = false;
     bool walking = false;    // moving at the walk (not sprinting)
     bool sprinting = false;
     float sprintRecover = 0.0f; // seconds until the gun is up again after a sprint (no firing before)
     float duck = 0.0f;      // 0 standing .. 1 fully crouched (hull and eye blend)
+    float prone = 0.0f;     // 0 upright/crouch .. 1 fully laying down (hull and eye blend)
     float stamina = 0.0f;   // 0..80, raised by jumping/landing, slows movement and jump height
     bool airDucked = false; // legs tucked during a crouch-jump
     float lean = 0.0f;      // -1 left .. +1 right tactical corner lean (wall-clamped)
@@ -404,7 +408,8 @@ struct PlayerInput {
     float strafe = 0.0f;
     bool jump = false;
     bool crouch = false;
-    bool sprint = false;       // Shift: sprint (only moving forward, not aiming, crouching or firing)
+    bool prone = false;        // X: toggle laying down (prone) for steady sniping and low profile
+    bool sprint = false;       // Shift: sprint (only moving forward, not aiming, crouching, prone or firing)
     bool fire = false;
     bool altFire = false;
     bool aimHold = true;       // rifle scope: holding right mouse past a tap lowers it again on release

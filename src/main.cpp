@@ -1808,6 +1808,7 @@ PlayerInput buildInput() {
         in.strafe = (held(BindAction::MoveRight) ? 1.0f : 0.0f) - (held(BindAction::MoveLeft) ? 1.0f : 0.0f);
         in.jump = held(BindAction::Jump);
         in.crouch = held(BindAction::Crouch);
+        in.prone = held(BindAction::Prone) || edge(BindAction::Prone);
         in.sprint = held(BindAction::Sprint);
         in.reload = held(BindAction::Reload) || edge(BindAction::Reload);
         in.use = held(BindAction::Use);

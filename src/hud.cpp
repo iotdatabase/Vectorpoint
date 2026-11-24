@@ -924,9 +924,9 @@ void Renderer::drawVitals(const Player& p) {
     fillRect(x + half - sc(2), y + sc(14), sc(1), ph - sc(28), kEdge);
 
     // Compact tactical stance / movement badge above Vitals.
-    const char* stance = !p.grounded ? "AIRBORNE" : p.crouch ? "CROUCH" : p.sprinting ? "SPRINT" : (p.scopeLevel > 0 ? "ADS" : nullptr);
+    const char* stance = !p.grounded ? "AIRBORNE" : p.isProne ? "PRONE" : p.crouch ? "CROUCH" : p.sprinting ? "SPRINT" : (p.scopeLevel > 0 ? "ADS" : nullptr);
     if (stance) {
-        D2D1_COLOR_F scCol = p.sprinting ? kAmber : p.crouch ? kCyan : kWhite;
+        D2D1_COLOR_F scCol = p.sprinting ? kAmber : p.isProne ? kGreen : p.crouch ? kCyan : kWhite;
         pill(x + sc(48), y - sc(16), stance, tfSmall_, scCol, 0.22f);
     }
     if (p.defuseKit) pill(x + pw - sc(30), y + sc(26), "KIT", tfSmall_, kGreen, 0.25f);
