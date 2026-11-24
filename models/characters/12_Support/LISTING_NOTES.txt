@@ -1,0 +1,7 @@
+﻿Ballistic Armor Support Soldier
+
+Included formats: FBX, OBJ
+Included textures: _basecolor.jpg, _metallic.jpg, _normal.jpg, _roughness.jpg
+Gallery assets: Support_soldier_in_ballistic_armor_f9409e15.jpg
+
+Before publication, verify license/ownership, scale, polygon count, material assignment, UVs, rigging, and animation. Do not make unverified claims in the listing.

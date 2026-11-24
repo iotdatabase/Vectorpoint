@@ -1,0 +1,7 @@
+﻿Combat Engineer Soldier
+
+Included formats: FBX, OBJ
+Included textures: _basecolor.jpg, _metallic.jpg, _normal.jpg, _roughness.jpg
+Gallery assets: Combat_engineer_soldier_in_armor_432a46f3.jpg
+
+Before publication, verify license/ownership, scale, polygon count, material assignment, UVs, rigging, and animation. Do not make unverified claims in the listing.

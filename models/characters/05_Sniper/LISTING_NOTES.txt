@@ -1,0 +1,7 @@
+﻿Military Sniper Ghillie Suit
+
+Included formats: FBX, OBJ
+Included textures: _basecolor.jpg, _metallic.jpg, _normal.jpg, _roughness.jpg
+Gallery assets: Military_sniper_in_ghillie_suit_099a2977.jpg
+
+Before publication, verify license/ownership, scale, polygon count, material assignment, UVs, rigging, and animation. Do not make unverified claims in the listing.

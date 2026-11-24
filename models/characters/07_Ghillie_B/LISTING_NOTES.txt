@@ -1,0 +1,7 @@
+﻿Modern Military Ghillie Soldier Alt
+
+Included formats: OBJ, ZIP
+Included textures: modern-military-ghillie-soldier-3d-model-mvbhbdfztrh_Material_01_BaseColor.png, modern-military-ghillie-soldier-3d-model-mvbhbdfztrh_Material_01_Metallic.png, modern-military-ghillie-soldier-3d-model-mvbhbdfztrh_Material_01_Normal.png, modern-military-ghillie-soldier-3d-model-mvbhbdfztrh_Material_01_Roughness.png
+Gallery assets: Military_sniper_in_ghillie_suit_099a2977.jpg, Screenshot 2026-11-06 212353.png, Screenshot_2026-11-06_212353.png_9997e770_2K.jpg
+
+Before publication, verify license/ownership, scale, polygon count, material assignment, UVs, rigging, and animation. Do not make unverified claims in the listing.

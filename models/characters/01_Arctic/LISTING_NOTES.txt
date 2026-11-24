@@ -1,0 +1,7 @@
+﻿Arctic Soldier A-Pose
+
+Included formats: FBX, OBJ
+Included textures: _basecolor.jpg, _metallic.jpg, _normal.jpg, _roughness.jpg
+Gallery assets: Arctic_soldier_in_A-pose_527d966c.jpg
+
+Before publication, verify license/ownership, scale, polygon count, material assignment, UVs, rigging, and animation. Do not make unverified claims in the listing.

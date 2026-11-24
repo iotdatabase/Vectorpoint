@@ -1,0 +1,16 @@
+# Blender 5.0.1 MTL File: 'None'
+# www.blender.org
+
+newmtl Material
+Ka 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd _basecolor.jpg
+map_Ns _roughness.jpg
+map_Pr _roughness.jpg
+map_refl _metallic.jpg
+map_Pm _metallic.jpg
+map_Bump -bm 1.000000 _normal.jpg

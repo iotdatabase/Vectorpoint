@@ -1,0 +1,7 @@
+﻿Combat Medic Soldier
+
+Included formats: FBX, OBJ
+Included textures: 
+Gallery assets: Combat_medic_soldier_game_model_a3e10714.jpg
+
+Before publication, verify license/ownership, scale, polygon count, material assignment, UVs, rigging, and animation. Do not make unverified claims in the listing.

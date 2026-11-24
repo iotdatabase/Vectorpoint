@@ -1,0 +1,7 @@
+﻿Exoskeleton Armor Soldier
+
+Included formats: FBX, OBJ
+Included textures: tripo_image_97221ed9-9309-4349-8b19-aa508dac549a_0_Metallic.jpg, tripo_image_97221ed9-9309-4349-8b19-aa508dac549a_0_Roughness.jpg
+Gallery assets: Soldier_wearing_exoskeleton_armor_ec1e44e1.jpg, tripo_image_97221ed9-9309-4349-8b19-aa508dac549a_0.jpg, tripo_image_97221ed9-9309-4349-8b19-aa508dac549a_2.jpg
+
+Before publication, verify license/ownership, scale, polygon count, material assignment, UVs, rigging, and animation. Do not make unverified claims in the listing.

@@ -1,0 +1,7 @@
+﻿Desert Infantry Soldier
+
+Included formats: FBX, OBJ
+Included textures: 
+Gallery assets: Desert_infantry_soldier_in_A-pose_0d5066c1.jpg
+
+Before publication, verify license/ownership, scale, polygon count, material assignment, UVs, rigging, and animation. Do not make unverified claims in the listing.
