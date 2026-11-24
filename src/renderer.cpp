@@ -337,7 +337,7 @@ cbuffer SkinCb : register(b3) {
     float4 SkinC3;
     float4 WrapA;      // image wrap: x metres per picture width, y picture aspect (w / h), z turn (radians), w wear 0..1
     float4 WrapB;      // x, y shift (picture widths / heights), z, w the gun's middle along the bore and in height
-    float4 WrapC;      // x clear coat 0..1, y gun light reflection multiplier (0 = off / matte, 1 = on)
+    float4 WrapC;      // x clear coat 0..1, y gun light reflection multiplier (0 = off / matte, 1 = on), z wrap brightness (0.2..1.5)
 };
 Texture2D WrapTex : register(t7); // the wrap's picture (sRGB, mip-mapped, repeats)
 float hash31(float3 p) {
@@ -1027,7 +1027,7 @@ float4 PSWeapon(PSIn i) : SV_TARGET {
         if (SkinMode.x > 5.5) {
             float3 qn = normalize(mul(float4(ng, 0.0), InvWorld).xyz);
             float4 w = wrapPicture(q, qn);
-            fin = w.rgb / max(w.a, 1e-3);
+            fin = (w.rgb / max(w.a, 1e-3)) * WrapC.z;
             body *= saturate(w.a); // see-through parts of the picture show the factory finish
         } else {
             fin = skinPattern(q);

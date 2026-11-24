@@ -507,15 +507,15 @@ void Renderer::drawWrapEditor(const FrameParams& fp, float x, float y, float w, 
     char buf[96];
     text(fp.wrapEditIndex < 0 ? "NEW WRAP" : "EDIT WRAP", x, y, w, sc(52), tfLarge_, kWhite);
     y += sc(52);
-    const float ph = sc(150);
+    const float ph = sc(122);
     fillRect(x, y, w, ph, kCard);
     if (ID2D1Bitmap* b = wrapThumb(kWrapEditSkin)) drawPicture(b, x + sc(6), y + sc(6), w - sc(12), ph - sc(12), false);
     else text(e.file.empty() ? "No picture yet" : "The picture could not be read", x, y, w, ph, tfBody_, kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
     y += ph + sc(8);
-    button(x, y, w, sc(44), e.file.empty() ? "CHOOSE A PICTURE..." : "CHANGE PICTURE...", {UiAction::WrPick, 0}, mouse, e.file.empty());
-    y += sc(50);
-    text(!fp.wrapStatus.empty() ? fp.wrapStatus : e.name, x, y, w, sc(26), tfSmall_, !fp.wrapStatus.empty() ? rgba(1.0f, 0.45f, 0.35f) : kAccent);
-    y += sc(32);
+    button(x, y, w, sc(42), e.file.empty() ? "CHOOSE A PICTURE..." : "CHANGE PICTURE...", {UiAction::WrPick, 0}, mouse, e.file.empty());
+    y += sc(48);
+    text(!fp.wrapStatus.empty() ? fp.wrapStatus : e.name, x, y, w, sc(24), tfSmall_, !fp.wrapStatus.empty() ? rgba(1.0f, 0.45f, 0.35f) : kAccent);
+    y += sc(28);
     struct Row {
         const char* label;
         float pos;
@@ -531,17 +531,20 @@ void Renderer::drawWrapEditor(const FrameParams& fp, float x, float y, float w, 
     const std::string vUp = buf;
     std::snprintf(buf, sizeof(buf), "%.0f%%", e.wear * 100.0f);
     const std::string vWear = buf;
+    std::snprintf(buf, sizeof(buf), "%.0f%%", e.brightness * 100.0f);
+    const std::string vBright = buf;
     const Row rows[] = {{"SIZE", std::log(std::max(e.size, 0.25f) / 0.25f) / std::log(16.0f), vSize},
                         {"TURN", (e.rotate + 180.0f) / 360.0f, vTurn},
                         {"MOVE ALONG THE GUN", e.moveX + 0.5f, vAlong},
                         {"MOVE UP / DOWN", e.moveY + 0.5f, vUp},
-                        {"WEAR", e.wear, vWear}};
-    for (int i = 0; i < 5; ++i) {
-        text(rows[i].label, x, y, w, sc(22), tfSmall_, kDim);
-        text(rows[i].value, x, y, w, sc(22), tfSmall_, kWhite, DWRITE_TEXT_ALIGNMENT_TRAILING);
-        y += sc(22);
-        loSlider(x + sc(8), y, w - sc(16), sc(28), rows[i].pos, i, mouse);
-        y += sc(34);
+                        {"WEAR", e.wear, vWear},
+                        {"BRIGHTNESS", std::clamp((e.brightness - 0.20f) / 1.30f, 0.0f, 1.0f), vBright}};
+    for (int i = 0; i < 6; ++i) {
+        text(rows[i].label, x, y, w, sc(20), tfSmall_, kDim);
+        text(rows[i].value, x, y, w, sc(20), tfSmall_, kWhite, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        y += sc(20);
+        loSlider(x + sc(8), y, w - sc(16), sc(26), rows[i].pos, i, mouse);
+        y += sc(30);
     }
     text("COAT", x, y, w, sc(22), tfSmall_, kDim);
     y += sc(24);

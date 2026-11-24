@@ -570,6 +570,8 @@ static void testWrapSkins() {
     CHECK(wrapClearCoat(0) > wrapClearCoat(1) && wrapClearCoat(1) > wrapClearCoat(2) && wrapClearCoat(2) == 0.0f);
     for (int i = 0; i < kSkinCount; ++i) CHECK(skinRoughness(kWeaponSkins[i]) >= 0.12f && skinRoughness(kWeaponSkins[i]) <= 0.85f);
     CHECK(skinRoughness(kWeaponSkins[skinByName("Gold")]) < skinRoughness(kWeaponSkins[skinByName("Desert Tan")]));
+    WeaponWrap defWrap;
+    CHECK(defWrap.brightness >= 0.20f && defWrap.brightness <= 1.0f);
 }
 
 static void testSprayClimbs() {

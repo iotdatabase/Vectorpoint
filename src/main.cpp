@@ -665,6 +665,7 @@ void loadPrefs(UiSettings& s) {
             wr.moveY = std::clamp(num(5, 0.0f), -0.5f, 0.5f);
             wr.wear = std::clamp(num(6, 0.1f), 0.0f, 1.0f);
             wr.finish = std::clamp(static_cast<int>(num(7, 1.0f)), 0, 2);
+            wr.brightness = std::clamp(num(8, 0.85f), 0.20f, 1.50f);
             s.wraps.push_back(wr);
         }
     }
@@ -706,7 +707,7 @@ void savePrefs(const UiSettings& s) {
     if (!s.netAddress.empty()) f << "net_address " << s.netAddress << "\n";
     for (const WeaponWrap& w : s.wraps)
         f << "wrap " << w.name << "|" << w.file << "|" << w.size << "|" << w.rotate << "|" << w.moveX << "|" << w.moveY << "|"
-          << w.wear << "|" << w.finish << "\n";
+          << w.wear << "|" << w.finish << "|" << w.brightness << "\n";
     for (WeaponId id : kArsenalGuns) {
         const uint8_t dc = s.dotColor[static_cast<int>(id)];
         if (dc != 0) f << "dot " << getWeaponSpec(id).name << "|red\n";
@@ -881,6 +882,7 @@ void wrapSliderTo(float x) {
     case 2: e.moveX = std::round((pos - 0.5f) * 100.0f) / 100.0f; break;
     case 3: e.moveY = std::round((pos - 0.5f) * 100.0f) / 100.0f; break;
     case 4: e.wear = std::round(pos * 100.0f) / 100.0f; break;
+    case 5: e.brightness = std::round((0.20f + pos * 1.30f) * 100.0f) / 100.0f; break;
     default: break;
     }
     a.renderer.setWrapEdit(&e);

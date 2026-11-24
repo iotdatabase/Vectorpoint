@@ -1583,6 +1583,7 @@ void Renderer::setSkinSpace(const Mat4& world, int skin) {
         cb[42] = 0.5f * (lo.z + hi.z);
         cb[43] = 0.5f * (lo.y + hi.y);
         cb[44] = wrapClearCoat(wrap->finish);
+        cb[46] = std::clamp(wrap->brightness, 0.20f, 1.50f);
         ID3D11ShaderResourceView* srv = wg->img.srv;
         ctx_->PSSetShaderResources(7, 1, &srv);
     } else if (skin > 0 && !isWrapSkin(skin)) {
@@ -1596,6 +1597,7 @@ void Renderer::setSkinSpace(const Mat4& world, int skin) {
         cb[44] = k.pattern == 5 ? 0.0f : 0.25f;
     } // else the factory finish: mode 0, the texture as it is
     cb[45] = gunReflections_ ? 1.0f : 0.0f; // WrapC.y: toggle gun light reflections / specular on or off
+    if (cb[46] <= 0.0f) cb[46] = 1.0f;      // WrapC.z: default brightness 1.0 for non-wrap skins
     D3D11_MAPPED_SUBRESOURCE ms;
     if (FAILED(ctx_->Map(skinCb_, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) return;
     std::memcpy(ms.pData, cb, sizeof(cb));

@@ -69,6 +69,7 @@ struct WeaponWrap {
     float moveY = 0.0f;  // shift up / down, in picture heights
     float wear = 0.10f;  // 0 factory new .. 1 battle worn (chipped edges show the gun underneath)
     int finish = 1;      // 0 gloss, 1 satin, 2 matte
+    float brightness = 0.85f; // 0.20..1.50 wrap light/albedo brightness multiplier (default slightly toned down)
 };
 inline constexpr int kWrapSkinBase = 64;
 inline constexpr int kMaxWraps = 64;

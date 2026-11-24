@@ -283,7 +283,7 @@ struct UiAction {
         LoWrapNew,     // make a new wrap (opens the editor and the picture chooser)
         LoWrapEdit,    // param = wrap index: edit it
         WrPick,        // wrap editor: choose the picture
-        WrSlider,      // param = 0 size, 1 turn, 2 along, 3 up / down, 4 wear (dragged; main.cpp maps the mouse onto the track)
+        WrSlider,      // param = 0 size, 1 turn, 2 along, 3 up / down, 4 wear, 5 brightness (dragged; main.cpp maps onto track)
         WrFinish,      // param = 0 gloss, 1 satin, 2 matte
         WrSave,
         WrCancel,
