@@ -1,0 +1,132 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint tools/propbuild.cpp"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "industrial_generic_building_2",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "name": "industrial_generic_building_2",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "Industrial_Trim_FLR_1_Dif",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 0
+   },
+   "doubleSided": true
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  }
+ ],
+ "images": [
+  {
+   "uri": "tex/industrial_12.dds"
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 10840,
+   "uri": "industrial_generic_building_2.bin"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 3336,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 3336,
+   "byteLength": 3336,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 6672,
+   "byteLength": 2224,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 8896,
+   "byteLength": 1944,
+   "target": 34963
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 278,
+   "type": "VEC3",
+   "min": [
+    -2.450160026550293,
+    0.0,
+    -2.4745054244995117
+   ],
+   "max": [
+    2.4501638412475586,
+    3.9348626136779785,
+    2.1443986892700195
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 278,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 278,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5125,
+   "count": 486,
+   "type": "SCALAR"
+  }
+ ]
+}

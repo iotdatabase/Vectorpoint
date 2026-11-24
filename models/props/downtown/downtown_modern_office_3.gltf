@@ -1,0 +1,221 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint tools/propbuild.cpp"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "downtown_modern_office_3",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "name": "downtown_modern_office_3",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    },
+    {
+     "attributes": {
+      "POSITION": 4,
+      "NORMAL": 5,
+      "TEXCOORD_0": 6
+     },
+     "indices": 7,
+     "material": 1
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "Downtown_Facade_FLR_7",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 0
+   },
+   "doubleSided": true
+  },
+  {
+   "name": "Downtown_Modern_Firstfloor_FLR_1",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 1
+    },
+    "metallicFactor": 0
+   },
+   "doubleSided": true
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  },
+  {
+   "source": 1
+  }
+ ],
+ "images": [
+  {
+   "uri": "tex/downtown_29.dds"
+  },
+  {
+   "uri": "tex/downtown_32.dds"
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 30616,
+   "uri": "downtown_modern_office_3.bin"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 3372,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 3372,
+   "byteLength": 3372,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 6744,
+   "byteLength": 2248,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 8992,
+   "byteLength": 1716,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 10708,
+   "byteLength": 6012,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 16720,
+   "byteLength": 6012,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 22732,
+   "byteLength": 4008,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 26740,
+   "byteLength": 3876,
+   "target": 34963
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 281,
+   "type": "VEC3",
+   "min": [
+    -6.2270660400390625,
+    2.5197324752807617,
+    -11.10519027709961
+   ],
+   "max": [
+    7.077991485595703,
+    18.39395523071289,
+    11.929790496826172
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 281,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 281,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5125,
+   "count": 429,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 501,
+   "type": "VEC3",
+   "min": [
+    -6.2270660400390625,
+    0.0,
+    -11.10519027709961
+   ],
+   "max": [
+    6.7812652587890625,
+    18.39395523071289,
+    11.65939712524414
+   ]
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5126,
+   "count": 501,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5126,
+   "count": 501,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5125,
+   "count": 969,
+   "type": "SCALAR"
+  }
+ ]
+}

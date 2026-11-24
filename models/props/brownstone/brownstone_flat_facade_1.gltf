@@ -1,0 +1,399 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint tools/propbuild.cpp"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "brownstone_flat_facade_1",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "name": "brownstone_flat_facade_1",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    },
+    {
+     "attributes": {
+      "POSITION": 4,
+      "NORMAL": 5,
+      "TEXCOORD_0": 6
+     },
+     "indices": 7,
+     "material": 1
+    },
+    {
+     "attributes": {
+      "POSITION": 8,
+      "NORMAL": 9,
+      "TEXCOORD_0": 10
+     },
+     "indices": 11,
+     "material": 2
+    },
+    {
+     "attributes": {
+      "POSITION": 12,
+      "NORMAL": 13,
+      "TEXCOORD_0": 14
+     },
+     "indices": 15,
+     "material": 3
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "Brownstone_Facade_Flr_2",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 0
+   },
+   "doubleSided": true
+  },
+  {
+   "name": "Brownstone_Firstfloor_1",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 1
+    },
+    "metallicFactor": 0
+   },
+   "doubleSided": true
+  },
+  {
+   "name": "Brownstone_Facade_Flr_6",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 2
+    },
+    "metallicFactor": 0
+   },
+   "doubleSided": true
+  },
+  {
+   "name": "Brownstone_Maskedstuff_1",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 3
+    },
+    "metallicFactor": 0
+   },
+   "doubleSided": true
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  },
+  {
+   "source": 1
+  },
+  {
+   "source": 2
+  },
+  {
+   "source": 3
+  }
+ ],
+ "images": [
+  {
+   "uri": "tex/brownstone_9.dds"
+  },
+  {
+   "uri": "tex/brownstone_12.dds"
+  },
+  {
+   "uri": "tex/brownstone_15.dds"
+  },
+  {
+   "uri": "tex/brownstone_18.dds"
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 249464,
+   "uri": "brownstone_flat_facade_1.bin"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 35208,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 35208,
+   "byteLength": 35208,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 70416,
+   "byteLength": 23472,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 93888,
+   "byteLength": 21720,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 115608,
+   "byteLength": 31896,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 147504,
+   "byteLength": 31896,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 179400,
+   "byteLength": 21264,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 200664,
+   "byteLength": 20880,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 221544,
+   "byteLength": 5568,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 227112,
+   "byteLength": 5568,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 232680,
+   "byteLength": 3712,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 236392,
+   "byteLength": 3456,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 239848,
+   "byteLength": 2976,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 242824,
+   "byteLength": 2976,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 245800,
+   "byteLength": 1984,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 247784,
+   "byteLength": 1680,
+   "target": 34963
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 2934,
+   "type": "VEC3",
+   "min": [
+    -15.000003814697266,
+    4.1350722312927246e-07,
+    -10.065021514892578
+   ],
+   "max": [
+    15.0013427734375,
+    22.76512908935547,
+    10.39376449584961
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 2934,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 2934,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5125,
+   "count": 5430,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 2658,
+   "type": "VEC3",
+   "min": [
+    -14.080390930175781,
+    0.0,
+    9.631343841552734
+   ],
+   "max": [
+    15.000003814697266,
+    17.058452606201172,
+    11.317394256591797
+   ]
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5126,
+   "count": 2658,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5126,
+   "count": 2658,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5125,
+   "count": 5220,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 8,
+   "componentType": 5126,
+   "count": 464,
+   "type": "VEC3",
+   "min": [
+    -15.000003814697266,
+    9.648501873016357e-07,
+    -1.5107421875
+   ],
+   "max": [
+    13.770317077636719,
+    22.7651309967041,
+    10.065021514892578
+   ]
+  },
+  {
+   "bufferView": 9,
+   "componentType": 5126,
+   "count": 464,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 10,
+   "componentType": 5126,
+   "count": 464,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 11,
+   "componentType": 5125,
+   "count": 864,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 12,
+   "componentType": 5126,
+   "count": 248,
+   "type": "VEC3",
+   "min": [
+    -7.259781360626221,
+    4.751779079437256,
+    9.911357879638672
+   ],
+   "max": [
+    7.279787540435791,
+    16.729843139648438,
+    11.278087615966797
+   ]
+  },
+  {
+   "bufferView": 13,
+   "componentType": 5126,
+   "count": 248,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 14,
+   "componentType": 5126,
+   "count": 248,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 15,
+   "componentType": 5125,
+   "count": 420,
+   "type": "SCALAR"
+  }
+ ]
+}

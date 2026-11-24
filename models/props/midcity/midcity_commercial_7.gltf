@@ -1,0 +1,132 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint tools/propbuild.cpp"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "midcity_commercial_7",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "name": "midcity_commercial_7",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "Midcity_Facade_FLR_2",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 0
+   },
+   "doubleSided": true
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  }
+ ],
+ "images": [
+  {
+   "uri": "tex/midcity_0.dds"
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 8464,
+   "uri": "midcity_commercial_7.bin"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 2616,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 2616,
+   "byteLength": 2616,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 5232,
+   "byteLength": 1744,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 6976,
+   "byteLength": 1488,
+   "target": 34963
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 218,
+   "type": "VEC3",
+   "min": [
+    -6.0,
+    0.0,
+    -10.056458473205566
+   ],
+   "max": [
+    6.3786773681640625,
+    6.148000240325928,
+    10.056458473205566
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 218,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 218,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5125,
+   "count": 372,
+   "type": "SCALAR"
+  }
+ ]
+}

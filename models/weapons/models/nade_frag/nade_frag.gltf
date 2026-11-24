@@ -1,0 +1,166 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint tools/nadebuild.cpp"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0,
+    1
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "nade_frag",
+   "mesh": 0
+  },
+  {
+   "name": "weapon_hand_r",
+   "translation": [
+    0.0,
+    -0.0178,
+    0.0
+   ]
+  }
+ ],
+ "meshes": [
+  {
+   "name": "nade_frag",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TANGENT": 2,
+      "TEXCOORD_0": 3
+     },
+     "indices": 4,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "nade_frag_0",
+   "normalTexture": {
+    "index": 1
+   },
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicRoughnessTexture": {
+     "index": 2
+    },
+    "metallicFactor": 1.0,
+    "roughnessFactor": 1.0
+   }
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  },
+  {
+   "source": 1
+  },
+  {
+   "source": 2
+  }
+ ],
+ "images": [
+  {
+   "uri": "nade_frag_0_color.png"
+  },
+  {
+   "uri": "nade_frag_0_normal.png"
+  },
+  {
+   "uri": "nade_frag_0_orm.png"
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 251736,
+   "uri": "nade_frag.bin"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 47796,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 47796,
+   "byteLength": 47796,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 95592,
+   "byteLength": 63728,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 159320,
+   "byteLength": 31864,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 191184,
+   "byteLength": 60552,
+   "target": 34963
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 3983,
+   "type": "VEC3",
+   "min": [
+    -0.02931380644440651,
+    -0.04450000077486038,
+    -0.03126891329884529
+   ],
+   "max": [
+    0.02931380644440651,
+    0.04450000077486038,
+    0.03126891329884529
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 3983,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 3983,
+   "type": "VEC4"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5126,
+   "count": 3983,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5125,
+   "count": 15138,
+   "type": "SCALAR"
+  }
+ ]
+}

@@ -1,0 +1,132 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint tools/propbuild.cpp"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "brownstone_classic_1",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "name": "brownstone_classic_1",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "Brownstone_Facade_Flr_1",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 0
+   },
+   "doubleSided": true
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  }
+ ],
+ "images": [
+  {
+   "uri": "tex/brownstone_0.dds"
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 120992,
+   "uri": "brownstone_classic_1.bin"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 37272,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 37272,
+   "byteLength": 37272,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 74544,
+   "byteLength": 24848,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 99392,
+   "byteLength": 21600,
+   "target": 34963
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 3106,
+   "type": "VEC3",
+   "min": [
+    -9.678455352783203,
+    0.0,
+    -11.52487850189209
+   ],
+   "max": [
+    9.69124984741211,
+    13.216208457946777,
+    11.524876594543457
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 3106,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 3106,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5125,
+   "count": 5400,
+   "type": "SCALAR"
+  }
+ ]
+}

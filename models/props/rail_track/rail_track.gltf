@@ -1,0 +1,132 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint tools/propbuild.cpp"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "rail_track",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "name": "rail_track",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "default",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 0
+   },
+   "doubleSided": true
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  }
+ ],
+ "images": [
+  {
+   "uri": "tex/rail_track_0.dds"
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 286528,
+   "uri": "rail_track.bin"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 86064,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 86064,
+   "byteLength": 86064,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 172128,
+   "byteLength": 57376,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 229504,
+   "byteLength": 57024,
+   "target": 34963
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 7172,
+   "type": "VEC3",
+   "min": [
+    -1.2999999523162842,
+    0.0,
+    -2.228583335876465
+   ],
+   "max": [
+    1.2999999523162842,
+    0.39417940378189087,
+    2.2285828590393066
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 7172,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 7172,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5125,
+   "count": 14256,
+   "type": "SCALAR"
+  }
+ ]
+}

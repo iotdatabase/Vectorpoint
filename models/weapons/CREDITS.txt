@@ -1,0 +1,15 @@
+Grenade models (models/weapons/models/nade_*), converted by tools/nadebuild.cpp from these Sketchfab downloads.
+All are licensed Creative Commons Attribution 4.0 (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+Changes: only the grenade itself kept (other copies, the molotov's flame pictures left out), stood upright, sized to the
+real grenade, textures resized to 1024 px and repacked.
+
+nade_frag     "M67" by Firewarden
+              https://sketchfab.com/3d-models/m67-52dc34ff97984927b0322326e3171467
+nade_flash    "M84 Stun grenade / Flashbang" by leroycake
+              https://sketchfab.com/3d-models/m84-stun-grenade-flashbang-791856c40ca547648076040540931f30
+nade_smoke    "M18 Smoke Grenade" by vanillatography
+              https://sketchfab.com/3d-models/m18-smoke-grenade-46343925ad0e47cf927e66da7953c372
+nade_molotov  "Molotov Cocktail" by LiliumLetifer
+              https://sketchfab.com/3d-models/molotov-cocktail-e57a0fd669974a3dab7d3919bda9032c
+
+To rebuild: download each as GLB into one folder, then  build\tools\nadebuild.exe --src <that folder>

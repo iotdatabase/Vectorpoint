@@ -1,0 +1,132 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint tools/propbuild.cpp"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "rural_trailer_h_2",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "name": "rural_trailer_h_2",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "Rural_Trailer_Stuff_1",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 0
+   },
+   "doubleSided": true
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  }
+ ],
+ "images": [
+  {
+   "uri": "tex/rural_3.dds"
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 39496,
+   "uri": "rural_trailer_h_2.bin"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 11472,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 11472,
+   "byteLength": 11472,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 22944,
+   "byteLength": 7648,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 30592,
+   "byteLength": 8904,
+   "target": 34963
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 956,
+   "type": "VEC3",
+   "min": [
+    -1.4159965515136719,
+    0.0,
+    -4.75251579284668
+   ],
+   "max": [
+    1.4159927368164062,
+    2.9800097942352295,
+    3.0187320709228516
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 956,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 956,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5125,
+   "count": 2226,
+   "type": "SCALAR"
+  }
+ ]
+}

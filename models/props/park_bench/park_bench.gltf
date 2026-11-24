@@ -1,0 +1,221 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint tools/propbuild.cpp"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "park_bench",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "name": "park_bench",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    },
+    {
+     "attributes": {
+      "POSITION": 4,
+      "NORMAL": 5,
+      "TEXCOORD_0": 6
+     },
+     "indices": 7,
+     "material": 1
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "Bench_Metal",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 0
+   },
+   "doubleSided": true
+  },
+  {
+   "name": "Bench_Wood",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 1
+    },
+    "metallicFactor": 0
+   },
+   "doubleSided": true
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  },
+  {
+   "source": 1
+  }
+ ],
+ "images": [
+  {
+   "uri": "tex/park_bench_0.dds"
+  },
+  {
+   "uri": "tex/park_bench_3.dds"
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 116944,
+   "uri": "park_bench.bin"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 23400,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 23400,
+   "byteLength": 23400,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 46800,
+   "byteLength": 15600,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 62400,
+   "byteLength": 30528,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 92928,
+   "byteLength": 7296,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 100224,
+   "byteLength": 7296,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 107520,
+   "byteLength": 4864,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 112384,
+   "byteLength": 4560,
+   "target": 34963
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 1950,
+   "type": "VEC3",
+   "min": [
+    -1.0252658128738403,
+    0.0,
+    -0.2757948637008667
+   ],
+   "max": [
+    1.0252658128738403,
+    0.6011413931846619,
+    0.19430777430534363
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 1950,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 1950,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5125,
+   "count": 7632,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 608,
+   "type": "VEC3",
+   "min": [
+    -0.9924887418746948,
+    0.2437879890203476,
+    -0.27102798223495483
+   ],
+   "max": [
+    0.9926224946975708,
+    0.5948418974876404,
+    0.13727456331253052
+   ]
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5126,
+   "count": 608,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5126,
+   "count": 608,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5125,
+   "count": 1140,
+   "type": "SCALAR"
+  }
+ ]
+}

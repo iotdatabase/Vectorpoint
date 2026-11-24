@@ -1,0 +1,213 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint tools/propbuild.cpp"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "street_lamp",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "name": "street_lamp",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    },
+    {
+     "attributes": {
+      "POSITION": 4,
+      "NORMAL": 5,
+      "TEXCOORD_0": 6
+     },
+     "indices": 7,
+     "material": 1
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "light",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     0.0,
+     0.0,
+     0.0,
+     0.0744
+    ],
+    "metallicFactor": 0
+   },
+   "alphaMode": "BLEND",
+   "doubleSided": true
+  },
+  {
+   "name": "lambert2",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 0
+   },
+   "doubleSided": true
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  }
+ ],
+ "images": [
+  {
+   "uri": "tex/street_lamp_0.dds"
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 329560,
+   "uri": "street_lamp.bin"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 1500,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 1500,
+   "byteLength": 1500,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 3000,
+   "byteLength": 1000,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 4000,
+   "byteLength": 1968,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 5968,
+   "byteLength": 86940,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 92908,
+   "byteLength": 86940,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 179848,
+   "byteLength": 57960,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 237808,
+   "byteLength": 91752,
+   "target": 34963
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 125,
+   "type": "VEC3",
+   "min": [
+    -0.8022604584693909,
+    5.579069137573242,
+    -0.18704485893249512
+   ],
+   "max": [
+    -0.42817097902297974,
+    5.70181941986084,
+    0.18704506754875183
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 125,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 125,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5125,
+   "count": 492,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 7245,
+   "type": "VEC3",
+   "min": [
+    -0.8456447124481201,
+    0.0,
+    -0.23042914271354675
+   ],
+   "max": [
+    0.17493633925914764,
+    7.0,
+    0.23042932152748108
+   ]
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5126,
+   "count": 7245,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5126,
+   "count": 7245,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5125,
+   "count": 22938,
+   "type": "SCALAR"
+  }
+ ]
+}

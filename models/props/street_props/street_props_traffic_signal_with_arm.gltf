@@ -1,0 +1,132 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint tools/propbuild.cpp"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "street_props_traffic_signal_with_arm",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "name": "street_props_traffic_signal_with_arm",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "metal_street_props",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 0
+   },
+   "doubleSided": true
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  }
+ ],
+ "images": [
+  {
+   "uri": "tex/street_props_0.dds"
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 85600,
+   "uri": "street_props_traffic_signal_with_arm.bin"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 23100,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 23100,
+   "byteLength": 23100,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 46200,
+   "byteLength": 15400,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 61600,
+   "byteLength": 24000,
+   "target": 34963
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 1925,
+   "type": "VEC3",
+   "min": [
+    -3.7519123554229736,
+    0.0,
+    -0.1984299123287201
+   ],
+   "max": [
+    0.19842982292175293,
+    5.551494121551514,
+    0.3688962459564209
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 1925,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 1925,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5125,
+   "count": 6000,
+   "type": "SCALAR"
+  }
+ ]
+}

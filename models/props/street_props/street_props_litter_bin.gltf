@@ -1,0 +1,132 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint tools/propbuild.cpp"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "street_props_litter_bin",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "name": "street_props_litter_bin",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "metal_street_props",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 0
+   },
+   "doubleSided": true
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  }
+ ],
+ "images": [
+  {
+   "uri": "tex/street_props_0.dds"
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 76840,
+   "uri": "street_props_litter_bin.bin"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 20976,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 20976,
+   "byteLength": 20976,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 41952,
+   "byteLength": 13984,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 55936,
+   "byteLength": 20904,
+   "target": 34963
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 1748,
+   "type": "VEC3",
+   "min": [
+    -0.3408336043357849,
+    0.0,
+    -0.34083324670791626
+   ],
+   "max": [
+    0.3408322334289551,
+    0.9148705005645752,
+    0.3408326506614685
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 1748,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 1748,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5125,
+   "count": 5226,
+   "type": "SCALAR"
+  }
+ ]
+}

@@ -1,0 +1,162 @@
+newmtl Barrel1Mtl
+Material Color
+Ka 0.373615 0.368591 0.383775
+Kd 0.373615 0.368591 0.383775
+Ks 0.0322335 0.0318 0.03311 
+
+d 1
+
+Ns 0
+
+map_Ka Barrel1_diff.png
+map_Kd Barrel1_diff.png
+map_d Barrel1_diff.png
+
+map_Bump Barrel1_nmap.png
+
+map_Ns Barrel1_spec.png
+
+newmtl Sight1Mtl
+Material Color
+Ka 0.373615 0.368591 0.383775
+Kd 0.373615 0.368591 0.383775
+Ks 0.0322335 0.0318 0.03311 
+
+d 1
+
+Ns 0
+
+map_Ka Sight1_diff.png
+map_Kd Sight1_diff.png
+map_d Sight1_diff.png
+
+map_Bump Sight1_nmap.png
+
+map_Ns Sight1_spec.png
+
+newmtl Catch1Mtl
+Material Color
+Ka 0.373615 0.368591 0.383775
+Kd 0.373615 0.368591 0.383775
+Ks 0.0322335 0.0318 0.03311 
+
+d 1
+
+Ns 0
+
+map_Ka Catch1_diff.png
+map_Kd Catch1_diff.png
+map_d Catch1_diff.png
+
+map_Bump Catch1_nmap.png
+
+map_Ns Catch1_spec.png
+
+newmtl Base1Mtl
+Material Color
+Ka 0.373615 0.368591 0.383775
+Kd 0.373615 0.368591 0.383775
+Ks 0.0322335 0.0318 0.03311 
+
+d 1
+
+Ns 0
+
+map_Ka Window1_diff.png
+map_Kd Window1_diff.png
+map_d Window1_diff.png
+
+map_Bump Window1_nmap.png
+
+map_Ns Window1_spec.png
+
+newmtl Bullets1Mtl
+Material Color
+Ka 0.373615 0.368591 0.383775
+Kd 0.373615 0.368591 0.383775
+Ks 0.0322335 0.0318 0.03311 
+
+d 1
+
+Ns 0
+
+map_Ka Bullets1_diff.png
+map_Kd Bullets1_diff.png
+map_d Bullets1_diff.png
+
+map_Bump Bullets1_nmap.png
+
+map_Ns Bullets1_spec.png
+
+newmtl FlashHider1Mtl
+Material Color
+Ka 0.373615 0.368591 0.383775
+Kd 0.373615 0.368591 0.383775
+Ks 0.0322335 0.0318 0.03311 
+
+d 1
+
+Ns 0
+
+map_Ka FlashHider1_diff.png
+map_Kd FlashHider1_diff.png
+map_d FlashHider1_diff.png
+
+map_Bump FlashHider1_nmap.png
+
+map_Ns FlashHider1_spec.png
+
+newmtl Window1Mtl
+Material Color
+Ka 0.373615 0.368591 0.383775
+Kd 0.373615 0.368591 0.383775
+Ks 0.0322335 0.0318 0.03311 
+
+d 0.501961
+
+Ns 0
+
+map_Ka Window1_diff.png
+map_Kd Window1_diff.png
+map_d Window1_diff.png
+
+map_Bump Window1_nmap.png
+
+map_Ns Window1_spec.png
+
+newmtl Grip1Mtl
+Material Color
+Ka 0.373615 0.368591 0.383775
+Kd 0.373615 0.368591 0.383775
+Ks 0.0322335 0.0318 0.03311 
+
+d 1
+
+Ns 0
+
+map_Ka Grip1_diff.png
+map_Kd Grip1_diff.png
+map_d Grip1_diff.png
+
+map_Bump Grip1_nmap.png
+
+map_Ns Grip1_spec.png
+
+newmtl Stock1Mtl
+Material Color
+Ka 0.373615 0.368591 0.383775
+Kd 0.373615 0.368591 0.383775
+Ks 0.0322335 0.0318 0.03311 
+
+d 1
+
+Ns 0
+
+map_Ka Stock1_diff.png
+map_Kd Stock1_diff.png
+map_d Stock1_diff.png
+
+map_Bump Stock1_nmap.png
+
+map_Ns Stock1_spec.png
+

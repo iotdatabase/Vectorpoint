@@ -1,0 +1,223 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint tools/propbuild.cpp"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "oak_oak_tree_medium",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "name": "oak_oak_tree_medium",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    },
+    {
+     "attributes": {
+      "POSITION": 4,
+      "NORMAL": 5,
+      "TEXCOORD_0": 6
+     },
+     "indices": 7,
+     "material": 1
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "bark1",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 0
+   },
+   "doubleSided": true
+  },
+  {
+   "name": "leaf1",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 1
+    },
+    "metallicFactor": 0
+   },
+   "alphaMode": "MASK",
+   "alphaCutoff": 0.5,
+   "doubleSided": true
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  },
+  {
+   "source": 1
+  }
+ ],
+ "images": [
+  {
+   "uri": "tex/oak_0.dds"
+  },
+  {
+   "uri": "tex/oak_3.dds"
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 106356,
+   "uri": "oak_oak_tree_medium.bin"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 15708,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 15708,
+   "byteLength": 15708,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 31416,
+   "byteLength": 10472,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 41888,
+   "byteLength": 23436,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 65324,
+   "byteLength": 10896,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 76220,
+   "byteLength": 10896,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 87116,
+   "byteLength": 7264,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 94380,
+   "byteLength": 11976,
+   "target": 34963
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 1309,
+   "type": "VEC3",
+   "min": [
+    -1.255869746208191,
+    0.0,
+    -1.6476582288742065
+   ],
+   "max": [
+    2.226644515991211,
+    7.6430206298828125,
+    2.1280970573425293
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 1309,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 1309,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5125,
+   "count": 5859,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 908,
+   "type": "VEC3",
+   "min": [
+    -2.963327407836914,
+    1.5821213722229004,
+    -3.1494336128234863
+   ],
+   "max": [
+    4.0044450759887695,
+    8.0,
+    3.4494504928588867
+   ]
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5126,
+   "count": 908,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5126,
+   "count": 908,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5125,
+   "count": 2994,
+   "type": "SCALAR"
+  }
+ ]
+}

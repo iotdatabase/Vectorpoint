@@ -1,0 +1,166 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint tools/nadebuild.cpp"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0,
+    1
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "nade_molotov",
+   "mesh": 0
+  },
+  {
+   "name": "weapon_hand_r",
+   "translation": [
+    0.0,
+    -0.0432,
+    0.0
+   ]
+  }
+ ],
+ "meshes": [
+  {
+   "name": "nade_molotov",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TANGENT": 2,
+      "TEXCOORD_0": 3
+     },
+     "indices": 4,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "nade_molotov_0",
+   "normalTexture": {
+    "index": 1
+   },
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicRoughnessTexture": {
+     "index": 2
+    },
+    "metallicFactor": 1.0,
+    "roughnessFactor": 1.0
+   }
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  },
+  {
+   "source": 1
+  },
+  {
+   "source": 2
+  }
+ ],
+ "images": [
+  {
+   "uri": "nade_molotov_0_color.png"
+  },
+  {
+   "uri": "nade_molotov_0_normal.png"
+  },
+  {
+   "uri": "nade_molotov_0_orm.png"
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 546192,
+   "uri": "nade_molotov.bin"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 106032,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 106032,
+   "byteLength": 106032,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 212064,
+   "byteLength": 141376,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 353440,
+   "byteLength": 70688,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 424128,
+   "byteLength": 122064,
+   "target": 34963
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 8836,
+   "type": "VEC3",
+   "min": [
+    -0.032989874482154846,
+    -0.11999999731779099,
+    -0.08053962886333466
+   ],
+   "max": [
+    0.032989874482154846,
+    0.11999999731779099,
+    0.08053962886333466
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 8836,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 8836,
+   "type": "VEC4"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5126,
+   "count": 8836,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5125,
+   "count": 30516,
+   "type": "SCALAR"
+  }
+ ]
+}

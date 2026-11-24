@@ -1,0 +1,132 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint tools/propbuild.cpp"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "industrial_watertower_1",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "name": "industrial_watertower_1",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "Industrial_Trim_FLR_1",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 0
+   },
+   "doubleSided": true
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  }
+ ],
+ "images": [
+  {
+   "uri": "tex/industrial_12.dds"
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 30936,
+   "uri": "industrial_watertower_1.bin"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 8964,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 8964,
+   "byteLength": 8964,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 17928,
+   "byteLength": 5976,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 23904,
+   "byteLength": 7032,
+   "target": 34963
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 747,
+   "type": "VEC3",
+   "min": [
+    -5.157693862915039,
+    0.0,
+    -4.8753204345703125
+   ],
+   "max": [
+    4.63670539855957,
+    24.261205673217773,
+    4.8753204345703125
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 747,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 747,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5125,
+   "count": 1758,
+   "type": "SCALAR"
+  }
+ ]
+}

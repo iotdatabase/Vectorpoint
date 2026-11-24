@@ -1,0 +1,133 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint tools/propbuild.cpp"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "lamp_post",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "name": "lamp_post",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "Scene_-_Root",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 0
+   },
+   "alphaMode": "BLEND",
+   "doubleSided": true
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  }
+ ],
+ "images": [
+  {
+   "uri": "tex/lamp_post_0.dds"
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 47520,
+   "uri": "lamp_post.bin"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 11952,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 11952,
+   "byteLength": 11952,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 23904,
+   "byteLength": 7968,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 31872,
+   "byteLength": 15648,
+   "target": 34963
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 996,
+   "type": "VEC3",
+   "min": [
+    -0.9162583947181702,
+    0.0,
+    -0.21536566317081451
+   ],
+   "max": [
+    0.17050310969352722,
+    4.685701847076416,
+    0.21536484360694885
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 996,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 996,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5125,
+   "count": 3912,
+   "type": "SCALAR"
+  }
+ ]
+}

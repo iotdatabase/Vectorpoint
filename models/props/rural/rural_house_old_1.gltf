@@ -1,0 +1,132 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint tools/propbuild.cpp"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "rural_house_old_1",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "name": "rural_house_old_1",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "Material_39",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 0
+   },
+   "doubleSided": true
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  }
+ ],
+ "images": [
+  {
+   "uri": "tex/rural_6.dds"
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 59112,
+   "uri": "rural_house_old_1.bin"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 18180,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 18180,
+   "byteLength": 18180,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 36360,
+   "byteLength": 12120,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 48480,
+   "byteLength": 10632,
+   "target": 34963
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 1515,
+   "type": "VEC3",
+   "min": [
+    -3.40981388092041,
+    0.0,
+    -4.220396995544434
+   ],
+   "max": [
+    3.4889001846313477,
+    4.791326999664307,
+    3.6013574600219727
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 1515,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 1515,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5125,
+   "count": 2658,
+   "type": "SCALAR"
+  }
+ ]
+}

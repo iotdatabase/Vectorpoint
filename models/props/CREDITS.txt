@@ -1,0 +1,61 @@
+Placeable objects (level editor: Props > Objects)
+=================================================
+
+These models were downloaded from Sketchfab (https://sketchfab.com) on 2026-11-21. Every one is licensed under
+Creative Commons Attribution 4.0 (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/): free to use and adapt,
+including commercially, as long as the author is credited, as here.
+
+Changes made for the game (tools/propbuild.cpp): split into separate objects, scaled to metres, turned upright and to
+face +Z, set on the ground, their colour textures resized to at most 2048 px (car interiors, tyres, plates and badges
+1024 px) and block-compressed; normal, roughness and other maps are not used. The station in station\ is the game's
+own model (tools/stationbuild.cpp).
+
+  Folder               Model                                                    Author
+  -------------------  -------------------------------------------------------  ------------------------------
+  downtown             Downtown Buildings Set - Low Poly model                  DanielZhabotinsky
+                       https://sketchfab.com/3d-models/7378e7fb9c914c39880d9913a6f4e1d6
+  midcity              Midcity Buildings Set - Low Poly model                   DanielZhabotinsky
+                       https://sketchfab.com/3d-models/d5cbc471d20c4c9da31c3df656648916
+  brownstone           Brownstone Building Set - Low poly model                 DanielZhabotinsky
+                       https://sketchfab.com/3d-models/b15e6344acd844eabc823e1cc8332574
+  rural                Rural Buildings Set - Low Poly models                    DanielZhabotinsky
+                       https://sketchfab.com/3d-models/51ab7e74bac347a89725f1d22b928edf
+  industrial           Industrial Buildings Set - Low poly models               DanielZhabotinsky
+                       https://sketchfab.com/3d-models/e0b0d0342be24e6c923319991a2a4d3d
+  car_fairheaven       Fairheaven LT '80 - Low poly model                       DanielZhabotinsky
+                       https://sketchfab.com/3d-models/e2678da920cc4be68dbc193727919ffb
+  car_negotiator       Negotiator '80 - Low poly model                          DanielZhabotinsky
+                       https://sketchfab.com/3d-models/892b2684fb37442299bfad9222cf331c
+  car_taxi             Canyon '75 Taxi - Low poly model                         DanielZhabotinsky
+                       https://sketchfab.com/3d-models/9e8f92a215784f3d8aaaaeab1bef54c4
+  car_kiri             Kiri '86 - Low poly model                                DanielZhabotinsky
+                       https://sketchfab.com/3d-models/5c17c582ef9549798f694b660feea42a
+  car_police           Fairheaven LT '80 Cop Cruiser - Low poly model           DanielZhabotinsky
+                       https://sketchfab.com/3d-models/61766c1e6e1e4b2b803c174f33433a74
+  car_van              French delivery van - Low poly model                     DanielZhabotinsky
+                       https://sketchfab.com/3d-models/a350a422d200485ea57778dc42139edc
+  street_lamp          Street Lamp                                              bez_glaza
+                       https://sketchfab.com/3d-models/6881aa1e84b047d79860fa9297e05e22
+  lamp_post            Low-Poly Lamp Post                                       Memorie
+                       https://sketchfab.com/3d-models/c466684e819a4428b6d8ed50537615e4
+  street_props         Street and City Props Dumpster Traffic Light             spookyghostboo
+                       https://sketchfab.com/3d-models/27a6775c51e44bfda8e1ac8725eb3e9e
+  park_bench           Park Bench                                               RBG_illustrations
+                       https://sketchfab.com/3d-models/2ee2bc87756d4bf0932d83ab860ddb8f
+  shipping_container   Classic Shipping Container (Free/Gameready)              Sebastian.Hamish.Webster
+                       https://sketchfab.com/3d-models/772f4be391a245f699c54e6cf157c58d
+  oak                  oak trees                                                bumstrum
+                       https://sketchfab.com/3d-models/d841c3bcc5324daebee50f45619e05fc
+  bare_tree            Trees                                                    bumstrum
+                       https://sketchfab.com/3d-models/dbd3f20966de4cae9170413b9c6f891d
+  train_boxcar         Train_vagon                                              Leaf_dev
+                       https://sketchfab.com/3d-models/04e6b19de72e481d8490973c4e53aeba
+  train_flatcar        Train_vagon_platforma                                    Leaf_dev
+                       https://sketchfab.com/3d-models/7d7853f9d78b488d82be198e22492367
+  rail_track           Railway track train route Railway parts rail             ahmagh2e
+                       https://sketchfab.com/3d-models/88392b223cab4c2b9d5c1be378d6987c
+
+To rebuild them, download the GLB of each (2K textures) into a folder and run from the project folder:
+
+  tools\build_tools.bat propbuild
+  build\tools\propbuild.exe --src <that folder> [--only <folder name>] [--previews <folder for check pictures>]

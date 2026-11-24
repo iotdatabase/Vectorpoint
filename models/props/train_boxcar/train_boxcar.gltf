@@ -1,0 +1,221 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint tools/propbuild.cpp"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "train_boxcar",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "name": "train_boxcar",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    },
+    {
+     "attributes": {
+      "POSITION": 4,
+      "NORMAL": 5,
+      "TEXCOORD_0": 6
+     },
+     "indices": 7,
+     "material": 1
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "veh_vagoni_cpm_diff.tga",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 0
+   },
+   "doubleSided": true
+  },
+  {
+   "name": "veh_vagon1_01_diff.tga",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 1
+    },
+    "metallicFactor": 0
+   },
+   "doubleSided": true
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  },
+  {
+   "source": 1
+  }
+ ],
+ "images": [
+  {
+   "uri": "tex/train_boxcar_0.dds"
+  },
+  {
+   "uri": "tex/train_boxcar_1.dds"
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 166824,
+   "uri": "train_boxcar.bin"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 41340,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 41340,
+   "byteLength": 41340,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 82680,
+   "byteLength": 27560,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 110240,
+   "byteLength": 19656,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 129896,
+   "byteLength": 11940,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 141836,
+   "byteLength": 11940,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 153776,
+   "byteLength": 7960,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 161736,
+   "byteLength": 5088,
+   "target": 34963
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 3445,
+   "type": "VEC3",
+   "min": [
+    -1.2288234233856201,
+    0.0,
+    -6.760540962219238
+   ],
+   "max": [
+    1.228824496269226,
+    1.0637940168380737,
+    6.751543045043945
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 3445,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 3445,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5125,
+   "count": 4914,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 995,
+   "type": "VEC3",
+   "min": [
+    -1.2384684085845947,
+    0.9154191017150879,
+    -6.279648780822754
+   ],
+   "max": [
+    1.2502375841140747,
+    4.189361095428467,
+    6.400745391845703
+   ]
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5126,
+   "count": 995,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5126,
+   "count": 995,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5125,
+   "count": 1272,
+   "type": "SCALAR"
+  }
+ ]
+}

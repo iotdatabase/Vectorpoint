@@ -1,0 +1,221 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint tools/propbuild.cpp"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "rural_wooden_building_2",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "name": "rural_wooden_building_2",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    },
+    {
+     "attributes": {
+      "POSITION": 4,
+      "NORMAL": 5,
+      "TEXCOORD_0": 6
+     },
+     "indices": 7,
+     "material": 1
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "Rural_Walltrim_1",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicFactor": 0
+   },
+   "doubleSided": true
+  },
+  {
+   "name": "Rural_Housetrim_1",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "baseColorTexture": {
+     "index": 1
+    },
+    "metallicFactor": 0
+   },
+   "doubleSided": true
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  },
+  {
+   "source": 1
+  }
+ ],
+ "images": [
+  {
+   "uri": "tex/rural_15.dds"
+  },
+  {
+   "uri": "tex/rural_18.dds"
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 50016,
+   "uri": "rural_wooden_building_2.bin"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 5580,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 5580,
+   "byteLength": 5580,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 11160,
+   "byteLength": 3720,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 14880,
+   "byteLength": 2988,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 17868,
+   "byteLength": 10116,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 27984,
+   "byteLength": 10116,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 38100,
+   "byteLength": 6744,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 44844,
+   "byteLength": 5172,
+   "target": 34963
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 465,
+   "type": "VEC3",
+   "min": [
+    -6.7625532150268555,
+    0.0,
+    -7.692115783691406
+   ],
+   "max": [
+    6.660792350769043,
+    8.400554656982422,
+    7.692115783691406
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 465,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 465,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5125,
+   "count": 747,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 843,
+   "type": "VEC3",
+   "min": [
+    -7.1736860275268555,
+    0.0,
+    -6.6853485107421875
+   ],
+   "max": [
+    7.058619499206543,
+    8.660022735595703,
+    7.139869689941406
+   ]
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5126,
+   "count": 843,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5126,
+   "count": 843,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5125,
+   "count": 1293,
+   "type": "SCALAR"
+  }
+ ]
+}
