@@ -213,11 +213,12 @@ constexpr float kRedDotFovDeg = 64.0f;      // horizontal 4:3 degrees (hip is 90
 constexpr float kRedDotSpreadMul = 0.65f;
 constexpr float kRedDotSpeedMul = 0.78f;
 // Movement: the player walks by default and sprints while Shift is held (forward or diagonally forward, not while aiming,
-// crouching, prone or firing). Speeds are shares of the held weapon's runSpeed (the M4A1-S: walk 2.5 m/s, sprint 8.8 m/s).
+// crouching, prone or firing). Speeds are shares of the held weapon's runSpeed (the M4A1-S: walk 2.5 m/s, strafe 4.9 m/s, sprint 8.8 m/s).
 constexpr float kWalkSpeedMul = 0.42f;
+constexpr float kStrafeSpeedMul = 0.80f; // side-to-side (A/D) movement speed share of runSpeed
 constexpr float kSprintSpeedMul = 1.45f;
 constexpr float kAimWalkMul = 0.70f;     // aiming down sights or scoped (forward/back): a share of the walk
-constexpr float kAimStrafeMul = 1.35f;   // aiming down sights or scoped (side-to-side strafe): faster lateral peek
+constexpr float kAimStrafeMul = 1.75f;   // aiming down sights or scoped (side-to-side strafe): fast lateral peek
 // Centred hold (the default gun position): the hip-fire crosshair sits this far under the middle of the screen, just
 // over the gun, and hip shots go along it; aiming down sights brings the aim point back to the middle.
 constexpr float kHipAimDropDeg = 3.0f;

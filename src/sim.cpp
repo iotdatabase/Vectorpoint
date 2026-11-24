@@ -1129,11 +1129,11 @@ static void movePlayer(const GameMap& map, GameState& state, Player& p, const Pl
     }
     p.sprintRecover = std::max(0.0f, p.sprintRecover - dt);
     p.walking = !p.sprinting;
-    float maxSpeed = spec.runSpeed * (p.sprinting ? kSprintSpeedMul : kWalkSpeedMul);
+    const float moveSq = inp.forward * inp.forward + inp.strafe * inp.strafe;
+    const float strafeFrac = moveSq > 1e-4f ? (inp.strafe * inp.strafe) / moveSq : 0.0f;
+    float maxSpeed = spec.runSpeed * (p.sprinting ? kSprintSpeedMul : lerpf(kWalkSpeedMul, kStrafeSpeedMul, strafeFrac));
     if (p.scopeLevel > 0) {
-        const float moveSq = inp.forward * inp.forward + inp.strafe * inp.strafe;
-        const float strafeFrac = moveSq > 1e-4f ? (inp.strafe * inp.strafe) / moveSq : 0.0f;
-        maxSpeed *= lerpf(kAimWalkMul, kAimStrafeMul, strafeFrac);
+        maxSpeed = spec.runSpeed * kWalkSpeedMul * lerpf(kAimWalkMul, kAimStrafeMul, strafeFrac);
     }
     const float crouchMul = lerpf(1.0f, 0.72f, p.grounded ? p.duck : 0.0f);
     maxSpeed *= lerpf(crouchMul, 0.38f, p.grounded ? p.prone : 0.0f);

@@ -5718,21 +5718,30 @@ static void testMovementProneAndSniper() {
         }
     };
 
-    // 1. Faster sprint speed (~8.8 m/s with M4).
+    // 1. Faster sprint speed (~8.8 m/s with M4) and faster unscoped left/right strafe (~4.8 m/s).
     {
         GameState s = liveMatch(Team::CT);
         enableFreeArsenal(s);
         Player& p = human(s);
-        p.pos = {36.0f, 0.0f, 30.0f};
-        p.yaw = 0.0f;
+        const Vec3 startPos = p.pos;
+        const float startYaw = p.yaw;
         PlayerInput in = idle(p);
+        in.strafe = 1.0f;
+        run(s, in, 0.8f);
+        const float hipStrafe = planar(p);
+        CHECK(hipStrafe > 4.4f);
+
+        p.pos = startPos;
+        p.yaw = startYaw;
+        p.vel = {};
+        in.strafe = 0.0f;
         in.forward = 1.0f;
         in.sprint = true;
         run(s, in, 0.8f);
         CHECK(p.sprinting && planar(p) > 8.2f);
     }
 
-    // 2. Scoped side-to-side strafe is significantly faster than scoped forward walk.
+    // 2. Scoped side-to-side strafe is significantly faster than scoped forward walk (~4.0 m/s vs ~1.6 m/s).
     {
         GameState s = liveMatch(Team::CT);
         enableFreeArsenal(s);
@@ -5756,7 +5765,7 @@ static void testMovementProneAndSniper() {
         const float strafeScoped = planar(p);
         std::printf("    scoped fwd %.2f m/s, scoped strafe %.2f m/s\n", fwdScoped, strafeScoped);
         CHECK(fwdScoped > 1.40f && fwdScoped < 1.80f);
-        CHECK(strafeScoped > 2.85f && strafeScoped > fwdScoped * 1.75f);
+        CHECK(strafeScoped > 3.70f && strafeScoped > fwdScoped * 2.2f);
     }
 
     // 3. Prone stance: toggle down, low eye/hull, tighter spread, reduced recoil, prone hitbox, crouch/jump/sprint exit.
@@ -5792,7 +5801,7 @@ static void testMovementProneAndSniper() {
         in.strafe = 1.0f;
         run(s, in, 0.6f);
         const float crawlSpd = planar(p);
-        CHECK(crawlSpd > 0.70f && crawlSpd < 1.30f);
+        CHECK(crawlSpd > 0.70f && crawlSpd < 2.20f);
         in.strafe = 0.0f;
         run(s, in, 0.3f);
 
