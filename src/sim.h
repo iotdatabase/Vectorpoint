@@ -330,6 +330,7 @@ struct Player {
     uint8_t weaponSkin[static_cast<int>(WeaponId::Count)]{}; // finish of each gun (skins.h; cosmetic, 0 = factory)
 
     int scopeLevel = 0; // 0 = none, 1 = 40deg, 2 = 15deg
+    int reScopeLevel = 0; // bolt-action sniper: scope level to automatically return to once the bolt finishes cycling
     float reloadLeft = 0.0f;
     bool dryReload = false; // true when reloading from an empty chamber (needs bolt/slide cycle)
     float shootCooldown = 0.0f;

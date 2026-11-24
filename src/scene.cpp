@@ -157,8 +157,8 @@ void Renderer::updateAimPresentation(const Player* viewer, float dt) {
         recoilPos_ = recoilVel_ = recoilRoll_ = slide_ = 0.0f;
         aimViewer_ = vid;
     }
-    // About 0.37 s to reach the scope, a little quicker back out after the shot.
-    float rate = !canScope ? 8.0f : redDot ? (scoped ? 8.0f : 10.0f) : (scoped ? 2.7f : 4.2f); // rifle scope: ~0.12 s up, 0.1 s down
+    // Quick scope-in (~0.24 s) so returning to the sniper scope after cycling the bolt feels snappy.
+    float rate = !canScope ? 8.0f : redDot ? (scoped ? 8.0f : 10.0f) : 4.2f; // rifle scope: ~0.12 s up, 0.1 s down
     if (scoped) scopeBlend_ = std::min(1.0f, scopeBlend_ + rate * dt);
     else scopeBlend_ = std::max(0.0f, scopeBlend_ - rate * dt);
 

@@ -186,6 +186,7 @@ static void loadArsenalWeapon(Player& p, WeaponId w) {
     }
     p.reloadLeft = 0.0f;
     p.scopeLevel = 0;
+    p.reScopeLevel = 0;
 }
 
 // The standard kit for every player: one rifle, one pistol, the knife, one HE and one smoke grenade, armour and a kit (CT),
@@ -318,6 +319,7 @@ static void dropSlotWeapon(GameState& state, Player& p, WeaponSlot slot, bool th
         p.primaryMag = 0;
         p.primaryReserve = 0;
         p.scopeLevel = 0;
+        p.reScopeLevel = 0;
         p.reloadLeft = 0.0f;
         if (p.arsenal) {
             // The dropped gun leaves the arsenal; the next owned primary comes up in its place.
@@ -667,6 +669,7 @@ static void beginRound(GameState& state, bool forceResetLoadouts) {
         p.sprinting = false;
         p.sprintRecover = 0.0f;
         p.scopeLevel = 0;
+        p.reScopeLevel = 0;
         p.reloadLeft = 0.0f;
         p.shootCooldown = 0.0f;
         p.fireLatch = false;
@@ -943,6 +946,7 @@ static void equipSlot(Player& p, WeaponSlot slot) {
     if (p.activeWeapon() != before) {
         p.reloadLeft = 0.0f;
         p.scopeLevel = 0;
+        p.reScopeLevel = 0;
         p.shootCooldown = std::max(p.shootCooldown, kWeaponSwitchTime);
         p.recoilShots = 0;
     }
@@ -1117,7 +1121,10 @@ static void movePlayer(const GameMap& map, GameState& state, Player& p, const Pl
                              p.scopeLevel == 0 && !inp.fire && !isLockingBombAction(state, p, inp);
         const bool was = p.sprinting;
         p.sprinting = allowed && (p.grounded || was);
-        if (p.sprinting) p.inspectTimer = 0.0f;
+        if (p.sprinting) {
+            p.inspectTimer = 0.0f;
+            p.reScopeLevel = 0;
+        }
         if (was && !p.sprinting) p.sprintRecover = kSprintOutTime;
     }
     p.sprintRecover = std::max(0.0f, p.sprintRecover - dt);
@@ -1430,6 +1437,7 @@ static void applyPlayerDamage(
         victim.deaths += 1;
         victim.vel = {};
         victim.scopeLevel = 0;
+        victim.reScopeLevel = 0;
 
         // Drop primary weapon & defuse kit & C4 (not in the strike mode: everyone respawns armed, nothing to pick up)
         if (state.mode == GameMode::Strike || state.mode == GameMode::Versus) {
@@ -2210,7 +2218,9 @@ static void fireGun(GameState& state, Player& p) {
     }
 
     if (boltAction(spec)) {
-        p.scopeLevel = 0; // a bolt-action unscopes after the shot (the semi-auto SCAR-20 stays scoped)
+        // Remember active scope zoom so the view automatically returns to the scope after cycling the bolt.
+        p.reScopeLevel = p.scopeLevel;
+        p.scopeLevel = 0; // a bolt-action unscopes while working the bolt (the semi-auto SCAR-20 stays scoped)
     }
 }
 
@@ -2226,6 +2236,7 @@ static void startReload(Player& p) {
     // Tactical reload (round still chambered): skips cycling the bolt/slide, ~22% quicker.
     p.reloadLeft = (!p.dryReload && !spec.shellReload) ? (spec.reloadTime * 0.78f) : spec.reloadTime;
     p.scopeLevel = 0;
+    p.reScopeLevel = 0;
 }
 
 static void finishReload(Player& p) {
@@ -3487,10 +3498,19 @@ void tickMatch(GameState& state, float dt, const PlayerInput& humanInput, const 
         WeaponId wid = p.activeWeapon();
         const WeaponSpec& spec = getWeaponSpec(wid);
 
+        // Bolt-action auto-rescope: return to the previous scope zoom once the bolt finishes cycling.
+        if (p.reScopeLevel > 0 && p.shootCooldown <= 0.0f) {
+            if (boltAction(spec) && p.reloadLeft <= 0.0f && !p.sprinting && p.scopeLevel == 0) {
+                p.scopeLevel = std::clamp(p.reScopeLevel, 1, 2);
+            }
+            p.reScopeLevel = 0;
+        }
+
         // Alt-fire (AWP scope / Knife heavy / Grenade underhand)
         if (inp.altFire && !p.altFireLatch) {
             p.altFireLatch = true;
             if (spec.hasScope && p.reloadLeft <= 0.0f) {
+                p.reScopeLevel = 0;
                 p.scopeLevel = (p.scopeLevel + 1) % 3;
             } else if (hasRedDot(spec) && p.reloadLeft <= 0.0f) {
                 // Rifle scope: a press raises or lowers it. If this press raised it, holding past a tap makes it a
@@ -4062,6 +4082,7 @@ static void respawnAt(GameState& state, Player& p, Vec3 pos, float yaw) {
     p.sprinting = false;
     p.sprintRecover = 0.0f;
     p.scopeLevel = 0;
+    p.reScopeLevel = 0;
     p.reloadLeft = 0.0f;
     p.shootCooldown = 0.3f;
     p.fireLatch = p.altFireLatch = false;

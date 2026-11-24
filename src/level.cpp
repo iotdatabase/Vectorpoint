@@ -1109,7 +1109,6 @@ LevelData makeDowntownLevel() {
             prop("street_props_traffic_signal_with_arm", x + o, kerb, z + o, 0.0f);              // southbound
             prop("street_props_traffic_signal_with_arm", x - o, kerb, z + o, -E);                // eastbound
             prop("street_props_traffic_signal_with_arm", x + o, kerb, z - o, E);                 // westbound
-            L.sounds.push_back({AmbientKind::Traffic, {x + O, 1.5f, z + O}, 34.0f, 1.0f});
         }
 
     // ---- Sidewalks round each block's road sides, street lamps along them (arms over the road)

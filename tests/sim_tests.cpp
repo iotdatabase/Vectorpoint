@@ -5835,30 +5835,57 @@ static void testMovementProneAndSniper() {
         CHECK(!p.isProne && p.prone == 0.0f);
     }
 
-    // 4. Faster sniper reload (dry <= 2.2 s, tactical < 1.8 s).
+    // 4. Quick sniper reload & bolt cycle, auto-rescope after each scoped shot, and no car/traffic sounds on downtown.
     {
         const WeaponSpec& awp = getWeaponSpec(WeaponId::Awp);
-        CHECK(awp.reloadTime <= 2.25f);
+        CHECK(boltAction(awp) && awp.cycleTime <= 0.95f && awp.reloadTime <= 1.50f);
         GameState s = liveMatch(Team::CT);
         enableFreeArsenal(s);
         Player& p = human(s);
         p.primary = WeaponId::Awp;
         p.activeSlot = WeaponSlot::Primary;
-        p.primaryMag = 0;
-        p.primaryReserve = 10;
+        p.primaryMag = 5;
+        p.primaryReserve = 15;
+
+        // Scoped shot at zoom level 2: drops out during bolt cycle, then returns automatically to zoom level 2.
+        p.scopeLevel = 2;
         PlayerInput in = idle(p);
+        in.fire = true;
+        tickMatch(s, dt, in);
+        in.fire = false;
+        CHECK(p.scopeLevel == 0 && p.reScopeLevel == 2 && p.shootCooldown > 0.5f);
+        run(s, in, awp.cycleTime + 0.05f);
+        CHECK(p.scopeLevel == 2 && p.reScopeLevel == 0);
+
+        // Unscoped hip-fire stays unscoped after bolt cycle.
+        p.scopeLevel = 0;
+        in.fire = true;
+        tickMatch(s, dt, in);
+        in.fire = false;
+        run(s, in, awp.cycleTime + 0.05f);
+        CHECK(p.scopeLevel == 0);
+
+        // Quick dry reload (<= 1.5 s) and tactical reload (< 1.2 s).
+        p.primaryMag = 0;
         in.reload = true;
         tickMatch(s, dt, in);
-        CHECK(p.dryReload && p.reloadLeft > 0.0f && p.reloadLeft <= 2.25f);
+        CHECK(p.dryReload && p.reloadLeft > 0.0f && p.reloadLeft <= 1.50f);
         in.reload = false;
-        run(s, in, 2.30f);
+        run(s, in, 1.55f);
         CHECK(p.reloadLeft == 0.0f && p.primaryMag == awp.magSize);
 
-        // Tactical reload (round chambered) is even faster.
         p.primaryMag = 2;
         in.reload = true;
         tickMatch(s, dt, in);
-        CHECK(!p.dryReload && p.reloadLeft > 0.0f && p.reloadLeft < 1.80f);
+        CHECK(!p.dryReload && p.reloadLeft > 0.0f && p.reloadLeft < 1.20f);
+
+        // Downtown level has no car/traffic ambient emitters.
+        LevelData dtGen = makeDowntownLevel();
+        for (const MapSound& ms : dtGen.sounds) CHECK(ms.kind != AmbientKind::Traffic);
+        LevelData dtDisk;
+        std::string err;
+        CHECK(loadLevelFile("levels/downtown.lvl", dtDisk, &err));
+        for (const MapSound& ms : dtDisk.sounds) CHECK(ms.kind != AmbientKind::Traffic);
     }
 }
 
