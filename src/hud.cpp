@@ -1036,7 +1036,7 @@ void Renderer::drawAmmo(const Player& p) {
         struct Tag { std::string txt; D2D1_COLOR_F col; bool on; };
         const Tag tags[3] = {
             {"FLASH [" + kFlash + "]", kAmber, flashlightOn_},
-            {"LASER [" + kLaser + "]", kGreen, laserOn_},
+            {"LASER [" + kLaser + "]", gunUsesRedDot(p.activeWeapon()) ? kRed : kGreen, laserOn_},
             {"NVG [" + kNvg + "]",     kCyan,  nvgOn_},
         };
         float tx = x + pw;
@@ -1496,6 +1496,7 @@ void Renderer::drawPauseMenu(const UiSettings& settings, bool muted, bool editor
         static const char* kMood[] = {"DAYLIGHT", "GOLDEN HOUR", "OVERCAST", "NIGHT OPS [F8]"};
         toggle("Lighting mood", kMood[std::clamp(settings.lightingMood, 0, 3)], settings.lightingMood > 0, {UiAction::CycleLightingMood, 0});
 
+        toggle("Gun reflections", settings.gunReflections ? "ON" : "OFF", settings.gunReflections, {UiAction::ToggleGunReflections, 0});
         toggle("VSync", settings.vsync ? "ON" : "OFF", settings.vsync, {UiAction::ToggleVsync, 0});
         toggle("FPS counter", settings.showFps ? "ON" : "OFF", settings.showFps, {UiAction::ToggleFps, 0});
     } else if (settingsTab == 2) {
@@ -1599,6 +1600,7 @@ void Renderer::drawPauseMenu(const UiSettings& settings, bool muted, bool editor
         }
         toggle("Scope", settings.scopeHold ? "TAP OR HOLD" : "TAP TO TOGGLE", settings.scopeHold, {UiAction::ToggleScopeMode, 0});
         toggle("Gun position", settings.centredGun ? "CENTRE" : "RIGHT", settings.centredGun, {UiAction::ToggleGunPosition, 0});
+        toggle("Gun reflections", settings.gunReflections ? "ON" : "OFF", settings.gunReflections, {UiAction::ToggleGunReflections, 0});
         toggle("VSync", settings.vsync ? "ON" : "OFF", settings.vsync, {UiAction::ToggleVsync, 0});
         toggle("FPS counter", settings.showFps ? "ON" : "OFF", settings.showFps, {UiAction::ToggleFps, 0});
     }

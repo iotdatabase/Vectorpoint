@@ -6077,6 +6077,53 @@ static void testKnifeModelAndStabDamage() {
     }
 }
 
+static void testFn502PistolDotAndLaser() {
+    const float dt = 1.0f / 64.0f;
+
+    // 1. Verify the FN 502 Tactical glTF model, PBR maps, joints, and sight/eject markers on disk.
+    {
+        std::string pdir;
+        for (const char* d : {"models\\weapons\\models\\pistol_tac\\", "..\\models\\weapons\\models\\pistol_tac\\"}) {
+            if (std::ifstream(std::string(d) + "pistol_tac.gltf")) {
+                pdir = d;
+                break;
+            }
+        }
+        CHECK(!pdir.empty());
+        std::ifstream pf(pdir + "pistol_tac.gltf");
+        std::string pt((std::istreambuf_iterator<char>(pf)), std::istreambuf_iterator<char>());
+        for (const char* tok : {"\"slide\"", "\"magazine\"", "\"weapon_hand_r\"", "\"iron_rear\"", "\"iron_front\"", "\"shell_eject\"",
+                                "pistol_tac_albedo.png", "pistol_tac_n.png", "pistol_tac_orm.png"})
+            CHECK(pt.find(tok) != std::string::npos);
+        CHECK(static_cast<bool>(std::ifstream(pdir + "pistol_tac.bin")));
+        CHECK(static_cast<bool>(std::ifstream(pdir + "pistol_tac_albedo.png")));
+        CHECK(static_cast<bool>(std::ifstream(pdir + "pistol_tac_n.png")));
+        CHECK(static_cast<bool>(std::ifstream(pdir + "pistol_tac_orm.png")));
+    }
+
+    // 2. Verify FN 502 Tactical spec supports Green/Red Dot ADS and tightens spread when aiming down sights.
+    {
+        const WeaponSpec& sp = getWeaponSpec(WeaponId::UspS);
+        CHECK(std::string(sp.name) == "FN 502 Tactical");
+        CHECK(hasRedDot(sp) && ownSights(WeaponId::UspS) && canAimDownSights(sp));
+
+        GameState s = liveMatch(Team::CT);
+        Player& me = human(s);
+        me.secondary = WeaponId::UspS;
+        me.activeSlot = WeaponSlot::Secondary;
+        me.scopeLevel = 0;
+        me.shootCooldown = 0.0f;
+        float hipSpread = computeWeaponSpread(me);
+
+        PlayerInput in = idle(me);
+        in.altFire = true;
+        tickMatch(s, dt, in);
+        CHECK(me.scopeLevel == 1);
+        float adsSpread = computeWeaponSpread(me);
+        CHECK(adsSpread < hipSpread * 0.80f);
+    }
+}
+
 int main(int argc, char** argv) {
     struct Test {
         const char* name;
@@ -6166,6 +6213,8 @@ int main(int argc, char** argv) {
          testMovementProneAndSniper},
         {"knife model & stab damage: updated combat knife glTF, slash/stab hit detection, prone stab, impact feedback",
          testKnifeModelAndStabDamage},
+        {"FN 502 Tactical pistol: glTF model, PBR maps, green/red dot ADS & spread tightening",
+         testFn502PistolDotAndLaser},
     };
 
     for (const auto& t : tests) {

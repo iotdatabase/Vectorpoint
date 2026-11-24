@@ -613,9 +613,16 @@ std::string prefsPath() { return levelsDirectory() + "..\\settings.txt"; }
 std::string wrapsDirectory() { return levelsDirectory() + "..\\wraps\\"; }
 
 void loadPrefs(UiSettings& s) {
+    // Default tactical laser ON for the FN 502 Tactical handgun (can be toggled per gun in Weapons or with L).
+    s.laserEnabled[static_cast<int>(WeaponId::UspS)] = 1;
     std::ifstream f(prefsPath());
     std::string line;
     std::vector<std::pair<std::string, std::string>> wrapSkins; // gun, wrap name
+    auto matchesGunName = [](WeaponId id, const std::string& nm) {
+        if (nm == getWeaponSpec(id).name) return true;
+        if (id == WeaponId::UspS && nm == "USP-S") return true; // legacy settings migration
+        return false;
+    };
     while (std::getline(f, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         size_t sp = line.find(' ');
@@ -623,12 +630,14 @@ void loadPrefs(UiSettings& s) {
         std::string key = line.substr(0, sp), value = line.substr(sp + 1);
         if (key == "primary") {
             for (WeaponId id : kArsenalGuns)
-                if (getWeaponSpec(id).slot == WeaponSlot::Primary && value == getWeaponSpec(id).name) s.primaryPick = id;
+                if (getWeaponSpec(id).slot == WeaponSlot::Primary && matchesGunName(id, value)) s.primaryPick = id;
         } else if (key == "secondary") {
             for (WeaponId id : kArsenalGuns)
-                if (getWeaponSpec(id).slot == WeaponSlot::Secondary && value == getWeaponSpec(id).name) s.secondaryPick = id;
+                if (getWeaponSpec(id).slot == WeaponSlot::Secondary && matchesGunName(id, value)) s.secondaryPick = id;
         } else if (key == "gun_position") {
             s.centredGun = value != "right";
+        } else if (key == "gun_reflections") {
+            s.gunReflections = value != "off";
         } else if (key == "render_scale") {
             s.renderScale = value == "auto" ? 0 : std::clamp(std::atoi(value.c_str()), 40, 150);
         } else if (key == "vsync") {
@@ -676,7 +685,14 @@ void loadPrefs(UiSettings& s) {
             const std::string gun = value.substr(0, bar), col = value.substr(bar + 1);
             const uint8_t dc = (col == "red" || col == "1") ? 1u : 0u;
             for (WeaponId id : kArsenalGuns)
-                if (gun == getWeaponSpec(id).name) s.dotColor[static_cast<int>(id)] = dc;
+                if (matchesGunName(id, gun)) s.dotColor[static_cast<int>(id)] = dc;
+        } else if (key == "laser") {
+            size_t bar = value.find('|');
+            if (bar == std::string::npos) continue;
+            const std::string gun = value.substr(0, bar), mode = value.substr(bar + 1);
+            const uint8_t on = (mode == "on" || mode == "1") ? 1u : 0u;
+            for (WeaponId id : kArsenalGuns)
+                if (matchesGunName(id, gun)) s.laserEnabled[static_cast<int>(id)] = on;
         } else if (key == "skin") {
             size_t bar = value.find('|');
             if (bar == std::string::npos) continue;
@@ -687,7 +703,7 @@ void loadPrefs(UiSettings& s) {
                 continue;
             }
             for (WeaponId id : kArsenalGuns)
-                if (gun == getWeaponSpec(id).name && sk >= 0) s.skins[static_cast<int>(id)] = static_cast<uint8_t>(sk);
+                if (matchesGunName(id, gun) && sk >= 0) s.skins[static_cast<int>(id)] = static_cast<uint8_t>(sk);
         } else if (key == "wrap" && static_cast<int>(s.wraps.size()) < kMaxWraps) {
             std::vector<std::string> f;
             size_t at = 0;
@@ -715,7 +731,7 @@ void loadPrefs(UiSettings& s) {
         for (size_t i = 0; i < s.wraps.size(); ++i)
             if (s.wraps[i].name == ws.second)
                 for (WeaponId id : kArsenalGuns)
-                    if (ws.first == getWeaponSpec(id).name) s.skins[static_cast<int>(id)] = static_cast<uint8_t>(kWrapSkinBase + i);
+                    if (matchesGunName(id, ws.first)) s.skins[static_cast<int>(id)] = static_cast<uint8_t>(kWrapSkinBase + i);
 }
 
 void savePrefs(const UiSettings& s) {
@@ -725,6 +741,7 @@ void savePrefs(const UiSettings& s) {
     f << "primary " << getWeaponSpec(s.primaryPick).name << "\n";
     f << "secondary " << getWeaponSpec(s.secondaryPick).name << "\n";
     f << "gun_position " << (s.centredGun ? "centre" : "right") << "\n";
+    f << "gun_reflections " << (s.gunReflections ? "on" : "off") << "\n";
     f << "render_scale ";
     if (s.renderScale > 0) f << s.renderScale << "\n";
     else f << "auto\n";
@@ -753,6 +770,11 @@ void savePrefs(const UiSettings& s) {
     for (WeaponId id : kArsenalGuns) {
         const uint8_t dc = s.dotColor[static_cast<int>(id)];
         if (dc != 0) f << "dot " << getWeaponSpec(id).name << "|red\n";
+    }
+    for (WeaponId id : kArsenalGuns) {
+        const uint8_t lo = s.laserEnabled[static_cast<int>(id)];
+        if (lo != 0) f << "laser " << getWeaponSpec(id).name << "|on\n";
+        else if (id == WeaponId::UspS) f << "laser " << getWeaponSpec(id).name << "|off\n";
     }
     for (WeaponId id : kArsenalGuns) {
         const int sk = s.skins[static_cast<int>(id)];
@@ -1583,6 +1605,10 @@ void handleUi(const UiAction& act) {
         a.settings.centredGun = !a.settings.centredGun;
         savePrefs(a.settings);
         break;
+    case UiAction::ToggleGunReflections:
+        a.settings.gunReflections = !a.settings.gunReflections;
+        savePrefs(a.settings);
+        break;
     case UiAction::OpenLoadout: openLoadout(); break;
     case UiAction::LoDone: closeLoadout(); break;
     case UiAction::LoView: {
@@ -1607,6 +1633,12 @@ void handleUi(const UiAction& act) {
     case UiAction::LoDot:
         if (inArsenal(a.loadoutView)) {
             a.settings.dotColor[static_cast<int>(a.loadoutView)] = act.param == 1 ? 1u : 0u;
+            savePrefs(a.settings);
+        }
+        break;
+    case UiAction::LoLaser:
+        if (inArsenal(a.loadoutView)) {
+            a.settings.laserEnabled[static_cast<int>(a.loadoutView)] = act.param == 1 ? 1u : 0u;
             savePrefs(a.settings);
         }
         break;
@@ -1795,8 +1827,16 @@ void onKeyPress(int vk) {
     }
     if (a.mode != ScreenMode::Playing) return;
     if (vk == kb.key(BindAction::Flashlight)) a.renderer.toggleFlashlight();
-    else if (vk == kb.key(BindAction::Laser)) a.renderer.toggleLaser();
-    else if (vk == kb.key(BindAction::NightVision)) a.renderer.toggleNvg();
+    else if (vk == kb.key(BindAction::Laser)) {
+        Player* me = localPlayer();
+        WeaponId w = (me && inArsenal(me->activeWeapon())) ? me->activeWeapon() : a.settings.secondaryPick;
+        const int wi = static_cast<int>(w);
+        if (wi >= 0 && wi < static_cast<int>(WeaponId::Count)) {
+            a.settings.laserEnabled[wi] = a.settings.laserEnabled[wi] ? 0u : 1u;
+            savePrefs(a.settings);
+        }
+        a.renderer.toggleLaser();
+    } else if (vk == kb.key(BindAction::NightVision)) a.renderer.toggleNvg();
     else if (vk == kb.key(BindAction::Loadout) && a.game) {
         Player* me = localPlayer();
         if (a.buyOpen) a.buyOpen = false;

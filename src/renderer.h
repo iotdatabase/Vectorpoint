@@ -78,6 +78,7 @@ struct UiSettings {
     int levelIndex = 0;       // selected entry of listLevels() for PLAY
     bool ssao = true;         // screen-space ambient occlusion and contact shadows
     bool centredGun = true;   // first person: guns held in the middle (aiming lifts them straight up), else to the right
+    bool gunReflections = true; // light reflections / specular shine on weapon models (false = matte / no reflections)
     int renderScale = 0;      // the 3D scene's resolution in percent of the window's (0 = auto, up to 150% SSAA)
     bool vsync = true;        // wait for the display's refresh (off: frames go out as soon as they are drawn)
     // High-end GPU graphics settings (saved in settings.txt, applied live without restart)
@@ -95,6 +96,7 @@ struct UiSettings {
     WeaponId secondaryPick = WeaponId::UspS; // the handgun the player carries (loadout window)
     uint8_t skins[static_cast<int>(WeaponId::Count)] = {}; // each gun's finish (skins.h index, 0 = factory)
     uint8_t dotColor[static_cast<int>(WeaponId::Count)] = {}; // each gun's sight dot colour: 0 = green, 1 = red
+    uint8_t laserEnabled[static_cast<int>(WeaponId::Count)] = {}; // each gun's tactical laser sight: 0 = off, 1 = on
     float volume = 0.65f;        // master volume (0 = sound off)
     float effectsVolume = 1.0f;  // gunfire, footsteps, world
     float uiVolume = 0.8f;       // hit markers, round and buy sounds
@@ -209,6 +211,7 @@ struct UiAction {
         OpenEditor,
         OpenLoadout,       // the loadout window
         ToggleGunPosition, // first person: centred hold / right hand
+        ToggleGunReflections, // weapon models: light reflections / specular shine on or off
         // Level editor
         EdPanel, // clicks on editor panels that are not buttons (keeps them out of the 3D view)
         EdTool,
@@ -275,6 +278,7 @@ struct UiAction {
         LoView,        // loadout window: param = WeaponId to show (a primary is equipped too)
         LoSkin,        // param = skin index for the shown gun
         LoDot,         // param = 0 green dot, 1 red dot for the shown gun
+        LoLaser,       // param = 0 laser off, 1 laser on for the shown gun
         LoPreview,     // the turntable (drag to turn)
         LoPanel,       // a panel's background
         LoDone,
@@ -591,6 +595,10 @@ private:
         const int i = static_cast<int>(w);
         return i >= 0 && i < static_cast<int>(WeaponId::Count) && dotColor_[i] == 1;
     }
+    bool gunLaserOn(WeaponId w) const {
+        const int i = static_cast<int>(w);
+        return i >= 0 && i < static_cast<int>(WeaponId::Count) && laserEnabled_[i] != 0;
+    }
     void drawFrontSightDot(const wm::Rig& rig, const Mat4& base, bool redDot);
     void drawGreenDot(const wm::Rig& rig, const Mat4& base, bool redDot);
     void drawEntities(const GameState& s, float time);
@@ -781,6 +789,8 @@ private:
     const WeaponWrap* wrapFor(int skin, const WrapGpu** gpu) const;
     float holoPx_[4] = {0, 0, 0, 0};        // holographic sight this frame: reticle centre x, y (px), fade, window half height (px)
     uint8_t dotColor_[static_cast<int>(WeaponId::Count)] = {}; // active per-gun dot colour (0 = green, 1 = red)
+    uint8_t laserEnabled_[static_cast<int>(WeaponId::Count)] = {}; // active per-gun laser sight (0 = off, 1 = on)
+    bool gunReflections_ = true;            // light reflection / specular on weapons (from settings.gunReflections)
     bool lensOn_ = false;                   // this frame aims through the ACOG: lensPx_ is its eyepiece on screen
     float lensPx_[3] = {0, 0, 0};           // centre x, y and radius in pixels
     float lensBlur_ = 0.0f;                 // 0..1: how far the view outside the eyepiece is blurred

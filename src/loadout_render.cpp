@@ -96,6 +96,28 @@ void Renderer::renderWeaponStudio(WeaponId w, int skin, float yaw, float freeCen
     const Mat4 world = Mat4::translation(-centre.x, -centre.y, -centre.z) * Mat4::rotationY(yaw) * Mat4::rotationX(-0.10f) *
                        Mat4::translation(stage.x, stage.y, stage.z);
     drawWeaponModel(w, world, 1.0f, true, {}, team, skin);
+    // Live laser sight preview on the turntable when enabled for this gun.
+    if (loadoutHasFinishes(w) && gunLaserOn(w)) {
+        const bool redLaser = gunUsesRedDot(w);
+        const Vec3 beamCol = redLaser ? Vec3{1.0f, 0.14f, 0.08f} : Vec3{0.10f, 1.0f, 0.25f};
+        const Vec3 dotCol = redLaser ? Vec3{1.0f, 0.36f, 0.24f} : Vec3{0.35f, 1.0f, 0.45f};
+        const float lz = frontZ - 0.015f;
+        const float ly = (getWeaponSpec(w).category == WeaponCategory::Pistol) ? (rig.muzzle.y - 0.022f) : (rig.muzzle.y - 0.015f);
+        const float beamLen = 0.55f;
+        const Mat4 beamM = Mat4::scale(0.0028f, beamLen, 0.0028f) * Mat4::rotationX(kPi * 0.5f) *
+                           Mat4::translation(0.0f, ly, lz + beamLen * 0.5f) * world;
+        const Mat4 emitM = Mat4::scale(0.0055f, 0.0055f, 0.0055f) * Mat4::translation(0.0f, ly, lz) * world;
+        float bfL[4] = {0, 0, 0, 0};
+        ctx_->OMSetBlendState(bsAdd_, bfL, 0xFFFFFFFF);
+        ctx_->OMSetDepthStencilState(dssNoWrite_, 0);
+        unlitGain_ = 3.6f;
+        drawMesh(cyl_, beamM, beamCol, 0.65f, true);
+        unlitGain_ = 7.0f;
+        drawMesh(sphere_, emitM, dotCol, 0.95f, true);
+        unlitGain_ = 1.6f;
+        ctx_->OMSetDepthStencilState(dssDefault_, 0);
+        ctx_->OMSetBlendState(bsOpaque_, bfL, 0xFFFFFFFF);
+    }
     flushAlpha();
 
     sunDir_ = savedSun;
@@ -108,7 +130,11 @@ void Renderer::renderWeaponStudio(WeaponId w, int skin, float yaw, float freeCen
 void Renderer::renderLoadoutScene(const FrameParams& fp) {
     const LoadoutLayout L = loadoutLayout(float(width_), float(height_), uiScale_);
     const WeaponId w = static_cast<WeaponId>(fp.loadoutView);
-    if (fp.settings) std::copy(std::begin(fp.settings->dotColor), std::end(fp.settings->dotColor), std::begin(dotColor_));
+    if (fp.settings) {
+        gunReflections_ = fp.settings->gunReflections;
+        std::copy(std::begin(fp.settings->dotColor), std::end(fp.settings->dotColor), std::begin(dotColor_));
+        std::copy(std::begin(fp.settings->laserEnabled), std::end(fp.settings->laserEnabled), std::begin(laserEnabled_));
+    }
     int skin = (fp.settings && loadoutHasFinishes(w)) ? fp.settings->skins[static_cast<int>(w)] : 0;
     if (fp.wrapEdit && loadoutHasFinishes(w)) skin = kWrapEditSkin; // the wrap being edited, live
     renderWeaponStudio(w, skin, fp.loadoutYaw, (L.lx + L.lw + L.rx) * 0.5f, fp.loadoutTeam, fp);
@@ -273,7 +299,9 @@ void Renderer::drawLoadoutUi(const FrameParams& fp) {
         for (size_t i = 0; i < pistols.size(); ++i) {
             const WeaponId id = pistols[i];
             const WeaponSpec& s = getWeaponSpec(id);
-            std::snprintf(buf, sizeof(buf), "%d rds%s", s.magSize, s.silenced ? "  \xC2\xB7  silenced" : (s.damage >= 50.0f ? "  \xC2\xB7  heavy .50" : ""));
+            std::snprintf(buf, sizeof(buf), "%d rds%s", s.magSize,
+                          id == WeaponId::UspS ? "  \xC2\xB7  dot & laser"
+                                               : (s.silenced ? "  \xC2\xB7  silenced" : (s.damage >= 50.0f ? "  \xC2\xB7  heavy .50" : "")));
             const float cx = x + (i % 2) * (cw + gap);
             const float cy = y + (i / 2) * (ch + sc(6));
             smallCard(id, cx, cy, cw, ch, buf, id == secondary);
@@ -362,14 +390,15 @@ void Renderer::drawLoadoutUi(const FrameParams& fp) {
     } else {
         const int cur = st ? st->skins[static_cast<int>(shown)] : 0;
         const bool isRedDot = st && st->dotColor[static_cast<int>(shown)] == 1;
+        const bool isLaserOn = st && st->laserEnabled[static_cast<int>(shown)] != 0;
         std::snprintf(buf, sizeof(buf), "%s  \xC2\xB7  %s", getWeaponSpec(shown).name, st ? finishLabel(cur, st->wraps).c_str() : "Factory");
         text(buf, x, y, w, sc(28), tfBody_, kAccent);
-        y += sc(34);
-        // Per-gun Sight Dot Colour selector (Green Dot / Red Dot), persisted in settings.txt.
+        y += sc(32);
+        // Per-gun Sight Dot Colour (Green / Red) & Tactical Laser Sight (Off / On), persisted in settings.txt.
         {
-            text("SIGHT DOT", x, y, w, sc(20), tfSmall_, kDim);
-            y += sc(22);
-            const float bw = (w - sc(8)) * 0.5f, bh = sc(38);
+            text("SIGHT DOT", x, y, w, sc(18), tfSmall_, kDim);
+            y += sc(20);
+            const float bw = (w - sc(8)) * 0.5f, bh = sc(34);
             auto dotBtn = [&](float bx, const char* lbl, bool sel, bool red, int param) {
                 const bool hov = mouse.x >= bx && mouse.x <= bx + bw && mouse.y >= y && mouse.y <= y + bh;
                 const D2D1_COLOR_F accent = red ? rgba(1.0f, 0.22f, 0.14f) : rgba(0.22f, 0.96f, 0.36f);
@@ -378,14 +407,32 @@ void Renderer::drawLoadoutUi(const FrameParams& fp) {
                                             : kCard;
                 fillRect(bx, y, bw, bh, bg);
                 strokeRect(bx, y, bw, bh, sel ? accent : rgba(1, 1, 1, 0.16f), sel ? 2.0f : 1.0f);
-                fillCircle(bx + sc(22), y + bh * 0.5f, sc(8.5f), rgba(accent.r, accent.g, accent.b, 0.26f));
-                fillCircle(bx + sc(22), y + bh * 0.5f, sc(4.5f), accent);
-                text(lbl, bx + sc(36), y, bw - sc(40), bh, tfSmall_, sel ? kWhite : kDim);
+                fillCircle(bx + sc(20), y + bh * 0.5f, sc(7.5f), rgba(accent.r, accent.g, accent.b, 0.26f));
+                fillCircle(bx + sc(20), y + bh * 0.5f, sc(4.0f), accent);
+                text(lbl, bx + sc(34), y, bw - sc(38), bh, tfSmall_, sel ? kWhite : kDim);
                 clickTargets_.push_back({bx, y, bw, bh, {UiAction::LoDot, param}});
             };
             dotBtn(x, "GREEN DOT", !isRedDot, false, 0);
             dotBtn(x + bw + sc(8), "RED DOT", isRedDot, true, 1);
-            y += bh + sc(12);
+            y += bh + sc(8);
+
+            text("LASER SIGHT  (L IN-GAME)", x, y, w, sc(18), tfSmall_, kDim);
+            y += sc(20);
+            const D2D1_COLOR_F lAccent = isRedDot ? rgba(1.0f, 0.22f, 0.14f) : rgba(0.22f, 0.96f, 0.36f);
+            auto laserBtn = [&](float bx, const char* lbl, bool sel, bool activeStyle, int param) {
+                const bool hov = mouse.x >= bx && mouse.x <= bx + bw && mouse.y >= y && mouse.y <= y + bh;
+                const D2D1_COLOR_F bg = sel ? (activeStyle ? (isRedDot ? rgba(0.45f, 0.10f, 0.08f, 0.92f) : rgba(0.08f, 0.38f, 0.16f, 0.92f))
+                                                           : kCardSel)
+                                      : hov ? kCardHover
+                                            : kCard;
+                fillRect(bx, y, bw, bh, bg);
+                strokeRect(bx, y, bw, bh, sel ? (activeStyle ? lAccent : kWhite) : rgba(1, 1, 1, 0.16f), sel ? 2.0f : 1.0f);
+                text(lbl, bx, y, bw, bh, tfSmall_, sel ? kWhite : kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
+                clickTargets_.push_back({bx, y, bw, bh, {UiAction::LoLaser, param}});
+            };
+            laserBtn(x, "LASER OFF", !isLaserOn, false, 0);
+            laserBtn(x + bw + sc(8), isRedDot ? "RED LASER ON" : "GREEN LASER ON", isLaserOn, true, 1);
+            y += bh + sc(10);
         }
         const float tabW = (w - sc(8)) * 0.5f;
         button(x, y, tabW, sc(40), "SKINS", {UiAction::LoTab, 0}, mouse, fp.loadoutTab == 0);

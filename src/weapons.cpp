@@ -17,8 +17,8 @@ static constexpr WeaponSpec kWeaponSpecs[] = {
     {WeaponId::Glock18, "Glock-18", "GLOCK", WeaponSlot::Secondary, WeaponCategory::Pistol, 3, 200, 300,
      false, false, false, false, 1, 30.0f, 0.47f, 4.0f, 80.0f, 0.14f, 0.15f, 2.2f, 20, 120, 6.48f, 6.48f, 0.0055f, 0.0040f, 0.018f, 0.065f, 0.65f, 0.018f},
 
-    {WeaponId::UspS, "USP-S", "USP-S", WeaponSlot::Secondary, WeaponCategory::Pistol, 3, 200, 300, // suppressed tactical pistol
-     false, true, false, false, 1, 35.0f, 0.505f, 4.0f, 85.0f, 0.10f, 0.17f, 2.2f, 12, 24, 6.48f, 6.48f, 0.0030f, 0.0022f, 0.024f, 0.070f, 0.70f, 0.020f},
+    {WeaponId::UspS, "FN 502 Tactical", "FN 502", WeaponSlot::Secondary, WeaponCategory::Pistol, 3, 200, 300, // optics-ready tactical handgun
+     false, false, false, false, 1, 36.0f, 0.56f, 4.0f, 90.0f, 0.09f, 0.155f, 2.0f, 15, 45, 6.48f, 6.48f, 0.0028f, 0.0020f, 0.022f, 0.068f, 0.68f, 0.018f},
 
     {WeaponId::P250, "P250", "P250", WeaponSlot::Secondary, WeaponCategory::Pistol, 3, 300, 300,
      false, false, false, false, 1, 38.0f, 0.64f, 4.0f, 85.0f, 0.12f, 0.15f, 2.2f, 13, 26, 6.48f, 6.48f, 0.0042f, 0.0032f, 0.026f, 0.072f, 0.80f, 0.024f},

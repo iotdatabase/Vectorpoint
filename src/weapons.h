@@ -193,12 +193,15 @@ inline bool inArsenal(WeaponId id) {
     return false;
 }
 
-// Assault rifles and SMGs aim down their sights: right mouse toggles aiming through them.
-inline bool hasRedDot(const WeaponSpec& s) { return s.category == WeaponCategory::Rifle || s.category == WeaponCategory::SMG; }
-// Guns that aim through their own sights instead of a scope: irons (the M4, the MP7) and holographic or dot sights on
-// the model (the Tactical M4, the Fennec, the old green-dot AR-15). The custom AR-15 aims through its own ACOG.
+// Assault rifles, SMGs and pistols aim down their sights: right mouse toggles aiming through them.
+inline bool hasRedDot(const WeaponSpec& s) {
+    return s.category == WeaponCategory::Rifle || s.category == WeaponCategory::SMG || s.category == WeaponCategory::Pistol;
+}
+// Guns that aim through their own sights instead of a scope: irons (the M4, the MP7, pistols with green/red dot) and
+// holographic or dot sights on the model (the Tactical M4, the Fennec, the old green-dot AR-15). The custom AR-15 aims through its own ACOG.
 inline bool ownSights(WeaponId id) {
-    return id == WeaponId::M4A4 || id == WeaponId::M4A1S || id == WeaponId::Ar15 || id == WeaponId::Mp9 || id == WeaponId::Mac10;
+    return id == WeaponId::M4A4 || id == WeaponId::M4A1S || id == WeaponId::Ar15 || id == WeaponId::Mp9 || id == WeaponId::Mac10 ||
+           id == WeaponId::UspS || id == WeaponId::Glock18 || id == WeaponId::P250 || id == WeaponId::Deagle;
 }
 // A bolt-action sniper: works the bolt after every shot and drops out of the scope (the AWP; the SCAR-20 is semi-auto).
 inline bool boltAction(const WeaponSpec& s) { return s.category == WeaponCategory::Sniper && s.cycleTime > 0.8f; }

@@ -1441,7 +1441,8 @@ void Renderer::drawRedDotSight(const wm::Rig& rig, const Mat4& base, float shado
     const WeaponAsset* optic = models_.optic();
     if (!optic) return;
     Mat4 m = opticPlacement(rig) * base;
-    Material mat{viewmodel ? 0.32f : 0.18f, viewmodel ? 28.0f : 18.0f, 0.05f, viewmodel ? 1.4f : 1.0f};
+    Material mat{gunReflections_ ? (viewmodel ? 0.32f : 0.18f) : 0.0f, viewmodel ? 28.0f : 18.0f,
+                 gunReflections_ ? 0.05f : 0.0f, viewmodel ? 1.4f : 1.0f};
     setMaterial(mat);
     drawModelParts(optic->parts, m, nullptr, 0, shadow);
     drawLensGlass(*optic, m, shadow);
@@ -1453,7 +1454,7 @@ void Renderer::drawRedDotSight(const wm::Rig& rig, const Mat4& base, float shado
 // the glass when the scope isn't in use. Used for the fitted rifle optic and for scopes built into a gun model.
 void Renderer::drawLensGlass(const WeaponAsset& optic, const Mat4& m, float shadow) {
     if (optic.lenses.empty()) return;
-    Material glass{1.35f, 140.0f, 0.55f, 0.35f};
+    Material glass{gunReflections_ ? 1.35f : 0.0f, 140.0f, gunReflections_ ? 0.55f : 0.0f, 0.35f};
     setMaterial(glass);
     float bf[4] = {0, 0, 0, 0};
     ctx_->OMSetBlendState(bsAlpha_, bf, 0xFFFFFFFF);
@@ -1477,10 +1478,12 @@ void Renderer::drawLensGlass(const WeaponAsset& optic, const Mat4& m, float shad
             drawMesh(sphere_, dm, col, a, true);
         };
         disc(0.0f, 0.0f, 0.62f, 0.62f, 0.0f, 0.0004f, {0.0f, 0.01f, 0.015f}, 0.45f);        // depth
-        disc(0.10f, -0.12f, 0.85f, 0.85f, 0.0f, 0.0006f, {0.30f, 0.14f, 0.42f}, 0.10f);     // coating sheen
-        disc(-0.18f, 0.20f, 0.70f, 0.70f, 0.0f, 0.0007f, {0.18f, 0.40f, 0.30f}, 0.07f);
-        disc(-0.22f, 0.42f, 0.55f, 0.16f, 0.35f, 0.0009f, {0.80f, 0.88f, 0.95f}, 0.22f);    // sky reflection
-        disc(0.38f, -0.30f, 0.06f, 0.06f, 0.0f, 0.0011f, {1.0f, 1.0f, 1.0f}, 0.50f);        // glint
+        if (gunReflections_) {
+            disc(0.10f, -0.12f, 0.85f, 0.85f, 0.0f, 0.0006f, {0.30f, 0.14f, 0.42f}, 0.10f); // coating sheen
+            disc(-0.18f, 0.20f, 0.70f, 0.70f, 0.0f, 0.0007f, {0.18f, 0.40f, 0.30f}, 0.07f);
+            disc(-0.22f, 0.42f, 0.55f, 0.16f, 0.35f, 0.0009f, {0.80f, 0.88f, 0.95f}, 0.22f);// sky reflection
+            disc(0.38f, -0.30f, 0.06f, 0.06f, 0.0f, 0.0011f, {1.0f, 1.0f, 1.0f}, 0.50f);    // glint
+        }
     }
     ctx_->OMSetBlendState(bsOpaque_, bf, 0xFFFFFFFF);
     resetMaterial();
@@ -1602,6 +1605,7 @@ void Renderer::setSkinSpace(const Mat4& world, int skin) {
         cb[39] = 0.05f; // a little wear on edges
         cb[44] = k.pattern == 5 ? 0.0f : 0.25f;
     } // else the factory finish: mode 0, the texture as it is
+    cb[45] = gunReflections_ ? 1.0f : 0.0f; // WrapC.y: toggle gun light reflections / specular on or off
     D3D11_MAPPED_SUBRESOURCE ms;
     if (FAILED(ctx_->Map(skinCb_, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) return;
     std::memcpy(ms.pData, cb, sizeof(cb));
@@ -1620,7 +1624,8 @@ void Renderer::drawWeaponModel(WeaponId w, const Mat4& base, float shadow, bool 
         // Every part goes through the weapon shader (its normal and surface maps); in colour passes only.
         const bool pbr = psWeapon_ && skinCb_ && charCb_ && psChar_ && !depthOnly_ && !shadowPass_;
         const bool finish = pbr && skin != 0;
-        const Material factory{viewmodel ? 0.32f : 0.18f, viewmodel ? 28.0f : 18.0f, 0.05f, viewmodel ? 1.4f : 1.0f};
+        const Material factory{gunReflections_ ? (viewmodel ? 0.32f : 0.18f) : 0.0f, viewmodel ? 28.0f : 18.0f,
+                               gunReflections_ ? 0.05f : 0.0f, viewmodel ? 1.4f : 1.0f};
         setMaterial(factory);
         wrapAsset_ = asset;
         auto draw = [&](const std::vector<ModelPart>& parts, const Mat4& m) {
@@ -1675,6 +1680,10 @@ void Renderer::drawWeaponModel(WeaponId w, const Mat4& base, float shadow, bool 
         if (viewmodel) {
             mat.ambient = 1.45f;
             mat.rim += 0.05f;
+        }
+        if (!gunReflections_) {
+            mat.spec = 0.0f;
+            mat.rim = 0.0f;
         }
         setMaterial(mat);
         const Mesh* mesh = &cube_;
@@ -3996,7 +4005,8 @@ void Renderer::drawViewmodel(const Player& p, const FrameParams& fp, float yaw, 
         Vec3 aimPt = rig.dot ? rig.ironFront : rig.ironFront - Vec3{0.0f, rig.ironHold, 0.0f};
         aimLevel = std::atan2(aimPt.y - rig.ironRear.y, aimPt.z - rig.ironRear.z);
         Vec3 rel = xform((rig.ironRear - rig.grip) * vmScale, Mat4::rotationX(aimLevel));
-        aimHand = Vec3{0.0f, 0.0f, rig.dot ? 0.12f : 0.085f} - rel; // eye relief behind the aperture / rear lens
+        const float relief = spec.category == WeaponCategory::Pistol ? 0.24f : (rig.dot ? 0.12f : 0.085f);
+        aimHand = Vec3{0.0f, 0.0f, relief} - rel; // eye relief behind the aperture / rear lens / pistol rear sight
     } else if (hasRedDot(spec)) {
         // 7 cm eye relief behind a fitted optic; the ACOG's eyepiece closer (4.5 cm), so it fills the middle of the view
         // as it does held to the eye, its housing round it.
@@ -4606,7 +4616,9 @@ void Renderer::render(const FrameParams& fp) {
     vsync_ = (!fp.settings || fp.settings->vsync) && !devNoVsync;
     if (fp.settings) {
         applyGraphicsSettings(*fp.settings);
+        gunReflections_ = fp.settings->gunReflections;
         std::copy(std::begin(fp.settings->dotColor), std::end(fp.settings->dotColor), std::begin(dotColor_));
+        std::copy(std::begin(fp.settings->laserEnabled), std::end(fp.settings->laserEnabled), std::begin(laserEnabled_));
     }
     {
         float want = autoScale_;
@@ -4888,16 +4900,23 @@ cameraReady:
         drawPlayers(*s, fp, viewerId, firstPerson);
         profMark("players");
         drawEntities(*s, fp.time);
-        // Visible tactical green laser sight beam + glowing impact dot on world surfaces & enemies (toggle with L).
+        // Visible tactical laser sight beam + glowing impact dot on world surfaces & enemies (per-gun loadout option or L key).
+        const WeaponId activeW = (firstPerson && viewer) ? viewer->activeWeapon() : WeaponId::None;
+        laserOn_ = activeW != WeaponId::None && gunLaserOn(activeW);
         if (firstPerson && viewer && viewer->alive && laserOn_ && !viewer->sprinting && !viewer->mantling &&
             viewer->reloadLeft <= 0.0f) {
-            const WeaponSpec& spL = getWeaponSpec(viewer->activeWeapon());
+            const WeaponSpec& spL = getWeaponSpec(activeW);
             if (spL.category != WeaponCategory::Melee && spL.category != WeaponCategory::Grenade &&
                 spL.category != WeaponCategory::Bomb) {
+                const bool redLaser = gunUsesRedDot(activeW);
+                const Vec3 beamCol = redLaser ? Vec3{1.0f, 0.14f, 0.08f} : Vec3{0.10f, 1.0f, 0.25f};
+                const Vec3 dotCol = redLaser ? Vec3{1.0f, 0.34f, 0.22f} : Vec3{0.35f, 1.0f, 0.42f};
                 Vec3 fDir = anglesToDir(yaw, pitch);
                 Vec3 rDir{std::cos(yaw), 0.0f, -std::sin(yaw)};
                 Vec3 uDir = normalize(cross(fDir, rDir));
-                Vec3 orig = eye + fDir * 0.42f + rDir * (0.045f * (1.0f - scopeBlend_)) - uDir * (0.045f * (1.0f - scopeBlend_));
+                const float sideOff = (spL.category == WeaponCategory::Pistol ? 0.015f : 0.045f) * (1.0f - scopeBlend_);
+                const float dropOff = (spL.category == WeaponCategory::Pistol ? 0.055f : 0.045f) * (1.0f - scopeBlend_);
+                Vec3 orig = eye + fDir * 0.42f + rDir * sideOff - uDir * dropOff;
                 std::vector<PlayerHitbox> hbs;
                 hbs.reserve(s->players.size());
                 for (const auto& pl : s->players) {
@@ -4913,12 +4932,12 @@ cameraReady:
                 ctx_->OMSetBlendState(bsAdd_, bfL, 0xFFFFFFFF);
                 ctx_->OMSetDepthStencilState(dssNoWrite_, 0);
                 unlitGain_ = lightingMood_ == 3 ? 4.8f : 3.2f;
-                drawMesh(cyl_, segment(orig, endPt, 0.0042f, 0.0022f), {0.10f, 1.0f, 0.25f}, 0.55f, true);
+                drawMesh(cyl_, segment(orig, endPt, 0.0040f, 0.0020f), beamCol, 0.58f, true);
                 if (lh.hit) {
                     Vec3 dotPos = lh.point + lh.normal * 0.012f;
                     float dotR = clampf(0.014f + lh.t * 0.0008f, 0.014f, 0.045f);
                     unlitGain_ = 8.5f;
-                    drawMesh(sphere_, Mat4::scale(dotR, dotR, dotR) * at(dotPos), {0.35f, 1.0f, 0.42f}, 0.95f, true);
+                    drawMesh(sphere_, Mat4::scale(dotR, dotR, dotR) * at(dotPos), dotCol, 0.95f, true);
                 }
                 unlitGain_ = 1.6f;
                 ctx_->OMSetDepthStencilState(dssDefault_, 0);

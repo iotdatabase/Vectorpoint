@@ -337,7 +337,7 @@ cbuffer SkinCb : register(b3) {
     float4 SkinC3;
     float4 WrapA;      // image wrap: x metres per picture width, y picture aspect (w / h), z turn (radians), w wear 0..1
     float4 WrapB;      // x, y shift (picture widths / heights), z, w the gun's middle along the bore and in height
-    float4 WrapC;      // x clear coat 0..1
+    float4 WrapC;      // x clear coat 0..1, y gun light reflection multiplier (0 = off / matte, 1 = on)
 };
 Texture2D WrapTex : register(t7); // the wrap's picture (sRGB, mip-mapped, repeats)
 float hash31(float3 p) {
@@ -1059,31 +1059,35 @@ float4 PSWeapon(PSIn i) : SV_TARGET {
     float ndv = max(dot(n, v), 1e-3);
     float ndh = saturate(dot(n, h));
     float vdh = saturate(dot(v, h));
+    float reflOn = saturate(WrapC.y);
     float a = max(rough * rough, 0.002);
-    float3 diffCol = base * (1.0 - metal);
-    float3 f0 = lerp(float3(0.04, 0.04, 0.04), base, metal);
-    float3 F = fSchlick(f0, vdh);
+    float effMetal = metal * reflOn;
+    float3 diffCol = base * (1.0 - effMetal);
+    float3 f0 = lerp(float3(0.04, 0.04, 0.04), base, effMetal);
+    float3 F = fSchlick(f0, vdh) * reflOn;
     float3 amb = ambientCube(n) * Mtl.w;
     float3 lit = diffCol * (sun * (1.0 - F) * ndl * shadow + amb * occl);
-    lit += sun * F * dGgx(ndh, a) * visSmith(ndl, ndv, a) * PI * ndl * shadow * lerp(1.0, ao, 0.6);
-    float3 r = reflect(-v, n);
-    float2 ab = envBrdf(rough, ndv);
-    float3 env = lerp(sampleEnvSpec(r, rough), metalEnv(r), metal * (1.0 - rough) * 0.35);
-    lit += env * Mtl.w * (f0 * ab.x + ab.y) * occl;
-    if (coat > 0.001) {
-        // Clear coat: smooth over the relief (the lacquer fills fine grooves), reflecting sharply.
-        float3 nc = normalize(lerp(n, ng, 0.65));
-        float3 hc = normalize(l + v);
-        float ndlc = saturate(dot(nc, l)) * back, ndvc = max(dot(nc, v), 1e-3), ndhc = saturate(dot(nc, hc));
-        float fc = 0.04 + 0.96 * pow(1.0 - ndvc, 5.0);
-        const float ac = 0.0049;
-        float3 rc = reflect(-v, nc);
-        float3 envc = sampleEnvSpec(rc, 0.08) * 0.9;
-        float3 layer = sun * fc * dGgx(ndhc, ac) * visSmith(ndlc, ndvc, ac) * PI * ndlc * shadow + envc * Mtl.w * fc * occl;
-        lit = lit * (1.0 - coat * fc) + coat * layer;
+    if (reflOn > 0.001) {
+        lit += sun * F * dGgx(ndh, a) * visSmith(ndl, ndv, a) * PI * ndl * shadow * lerp(1.0, ao, 0.6);
+        float3 r = reflect(-v, n);
+        float2 ab = envBrdf(rough, ndv);
+        float3 env = lerp(sampleEnvSpec(r, rough), metalEnv(r), metal * (1.0 - rough) * 0.35);
+        lit += env * Mtl.w * (f0 * ab.x + ab.y) * occl * reflOn;
+        if (coat > 0.001) {
+            // Clear coat: smooth over the relief (the lacquer fills fine grooves), reflecting sharply.
+            float3 nc = normalize(lerp(n, ng, 0.65));
+            float3 hc = normalize(l + v);
+            float ndlc = saturate(dot(nc, l)) * back, ndvc = max(dot(nc, v), 1e-3), ndhc = saturate(dot(nc, hc));
+            float fc = 0.04 + 0.96 * pow(1.0 - ndvc, 5.0);
+            const float ac = 0.0049;
+            float3 rc = reflect(-v, nc);
+            float3 envc = sampleEnvSpec(rc, 0.08) * 0.9;
+            float3 layer = sun * fc * dGgx(ndhc, ac) * visSmith(ndlc, ndvc, ac) * PI * ndlc * shadow + envc * Mtl.w * fc * occl;
+            lit = lit * (1.0 - coat * fc * reflOn) + coat * layer * reflOn;
+        }
     }
-    lit += evalDynLights(i.wpos, n, v, diffCol, f0, rough) * lerp(1.0, ao, 0.6);
-    lit += amb * Mtl.z * pow(1.0 - ndv, 5.0) * occl * 0.6;
+    lit += evalDynLights(i.wpos, n, v, diffCol, f0 * reflOn, lerp(1.0, rough, reflOn)) * lerp(1.0, ao, 0.6);
+    lit += amb * Mtl.z * pow(1.0 - ndv, 5.0) * occl * 0.6 * reflOn;
     return float4(applyFog(lit, i.wpos), alpha);
 }
 )" R"(
