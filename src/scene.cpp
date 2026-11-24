@@ -903,7 +903,7 @@ void Renderer::uploadDrawTex(const Mat4& world, const Vec3& color, float alpha, 
     cb->extra[0] = emissive_;
     cb->extra[1] = unlitGain_;
     cb->extra[2] = kSunIntensity;
-    cb->extra[3] = (aoReady_ && aoUse_ && !unlit && alpha > 0.99f) ? 1.0f : 0.0f;
+    cb->extra[3] = (aoReady_ && aoUse_ && !unlit && alpha > 0.99f) ? (aoFullRes_ ? 2.0f : 1.0f) : 0.0f;
     for (int k = 0; k < 4; ++k) cb->surface[k] = surface_[k];
     cb->fog[0] = 45.0f;
     cb->fog[1] = 240.0f;
@@ -2331,7 +2331,7 @@ bool Renderer::drawImportedPlayer(const Player& p, const Vec3& pos, bool carryin
     if (p.alive && prone > 1e-3f) {
         // Lay the soldier flat on their stomach facing +Z with legs trailing behind, matching the prone hitbox.
         world = Mat4::translation(0, lift, 0) * Mat4::scale(sc, sc, sc) * Mat4::rotationX(prone * kPi * 0.48f) *
-                Mat4::translation(0, 0.16f * prone, -0.92f * prone) * Mat4::rotationY(p.yaw) * at(pos);
+                Mat4::translation(0, 0.16f * prone, -1.10f * prone) * Mat4::rotationY(p.yaw) * at(pos);
     } else if (!p.alive) {
         // Topple about the feet with the collapse curve (accelerates, hits, rebounds), twisting a little sideways.
         float f = motion.fall;
@@ -4892,6 +4892,13 @@ cameraReady:
     profMark("effects");
     aoUse_ = false; // the viewmodel has its own camera and depth
 
+    // Keep world camera matrices intact for post-processing (SSR depth reconstruction & sun shafts) across viewmodel pass.
+    const Mat4 worldView = view_;
+    const Mat4 worldProj = proj_;
+    const Mat4 worldViewProj = viewProj_;
+    const Mat4 worldCamWorld = camWorld_;
+    const Vec3 worldCamPos = camPos_;
+
     lensOn_ = false; // set again by drawViewmodel while aiming through the ACOG
     lensBlur_ = 0.0f;
     if (firstPerson && viewer) {
@@ -4926,6 +4933,11 @@ cameraReady:
         lastViewerId_ = viewer ? viewer->id : -1;
     }
     profMark("viewmodel");
+    view_ = worldView;
+    proj_ = worldProj;
+    viewProj_ = worldViewProj;
+    camWorld_ = worldCamWorld;
+    camPos_ = worldCamPos;
     useShadowMap_ = false;
     postProcess(dt);
     profMark("post");

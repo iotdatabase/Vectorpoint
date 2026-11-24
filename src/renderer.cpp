@@ -165,8 +165,10 @@ float3 ambientCube(float3 n) {
 float2 screenAo(float4 svpos) {
     if (Extra.w < 0.5) return float2(1.0, 1.0);
     float aw, ah;
-    AoTex.GetDimensions(aw, ah); // half the screen's resolution
-    return AoTex.SampleLevel(LmSmp, svpos.xy * 0.5 / float2(aw, ah), 0).rg;
+    AoTex.GetDimensions(aw, ah);
+    // Extra.w encodes AO target resolution: 2 = full-res (Ultra SSAO), 1 = half-res (High SSAO).
+    float scale = Extra.w > 1.5 ? 1.0 : 0.5;
+    return AoTex.SampleLevel(LmSmp, svpos.xy * scale / float2(aw, ah), 0).rg;
 }
 
 float3 applyFog(float3 c, float3 wpos) {
