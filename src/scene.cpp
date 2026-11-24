@@ -4618,7 +4618,6 @@ void Renderer::render(const FrameParams& fp) {
         applyGraphicsSettings(*fp.settings);
         gunReflections_ = fp.settings->gunReflections;
         std::copy(std::begin(fp.settings->dotColor), std::end(fp.settings->dotColor), std::begin(dotColor_));
-        std::copy(std::begin(fp.settings->laserEnabled), std::end(fp.settings->laserEnabled), std::begin(laserEnabled_));
     }
     {
         float want = autoScale_;
@@ -4900,23 +4899,16 @@ cameraReady:
         drawPlayers(*s, fp, viewerId, firstPerson);
         profMark("players");
         drawEntities(*s, fp.time);
-        // Visible tactical laser sight beam + glowing impact dot on world surfaces & enemies (per-gun loadout option or L key).
-        const WeaponId activeW = (firstPerson && viewer) ? viewer->activeWeapon() : WeaponId::None;
-        laserOn_ = activeW != WeaponId::None && gunLaserOn(activeW);
+        // Visible tactical green laser sight beam + glowing impact dot on world surfaces & enemies (toggle with L).
         if (firstPerson && viewer && viewer->alive && laserOn_ && !viewer->sprinting && !viewer->mantling &&
             viewer->reloadLeft <= 0.0f) {
-            const WeaponSpec& spL = getWeaponSpec(activeW);
+            const WeaponSpec& spL = getWeaponSpec(viewer->activeWeapon());
             if (spL.category != WeaponCategory::Melee && spL.category != WeaponCategory::Grenade &&
                 spL.category != WeaponCategory::Bomb) {
-                const bool redLaser = gunUsesRedDot(activeW);
-                const Vec3 beamCol = redLaser ? Vec3{1.0f, 0.14f, 0.08f} : Vec3{0.10f, 1.0f, 0.25f};
-                const Vec3 dotCol = redLaser ? Vec3{1.0f, 0.34f, 0.22f} : Vec3{0.35f, 1.0f, 0.42f};
                 Vec3 fDir = anglesToDir(yaw, pitch);
                 Vec3 rDir{std::cos(yaw), 0.0f, -std::sin(yaw)};
                 Vec3 uDir = normalize(cross(fDir, rDir));
-                const float sideOff = (spL.category == WeaponCategory::Pistol ? 0.015f : 0.045f) * (1.0f - scopeBlend_);
-                const float dropOff = (spL.category == WeaponCategory::Pistol ? 0.055f : 0.045f) * (1.0f - scopeBlend_);
-                Vec3 orig = eye + fDir * 0.42f + rDir * sideOff - uDir * dropOff;
+                Vec3 orig = eye + fDir * 0.42f + rDir * (0.045f * (1.0f - scopeBlend_)) - uDir * (0.045f * (1.0f - scopeBlend_));
                 std::vector<PlayerHitbox> hbs;
                 hbs.reserve(s->players.size());
                 for (const auto& pl : s->players) {
@@ -4932,12 +4924,12 @@ cameraReady:
                 ctx_->OMSetBlendState(bsAdd_, bfL, 0xFFFFFFFF);
                 ctx_->OMSetDepthStencilState(dssNoWrite_, 0);
                 unlitGain_ = lightingMood_ == 3 ? 4.8f : 3.2f;
-                drawMesh(cyl_, segment(orig, endPt, 0.0040f, 0.0020f), beamCol, 0.58f, true);
+                drawMesh(cyl_, segment(orig, endPt, 0.0042f, 0.0022f), {0.10f, 1.0f, 0.25f}, 0.55f, true);
                 if (lh.hit) {
                     Vec3 dotPos = lh.point + lh.normal * 0.012f;
                     float dotR = clampf(0.014f + lh.t * 0.0008f, 0.014f, 0.045f);
                     unlitGain_ = 8.5f;
-                    drawMesh(sphere_, Mat4::scale(dotR, dotR, dotR) * at(dotPos), dotCol, 0.95f, true);
+                    drawMesh(sphere_, Mat4::scale(dotR, dotR, dotR) * at(dotPos), {0.35f, 1.0f, 0.42f}, 0.95f, true);
                 }
                 unlitGain_ = 1.6f;
                 ctx_->OMSetDepthStencilState(dssDefault_, 0);

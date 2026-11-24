@@ -6077,7 +6077,7 @@ static void testKnifeModelAndStabDamage() {
     }
 }
 
-static void testFn502PistolDotAndLaser() {
+static void testFn502PistolDotSight() {
     const float dt = 1.0f / 64.0f;
 
     // 1. Verify the FN 502 Tactical glTF model, PBR maps, joints, and sight/eject markers on disk.
@@ -6214,7 +6214,7 @@ int main(int argc, char** argv) {
         {"knife model & stab damage: updated combat knife glTF, slash/stab hit detection, prone stab, impact feedback",
          testKnifeModelAndStabDamage},
         {"FN 502 Tactical pistol: glTF model, PBR maps, green/red dot ADS & spread tightening",
-         testFn502PistolDotAndLaser},
+         testFn502PistolDotSight},
     };
 
     for (const auto& t : tests) {

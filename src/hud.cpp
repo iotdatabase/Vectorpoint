@@ -1036,7 +1036,7 @@ void Renderer::drawAmmo(const Player& p) {
         struct Tag { std::string txt; D2D1_COLOR_F col; bool on; };
         const Tag tags[3] = {
             {"FLASH [" + kFlash + "]", kAmber, flashlightOn_},
-            {"LASER [" + kLaser + "]", gunUsesRedDot(p.activeWeapon()) ? kRed : kGreen, laserOn_},
+            {"LASER [" + kLaser + "]", kGreen, laserOn_},
             {"NVG [" + kNvg + "]",     kCyan,  nvgOn_},
         };
         float tx = x + pw;
