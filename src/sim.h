@@ -147,6 +147,8 @@ struct BombInfo {
     float plantProgress = 0.0f;
     float defuseProgress = 0.0f;
     int defuserId = -1;
+    float dropCooldown = 0.0f; // brief lockout so a player tossing C4 with G doesn't re-grab it next tick
+    int dropperId = -1;
 };
 
 struct DroppedItem {

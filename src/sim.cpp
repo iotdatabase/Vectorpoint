@@ -357,12 +357,14 @@ static void dropSlotWeapon(GameState& state, Player& p, WeaponSlot slot, bool th
         state.bomb.state = BombState::Dropped;
         state.bomb.carrierId = -1;
         state.bomb.plantProgress = 0.0f;
+        state.bomb.dropperId = throwForward ? p.id : -1;
+        state.bomb.dropCooldown = throwForward ? 0.85f : 0.0f;
         state.bomb.pos = throwForward ? (p.pos + Vec3{forward.x * 1.1f, 0.0f, forward.z * 1.1f}) : p.pos;
         const GameMap& map = getGameMap();
         Vec2 res = resolvePlayerXZ(map, state.bomb.pos.x, state.bomb.pos.z, p.pos.y, 0.5f, 0.35f);
         state.bomb.pos.x = res.x;
         state.bomb.pos.z = res.z;
-        state.bomb.pos.y = sampleTerrainY(map, res.x, res.z);
+        state.bomb.pos.y = sampleSupportY(map, res.x, res.z, 0.35f, p.pos.y + 0.4f);
         if (p.activeSlot == WeaponSlot::Bomb) {
             p.activeSlot = (p.primary != WeaponId::None) ? WeaponSlot::Primary : (p.secondary != WeaponId::None ? WeaponSlot::Secondary : WeaponSlot::Knife);
         }
@@ -2784,13 +2786,20 @@ static void updateDroppedItems(GameState& state, float dt) {
     }
 
     // Bomb pickup
+    if (state.bomb.dropCooldown > 0.0f) {
+        state.bomb.dropCooldown = std::max(0.0f, state.bomb.dropCooldown - dt);
+        if (state.bomb.dropCooldown <= 0.0f) state.bomb.dropperId = -1;
+    }
     if (state.bomb.state == BombState::Dropped && state.phase == Phase::Live) {
         for (auto& p : state.players) {
             if (!p.alive || p.team != Team::T) continue;
+            if (state.bomb.dropCooldown > 0.0f && p.id == state.bomb.dropperId) continue;
             if (distXZ(p.pos, state.bomb.pos) <= MatchConfig::kPickupRadius && std::fabs(p.pos.y - state.bomb.pos.y) <= 1.3f) {
                 p.hasC4 = true;
                 state.bomb.state = BombState::Carried;
                 state.bomb.carrierId = p.id;
+                state.bomb.dropCooldown = 0.0f;
+                state.bomb.dropperId = -1;
                 state.events.push_back({SimEventKind::BombPickup, p.id});
                 break;
             }

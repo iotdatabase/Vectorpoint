@@ -1849,9 +1849,18 @@ PlayerInput buildInput() {
         in.inspect = held(BindAction::Inspect) || edge(BindAction::Inspect);
         in.ping = held(BindAction::Ping) || edge(BindAction::Ping) || (!kb.isBound(VK_MBUTTON) && a.mmbPressed);
         a.mmbPressed = false;
-        // Tactical corner lean: bound LeanLeft/LeanRight lean immediately; default Q/E also lean when held > 0.16 s.
+        // Tactical corner lean: bound LeanLeft/LeanRight lean immediately; default Q/E also lean when held > 0.16 s,
+        // except when holding E to plant or defuse the bomb so the camera stays steady during bomb interactions.
+        bool busyWithBomb = false;
+        if (a.game && a.game->phase == Phase::Live && me && me->alive) {
+            char siteLbl = 'A';
+            if (me->hasC4 && isPlayerInBombSite(getGameMap(), *me, siteLbl)) busyWithBomb = true;
+            if (me->team == Team::CT && a.game->bomb.state == BombState::Planted &&
+                length(me->pos - a.game->bomb.pos) <= MatchConfig::kUseRadius)
+                busyWithBomb = true;
+        }
         const bool holdQLean = defaultQSwitch && a.keys['Q'] && a.qHoldTime > 0.16f;
-        const bool holdELean = defaultEUse && a.keys['E'] && a.eHoldTime > 0.16f;
+        const bool holdELean = defaultEUse && !busyWithBomb && a.keys['E'] && a.eHoldTime > 0.16f;
         float leanL = (held(BindAction::LeanLeft) || holdQLean) ? 1.0f : 0.0f;
         float leanR = (held(BindAction::LeanRight) || holdELean) ? 1.0f : 0.0f;
         in.lean = leanR - leanL;

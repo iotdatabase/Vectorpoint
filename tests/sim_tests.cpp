@@ -6124,6 +6124,142 @@ static void testFn502PistolDotSight() {
     }
 }
 
+static void testCtfAndBombGameplayE2E() {
+    const float dt = 1.0f / 64.0f;
+    auto runFor = [&](GameState& s, const PlayerInput& in, float sec) {
+        int steps = static_cast<int>(sec / dt) + 1;
+        for (int i = 0; i < steps; ++i) tickMatch(s, dt, in);
+    };
+
+    // 1. Versus Capture the Flag: steal, drop on death, return by owner, and 3 captures win the match.
+    {
+        setActiveMap(makeDustyardMap());
+        GameState s = createVersusMatch(Objective::Flag, 2, 1337, Team::T);
+        s.pauseBots = true;
+        Player& me = human(s);
+        // Advance past start hold into Live.
+        runFor(s, idle(me), VersusConfig::kStartTime + 0.1f);
+        CHECK(s.phase == Phase::Live);
+
+        TeamFlag& ownFlag = s.versus.flags[0];
+        TeamFlag& enemyFlag = s.versus.flags[1];
+        Player* ctEnemy = nullptr;
+        for (auto& q : s.players) {
+            if (q.team == Team::CT) { ctEnemy = &q; break; }
+        }
+        CHECK(ctEnemy != nullptr);
+        parkEveryoneElse(s, me.id, ctEnemy->id);
+
+        // Steal enemy flag by stepping onto CT's flag stand.
+        me.pos = enemyFlag.home;
+        s.events.clear();
+        tickMatch(s, dt, idle(me));
+        CHECK(enemyFlag.carrier == me.id && !enemyFlag.dropped);
+
+        // Drop enemy flag when CT touches it after carrier dies (simulate enemy killing carrier).
+        ctEnemy->pos = me.pos + Vec3{1.5f, 0.0f, 0.0f};
+        me.health = 1.0f;
+        me.armor = 0.0f;
+        ctEnemy->yaw = std::atan2(me.pos.x - ctEnemy->pos.x, me.pos.z - ctEnemy->pos.z);
+        ctEnemy->pitch = 0.0f;
+        // Let enemy kill carrier via direct damage event or knife -> test drop & return flow.
+        s.pauseBots = false;
+        ctEnemy->activeSlot = WeaponSlot::Knife;
+        ctEnemy->shootCooldown = 0.0f;
+        me.alive = false;
+        // Trigger flag drop detection via versusFlags on next tick.
+        tickMatch(s, dt, idle(me));
+        CHECK(enemyFlag.carrier < 0 && enemyFlag.dropped);
+        s.pauseBots = true;
+
+        // Owner team touching its own dropped flag returns it straight home.
+        ctEnemy->pos = enemyFlag.pos;
+        s.events.clear();
+        tickMatch(s, dt, idle(me));
+        CHECK(!enemyFlag.dropped && length(enemyFlag.pos - enemyFlag.home) < 0.05f);
+
+        // Revive human and perform 3 captures to win the match.
+        me.alive = true;
+        me.health = 100.0f;
+        ctEnemy->pos = {1.5f, 0.0f, 1.5f};
+        for (int cap = 1; cap <= VersusConfig::kCapturesToWin; ++cap) {
+            me.pos = enemyFlag.home;
+            tickMatch(s, dt, idle(me));
+            CHECK(enemyFlag.carrier == me.id);
+            me.pos = ownFlag.home;
+            tickMatch(s, dt, idle(me));
+            CHECK(s.scoreT == cap);
+            CHECK(enemyFlag.carrier < 0 && !enemyFlag.dropped);
+        }
+        CHECK(s.phase == Phase::Post && s.versus.finished && s.matchWinner == Team::T);
+    }
+
+    // 2. Versus Bomb: intentional C4 drop with G respects cooldown, teammate pickup works, plant via E & LMB, and CT defuse.
+    {
+        setActiveMap(makeDustyardMap());
+        GameState s = createVersusMatch(Objective::Bomb, 2, 2026, Team::T);
+        s.pauseBots = true;
+        Player& me = human(s);
+        runFor(s, idle(me), VersusConfig::kStartTime + 0.1f);
+        CHECK(s.phase == Phase::Live);
+        CHECK(me.hasC4 && s.bomb.state == BombState::Carried && s.bomb.carrierId == me.id);
+
+        Player* tMate = nullptr;
+        Player* ctDefuser = nullptr;
+        for (auto& q : s.players) {
+            if (q.id != me.id && q.team == Team::T && !tMate) tMate = &q;
+            if (q.team == Team::CT && !ctDefuser) ctDefuser = &q;
+        }
+        CHECK(tMate != nullptr && ctDefuser != nullptr);
+        tMate->pos = {2.0f, 0.0f, 2.0f};
+        ctDefuser->pos = {4.0f, 0.0f, 4.0f};
+
+        // Toss C4 with G: human should NOT immediately re-grab it on the next tick.
+        me.pos = {36.0f, 0.0f, 30.0f};
+        me.yaw = 0.0f;
+        me.activeSlot = WeaponSlot::Bomb;
+        PlayerInput dropIn = idle(me);
+        dropIn.drop = true;
+        tickMatch(s, dt, dropIn);
+        CHECK(!me.hasC4 && s.bomb.state == BombState::Dropped && s.bomb.dropCooldown > 0.5f);
+        tickMatch(s, dt, idle(me));
+        CHECK(!me.hasC4 && s.bomb.state == BombState::Dropped); // still dropped, not instantly re-grabbed!
+
+        // Teammate can pick up the dropped C4 right away.
+        tMate->pos = s.bomb.pos;
+        tickMatch(s, dt, idle(me));
+        CHECK(tMate->hasC4 && s.bomb.state == BombState::Carried && s.bomb.carrierId == tMate->id);
+
+        // Give C4 back to human and plant at Site A using Hold E (use).
+        tMate->hasC4 = false;
+        me.hasC4 = true;
+        s.bomb.state = BombState::Carried;
+        s.bomb.carrierId = me.id;
+        const BombSite& siteA = getGameMap().sites[0];
+        me.pos = {siteA.x, siteA.y, siteA.z};
+        PlayerInput plantIn = idle(me);
+        plantIn.use = true;
+        runFor(s, plantIn, MatchConfig::kPlantTime + 0.15f);
+        CHECK(s.bomb.state == BombState::Planted && !me.hasC4 && s.bomb.siteLabel == siteA.label);
+
+        // Let CT defuse the planted bomb using Hold E (use).
+        ctDefuser->pos = s.bomb.pos;
+        ctDefuser->defuseKit = true;
+        ctDefuser->human = true; // feed explicit defuse input
+        PlayerInput defIn = idle(*ctDefuser);
+        defIn.use = true;
+        for (int step = 0; step < static_cast<int>((MatchConfig::kDefuseKitTime + 0.25f) / dt); ++step) {
+            std::vector<PlayerInput> allIn(s.players.size());
+            for (size_t i = 0; i < s.players.size(); ++i) {
+                allIn[i] = (s.players[i].id == ctDefuser->id) ? defIn : idle(s.players[i]);
+            }
+            tickMatch(s, dt, idle(me), &allIn);
+            if (s.phase == Phase::Post) break;
+        }
+        CHECK(s.phase == Phase::Post && s.scoreCT == 1);
+    }
+}
+
 int main(int argc, char** argv) {
     struct Test {
         const char* name;
@@ -6215,6 +6351,8 @@ int main(int argc, char** argv) {
          testKnifeModelAndStabDamage},
         {"FN 502 Tactical pistol: glTF model, PBR maps, green/red dot ADS & spread tightening",
          testFn502PistolDotSight},
+        {"CTF & bomb gameplay E2E: flag steal/drop/return/3-cap win, C4 drop cooldown, plant & defuse",
+         testCtfAndBombGameplayE2E},
     };
 
     for (const auto& t : tests) {
