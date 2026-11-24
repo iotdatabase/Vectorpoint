@@ -94,6 +94,7 @@ struct UiSettings {
     WeaponId primaryPick = WeaponId::M4A4;   // the rifle the player carries (loadout window)
     WeaponId secondaryPick = WeaponId::UspS; // the handgun the player carries (loadout window)
     uint8_t skins[static_cast<int>(WeaponId::Count)] = {}; // each gun's finish (skins.h index, 0 = factory)
+    uint8_t dotColor[static_cast<int>(WeaponId::Count)] = {}; // each gun's sight dot colour: 0 = green, 1 = red
     float volume = 0.65f;        // master volume (0 = sound off)
     float effectsVolume = 1.0f;  // gunfire, footsteps, world
     float uiVolume = 0.8f;       // hit markers, round and buy sounds
@@ -273,6 +274,7 @@ struct UiAction {
         OpDone,
         LoView,        // loadout window: param = WeaponId to show (a primary is equipped too)
         LoSkin,        // param = skin index for the shown gun
+        LoDot,         // param = 0 green dot, 1 red dot for the shown gun
         LoPreview,     // the turntable (drag to turn)
         LoPanel,       // a panel's background
         LoDone,
@@ -577,16 +579,20 @@ private:
     void updateDogAnim(const Player& p, float dt, float interp);
     void drawWeaponModel(WeaponId w, const Mat4& base, float shadow, bool viewmodel, const WeaponPose& pose = {},
                          Team team = Team::CT, int skin = 0); // skin: kWeaponSkins index (0 = the gun's own finish)
-    // Open-hood reflex sight mounted on top of a rifle; the viewmodel also gets the glass and the red dot.
-    void drawRedDotSight(const wm::Rig& rig, const Mat4& base, float shadow, bool viewmodel);
+    // Open-hood reflex sight mounted on top of a rifle; the viewmodel also gets the glass and the dot.
+    void drawRedDotSight(const wm::Rig& rig, const Mat4& base, float shadow, bool viewmodel, bool redDot);
     // A weapon or optic model's glass parts (WeaponAsset::lenses) as coated, reflective glass.
     void drawLensGlass(const WeaponAsset& optic, const Mat4& m, float shadow);
     bool drawImportedPlayer(const Player& p, const Vec3& pos, bool carryingBomb, float time);
     const wm::Rig& weaponRig(WeaponId w, Team team) const;
-    // True when this weapon aims down its own iron sights (with the red dot insert) instead of a scope.
+    // True when this weapon aims down its own iron sights (with the glowing dot insert) instead of a scope.
     bool ironSightAim(WeaponId w, Team team) const { return ownSights(w) && weaponRig(w, team).irons; }
-    void drawFrontSightDot(const wm::Rig& rig, const Mat4& base);
-    void drawGreenDot(const wm::Rig& rig, const Mat4& base);
+    bool gunUsesRedDot(WeaponId w) const {
+        const int i = static_cast<int>(w);
+        return i >= 0 && i < static_cast<int>(WeaponId::Count) && dotColor_[i] == 1;
+    }
+    void drawFrontSightDot(const wm::Rig& rig, const Mat4& base, bool redDot);
+    void drawGreenDot(const wm::Rig& rig, const Mat4& base, bool redDot);
     void drawEntities(const GameState& s, float time);
     void drawEffects(const GameState& s, float time, float dt);
     void drawViewmodel(const Player& p, const FrameParams& fp, float yaw, float pitch);
@@ -602,9 +608,9 @@ private:
     void drawDamageIndicators(const Player& p);
     void drawKillToast();
     void drawDeathReport(const GameState& s, const Player& local, float barTopY);
-    void drawScopeOverlay(float alpha);
-    void drawRedDotScopeOverlay(float alpha); // rifle scope sight picture: round field of view, red dot reticle
-    void drawAcogOverlay(float alpha);
+    void drawScopeOverlay(float alpha, bool redDot);
+    void drawRedDotScopeOverlay(float alpha, bool redDot); // rifle scope sight picture: round field of view, green/red dot reticle
+    void drawAcogOverlay(float alpha, bool redDot);
 public:
     // Image wraps: the player's list (main.cpp, from settings.txt) and the one being edited on the Weapons page (null:
     // none). Pictures load once per file; dir is the wraps folder.
@@ -620,7 +626,7 @@ public:
                pt.y >= keybindListRect_.y && pt.y <= keybindListRect_.y + keybindListRect_.h;
     }
 private:
-    void drawHoloReticle();        // the ACOG's eyepiece edge and chevron reticle (lensPx_)
+    void drawHoloReticle(bool redDot);        // holographic sight ring + center dot (holoPx_)
     // Aiming through a scope built into the gun (the custom AR-15's ACOG): the gun stays in view round its eyepiece.
     bool acogAim(WeaponId w, Team team) const {
         return hasRedDot(getWeaponSpec(w)) && !ironSightAim(w, team) && weaponRig(w, team).ownScope;
@@ -774,6 +780,7 @@ private:
     void loadWrapPicture(WrapGpu& g, const std::string& path);
     const WeaponWrap* wrapFor(int skin, const WrapGpu** gpu) const;
     float holoPx_[4] = {0, 0, 0, 0};        // holographic sight this frame: reticle centre x, y (px), fade, window half height (px)
+    uint8_t dotColor_[static_cast<int>(WeaponId::Count)] = {}; // active per-gun dot colour (0 = green, 1 = red)
     bool lensOn_ = false;                   // this frame aims through the ACOG: lensPx_ is its eyepiece on screen
     float lensPx_[3] = {0, 0, 0};           // centre x, y and radius in pixels
     float lensBlur_ = 0.0f;                 // 0..1: how far the view outside the eyepiece is blurred

@@ -670,6 +670,13 @@ void loadPrefs(UiSettings& s) {
             s.objective = value == "bomb" ? 1 : (value == "points" ? 2 : 0);
         } else if (key == "team_size") {
             s.teamSize = std::clamp(std::atoi(value.c_str()), 1, VersusConfig::kMaxTeam);
+        } else if (key == "dot") {
+            size_t bar = value.find('|');
+            if (bar == std::string::npos) continue;
+            const std::string gun = value.substr(0, bar), col = value.substr(bar + 1);
+            const uint8_t dc = (col == "red" || col == "1") ? 1u : 0u;
+            for (WeaponId id : kArsenalGuns)
+                if (gun == getWeaponSpec(id).name) s.dotColor[static_cast<int>(id)] = dc;
         } else if (key == "skin") {
             size_t bar = value.find('|');
             if (bar == std::string::npos) continue;
@@ -743,6 +750,10 @@ void savePrefs(const UiSettings& s) {
     for (const WeaponWrap& w : s.wraps)
         f << "wrap " << w.name << "|" << w.file << "|" << w.size << "|" << w.rotate << "|" << w.moveX << "|" << w.moveY << "|"
           << w.wear << "|" << w.finish << "\n";
+    for (WeaponId id : kArsenalGuns) {
+        const uint8_t dc = s.dotColor[static_cast<int>(id)];
+        if (dc != 0) f << "dot " << getWeaponSpec(id).name << "|red\n";
+    }
     for (WeaponId id : kArsenalGuns) {
         const int sk = s.skins[static_cast<int>(id)];
         if (sk <= 0) continue;
@@ -1593,6 +1604,12 @@ void handleUi(const UiAction& act) {
         break;
     }
     case UiAction::LoSkin: setGunFinish(a.loadoutView, clampSkin(act.param)); break;
+    case UiAction::LoDot:
+        if (inArsenal(a.loadoutView)) {
+            a.settings.dotColor[static_cast<int>(a.loadoutView)] = act.param == 1 ? 1u : 0u;
+            savePrefs(a.settings);
+        }
+        break;
     case UiAction::LoTab: a.loadoutTab = act.param == 1 ? 1 : 0; break;
     case UiAction::LoWrap:
         if (act.param >= 0 && act.param < static_cast<int>(a.settings.wraps.size())) {

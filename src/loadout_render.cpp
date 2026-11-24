@@ -108,6 +108,7 @@ void Renderer::renderWeaponStudio(WeaponId w, int skin, float yaw, float freeCen
 void Renderer::renderLoadoutScene(const FrameParams& fp) {
     const LoadoutLayout L = loadoutLayout(float(width_), float(height_), uiScale_);
     const WeaponId w = static_cast<WeaponId>(fp.loadoutView);
+    if (fp.settings) std::copy(std::begin(fp.settings->dotColor), std::end(fp.settings->dotColor), std::begin(dotColor_));
     int skin = (fp.settings && loadoutHasFinishes(w)) ? fp.settings->skins[static_cast<int>(w)] : 0;
     if (fp.wrapEdit && loadoutHasFinishes(w)) skin = kWrapEditSkin; // the wrap being edited, live
     renderWeaponStudio(w, skin, fp.loadoutYaw, (L.lx + L.lw + L.rx) * 0.5f, fp.loadoutTeam, fp);
@@ -360,13 +361,36 @@ void Renderer::drawLoadoutUi(const FrameParams& fp) {
         text("pick a gun or the pistol on the left.", x, y + sc(26), w, sc(28), tfSmall_, kDim);
     } else {
         const int cur = st ? st->skins[static_cast<int>(shown)] : 0;
+        const bool isRedDot = st && st->dotColor[static_cast<int>(shown)] == 1;
         std::snprintf(buf, sizeof(buf), "%s  \xC2\xB7  %s", getWeaponSpec(shown).name, st ? finishLabel(cur, st->wraps).c_str() : "Factory");
         text(buf, x, y, w, sc(28), tfBody_, kAccent);
-        y += sc(38);
+        y += sc(34);
+        // Per-gun Sight Dot Colour selector (Green Dot / Red Dot), persisted in settings.txt.
+        {
+            text("SIGHT DOT", x, y, w, sc(20), tfSmall_, kDim);
+            y += sc(22);
+            const float bw = (w - sc(8)) * 0.5f, bh = sc(38);
+            auto dotBtn = [&](float bx, const char* lbl, bool sel, bool red, int param) {
+                const bool hov = mouse.x >= bx && mouse.x <= bx + bw && mouse.y >= y && mouse.y <= y + bh;
+                const D2D1_COLOR_F accent = red ? rgba(1.0f, 0.22f, 0.14f) : rgba(0.22f, 0.96f, 0.36f);
+                const D2D1_COLOR_F bg = sel ? (red ? rgba(0.45f, 0.10f, 0.08f, 0.92f) : rgba(0.08f, 0.38f, 0.16f, 0.92f))
+                                      : hov ? kCardHover
+                                            : kCard;
+                fillRect(bx, y, bw, bh, bg);
+                strokeRect(bx, y, bw, bh, sel ? accent : rgba(1, 1, 1, 0.16f), sel ? 2.0f : 1.0f);
+                fillCircle(bx + sc(22), y + bh * 0.5f, sc(8.5f), rgba(accent.r, accent.g, accent.b, 0.26f));
+                fillCircle(bx + sc(22), y + bh * 0.5f, sc(4.5f), accent);
+                text(lbl, bx + sc(36), y, bw - sc(40), bh, tfSmall_, sel ? kWhite : kDim);
+                clickTargets_.push_back({bx, y, bw, bh, {UiAction::LoDot, param}});
+            };
+            dotBtn(x, "GREEN DOT", !isRedDot, false, 0);
+            dotBtn(x + bw + sc(8), "RED DOT", isRedDot, true, 1);
+            y += bh + sc(12);
+        }
         const float tabW = (w - sc(8)) * 0.5f;
         button(x, y, tabW, sc(40), "SKINS", {UiAction::LoTab, 0}, mouse, fp.loadoutTab == 0);
         button(x + tabW + sc(8), y, tabW, sc(40), "CUSTOM WRAPS", {UiAction::LoTab, 1}, mouse, fp.loadoutTab == 1);
-        y += sc(54);
+        y += sc(50);
         const int cols = 3;
         const float gap = sc(12);
         const float tw = (w - gap * (cols - 1)) / cols;

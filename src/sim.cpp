@@ -919,7 +919,7 @@ float computeWeaponSpread(const Player& p) {
         base += spec.moveSpread * moveNorm * moveNorm;
     }
     if (p.recoilShots > 0) {
-        base += std::min(0.035f, static_cast<float>(p.recoilShots) * 0.0014f);
+        base += std::min(0.020f, static_cast<float>(p.recoilShots) * 0.0008f);
     }
     if (hasRedDot(spec) && p.scopeLevel > 0) base *= kRedDotSpreadMul;
     if (!p.human) {
@@ -1257,7 +1257,8 @@ static void movePlayer(const GameMap& map, GameState& state, Player& p, const Pl
 
     if (!locking && wishLen > 0.01f) {
         if (p.grounded) {
-            acceleratePlayer(p, wishX, wishZ, maxSpeed, maxSpeed, MatchConfig::kGroundAccel * cutAccelMul, dt);
+            const float strafeAccel = lerpf(1.0f, 1.45f, strafeFrac);
+            acceleratePlayer(p, wishX, wishZ, maxSpeed, maxSpeed, MatchConfig::kGroundAccel * strafeAccel * cutAccelMul, dt);
         } else {
             acceleratePlayer(p, wishX, wishZ, maxSpeed, std::min(maxSpeed, MatchConfig::kAirWishCap), MatchConfig::kAirAccel, dt);
         }
@@ -1910,11 +1911,14 @@ static void fireGun(GameState& state, Player& p) {
     float totalYawKick = p.aimPunchYaw;
 
     RecoilOffset rStep = getWeaponRecoilStep(wid, p.recoilShots);
-    const float proneStab = lerpf(1.0f, 0.55f, p.prone);
+    // Steady shooting: controlled vertical climb, minimal horizontal jitter, and strong brace when ADS/crouched/prone.
+    const float adsStab = p.scopeLevel > 0 ? 0.60f : 1.0f;
+    const float stanceStab = lerpf(lerpf(1.0f, 0.80f, p.duck), 0.50f, p.prone);
+    const float totalStab = 0.55f * adsStab * stanceStab;
     p.recoilShots += 1;
     p.recoilResetTimer = std::max(0.30f, spec.cycleTime * 2.2f);
-    p.aimPunchPitch += rStep.pitch * proneStab;
-    p.aimPunchYaw += (rStep.yaw + (state.rng.nextFloat() - 0.5f) * spec.viewKick * 0.15f) * proneStab;
+    p.aimPunchPitch += rStep.pitch * totalStab;
+    p.aimPunchYaw += (rStep.yaw + (state.rng.nextFloat() - 0.5f) * spec.viewKick * 0.05f) * totalStab;
 
     float spread = computeWeaponSpread(p);
     if (state.mode == GameMode::Versus && !p.human) spread += VersusBot::kShotSpread;
@@ -3224,7 +3228,7 @@ static void ageCommon(GameState& state, float dt) {
             p.aimPunchPitch *= slow;
             p.aimPunchYaw *= slow;
         } else {
-            float fast = std::exp(-dt * 9.0f);
+            float fast = std::exp(-dt * 14.0f);
             p.aimPunchPitch *= fast;
             p.aimPunchYaw *= fast;
         }

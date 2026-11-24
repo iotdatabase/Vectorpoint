@@ -174,22 +174,22 @@ void Renderer::updateAimPresentation(const Player* viewer, float dt) {
     else zoomDeg_ += (targetDeg - zoomDeg_) * (1.0f - std::exp(-dt * 16.0f));
     shownFov_ = verticalFovFrom4x3(zoomDeg_);
 
-    const float stiffness = 140.0f;
-    const float damping = 14.0f;
+    const float stiffness = 190.0f;
+    const float damping = 20.0f;
     recoilVel_ += (-stiffness * recoilPos_ - damping * recoilVel_) * dt;
     recoilPos_ += recoilVel_ * dt;
-    recoilPos_ = clampf(recoilPos_, -0.12f, 1.15f);
-    recoilVel_ = clampf(recoilVel_, -40.0f, 40.0f);
-    recoilRoll_ *= std::exp(-dt * 7.0f);
+    recoilPos_ = clampf(recoilPos_, -0.10f, 0.85f);
+    recoilVel_ = clampf(recoilVel_, -32.0f, 32.0f);
+    recoilRoll_ *= std::exp(-dt * 11.0f);
     slide_ = std::max(0.0f, slide_ - dt / 0.09f);
 
     float breath = smooth01((scopeBlend_ - 0.55f) / 0.28f);
     // Laying down (prone) braces the rifle like a bipod, cutting scope breathing sway by ~82%.
     const float stanceSteady = viewer ? lerpf(lerpf(1.0f, 0.72f, viewer->duck), 0.18f, viewer->prone) : 1.0f;
-    float move = viewer ? clampf(viewer->speed / 2.6f, 0.0f, 1.0f) : 0.0f;
-    breathPhase_ += dt * (1.05f + move * 1.4f);
-    breathYaw_ = (std::sin(breathPhase_) * 0.0016f + std::sin(breathPhase_ * 2.6f) * 0.0055f * move) * breath * stanceSteady;
-    breathPitch_ = (std::sin(breathPhase_ * 1.7f) * 0.0013f + std::cos(breathPhase_ * 3.1f) * 0.0040f * move) * breath * stanceSteady;
+    float move = viewer ? clampf(viewer->speed / 4.0f, 0.0f, 1.0f) : 0.0f;
+    breathPhase_ += dt * (1.05f + move * 1.2f);
+    breathYaw_ = (std::sin(breathPhase_) * 0.0010f + std::sin(breathPhase_ * 2.6f) * 0.0028f * move) * breath * stanceSteady;
+    breathPitch_ = (std::sin(breathPhase_ * 1.7f) * 0.0008f + std::cos(breathPhase_ * 3.1f) * 0.0020f * move) * breath * stanceSteady;
 }
 
 const UiRect* Renderer::hitRect(float x, float y) const {
@@ -476,9 +476,9 @@ void Renderer::onSimEvents(const GameState& state, int viewerId) {
             }
             if (own) {
                 const WeaponSpec& kickSpec = getWeaponSpec(ev.weapon);
-                // A shot punches the viewmodel; the spring in updateAimPresentation brings it back.
-                recoilVel_ += 4.2f + kickSpec.viewKick * 110.0f;
-                recoilRoll_ += (hashf(++fxCounter_, 9) - 0.5f) * (0.10f + kickSpec.viewKick * 4.0f);
+                // A shot punches the viewmodel lightly; the damped spring in updateAimPresentation keeps sights steady.
+                recoilVel_ += 2.2f + kickSpec.viewKick * 52.0f;
+                recoilRoll_ += (hashf(++fxCounter_, 9) - 0.5f) * (0.035f + kickSpec.viewKick * 1.4f);
                 // Reciprocate slide on pistols AND bolt carrier on semi/auto rifles & SMGs!
                 if (kickSpec.category == WeaponCategory::Pistol || kickSpec.category == WeaponCategory::Rifle ||
                     kickSpec.category == WeaponCategory::SMG)
@@ -1427,7 +1427,7 @@ static Vec3 opticEyepiece(const wm::Rig& rig, const WeaponAsset* optic) {
     return eye + Vec3{0.0f, rig.mount.y, rig.mount.z};
 }
 
-void Renderer::drawRedDotSight(const wm::Rig& rig, const Mat4& base, float shadow, bool viewmodel) {
+void Renderer::drawRedDotSight(const wm::Rig& rig, const Mat4& base, float shadow, bool viewmodel, bool /*redDot*/) {
     const WeaponAsset* optic = models_.optic();
     if (!optic) return;
     Mat4 m = opticPlacement(rig) * base;
@@ -1476,22 +1476,24 @@ void Renderer::drawLensGlass(const WeaponAsset& optic, const Mat4& m, float shad
     resetMaterial();
 }
 
-// Glowing red insert on the tip of an iron-sight front post (viewmodel only): at the hip it reads as a small
+// Glowing green/red insert on the tip of an iron-sight front post (viewmodel only): at the hip it reads as a small
 // fibre-optic dot; aiming down the sights it sits exactly on the screen centre.
-void Renderer::drawFrontSightDot(const wm::Rig& rig, const Mat4& base) {
+void Renderer::drawFrontSightDot(const wm::Rig& rig, const Mat4& base, bool redDot) {
     Vec3 dot = rig.ironFront + Vec3{0.0f, -0.0017f, -0.0035f};
+    const Vec3 haloCol = redDot ? Vec3{1.0f, 0.15f, 0.08f} : Vec3{0.20f, 1.0f, 0.35f};
+    const Vec3 coreCol = redDot ? Vec3{1.0f, 0.12f, 0.06f} : Vec3{0.35f, 1.0f, 0.45f};
     float bf[4] = {0, 0, 0, 0};
     ctx_->OMSetBlendState(bsAlpha_, bf, 0xFFFFFFFF);
-    drawMesh(sphere_, Mat4::scale(0.0040f, 0.0040f, 0.0008f) * at(dot) * base, {1.0f, 0.15f, 0.08f}, 0.30f, true);
+    drawMesh(sphere_, Mat4::scale(0.0040f, 0.0040f, 0.0008f) * at(dot) * base, haloCol, 0.30f, true);
     ctx_->OMSetBlendState(bsOpaque_, bf, 0xFFFFFFFF);
-    drawMesh(sphere_, Mat4::scale(0.0017f, 0.0017f, 0.0008f) * at(dot + Vec3{0, 0, -0.0004f}) * base, {1.0f, 0.12f, 0.06f}, 1.0f, true);
+    drawMesh(sphere_, Mat4::scale(0.0017f, 0.0017f, 0.0008f) * at(dot + Vec3{0, 0, -0.0004f}) * base, coreCol, 1.0f, true);
 }
 
-// A collimated green-dot sight (viewmodel): the dot sits at infinity along the sight's axis, so it shows only while the
+// A collimated green/red-dot sight (viewmodel): the dot sits at infinity along the sight's axis, so it shows only while the
 // eye looks along that axis through both lenses, wherever the eye is behind them, and it always marks where the sight
 // points. Every point on that line of sight lands on the same pixel, so it is drawn just in front of the rear lens
 // (nothing of the gun is nearer the eye there), sized to a constant small angle.
-void Renderer::drawGreenDot(const wm::Rig& rig, const Mat4& base) {
+void Renderer::drawGreenDot(const wm::Rig& rig, const Mat4& base, bool redDot) {
     const Vec3 rear = xform(rig.ironRear, base), front = xform(rig.ironFront, base);
     Vec3 axis = front - rear;
     const float len = length(axis);
@@ -1522,12 +1524,15 @@ void Renderer::drawGreenDot(const wm::Rig& rig, const Mat4& base) {
         return;
     }
     const float core = 0.0024f * d, halo = 0.0070f * d; // about 4 and 12 px across at 900 p
+    const Vec3 cOuter = redDot ? Vec3{1.0f, 0.14f, 0.08f} : Vec3{0.25f, 1.0f, 0.35f};
+    const Vec3 cMid = redDot ? Vec3{1.0f, 0.24f, 0.14f} : Vec3{0.35f, 1.0f, 0.45f};
+    const Vec3 cCore = redDot ? Vec3{1.0f, 0.72f, 0.65f} : Vec3{0.70f, 1.0f, 0.72f};
     float bf[4] = {0, 0, 0, 0};
     ctx_->OMSetBlendState(bsAlpha_, bf, 0xFFFFFFFF);
     ctx_->OMSetDepthStencilState(dssNoWrite_, 0);
-    drawMesh(sphere_, Mat4::scale(halo, halo, halo) * at(p), {0.25f, 1.0f, 0.35f}, 0.16f * fade, true);
-    drawMesh(sphere_, Mat4::scale(halo * 0.5f, halo * 0.5f, halo * 0.5f) * at(p), {0.35f, 1.0f, 0.45f}, 0.30f * fade, true);
-    drawMesh(sphere_, Mat4::scale(core, core, core) * at(p), {0.70f, 1.0f, 0.72f}, 1.0f * fade, true);
+    drawMesh(sphere_, Mat4::scale(halo, halo, halo) * at(p), cOuter, 0.16f * fade, true);
+    drawMesh(sphere_, Mat4::scale(halo * 0.5f, halo * 0.5f, halo * 0.5f) * at(p), cMid, 0.30f * fade, true);
+    drawMesh(sphere_, Mat4::scale(core, core, core) * at(p), cCore, 1.0f * fade, true);
     ctx_->OMSetDepthStencilState(dssDefault_, 0);
     ctx_->OMSetBlendState(bsOpaque_, bf, 0xFFFFFFFF);
 }
@@ -1639,13 +1644,14 @@ void Renderer::drawWeaponModel(WeaponId w, const Mat4& base, float shadow, bool 
         if (pose.shellVisible) draw(asset->shellParts, pose.shell * base);
         resetMaterial();
         drawLensGlass(*asset, base, shadow); // scopes built into the model (SG 553, SCAR-20)
+        const bool useRedDot = gunUsesRedDot(w);
         if (irons) {
             if (viewmodel) {
-                if (asset->rig.dot) drawGreenDot(asset->rig, base);
-                else drawFrontSightDot(asset->rig, base);
+                if (asset->rig.dot) drawGreenDot(asset->rig, base, useRedDot);
+                else drawFrontSightDot(asset->rig, base, useRedDot);
             }
         } else if (redDot && !asset->rig.ownScope) {
-            drawRedDotSight(asset->rig, base, shadow, viewmodel);
+            drawRedDotSight(asset->rig, base, shadow, viewmodel, useRedDot);
         }
         return;
     }
@@ -1678,7 +1684,7 @@ void Renderer::drawWeaponModel(WeaponId w, const Mat4& base, float shadow, bool 
         drawMesh(*mesh, local, testTint(p.col), 1.0f, false, TexWhite, shadow);
     }
     resetMaterial();
-    if (redDot) drawRedDotSight(model.rig, base, shadow, viewmodel);
+    if (redDot) drawRedDotSight(model.rig, base, shadow, viewmodel, gunUsesRedDot(w));
 }
 
 template <class T> static void releaseCom(T*& p) {
@@ -4154,11 +4160,11 @@ void Renderer::drawViewmodel(const Player& p, const FrameParams& fp, float yaw, 
         }
     }
 
-    // Per-shot punch: keep crisp backward shoulder impulse and optic bounce even while ADS.
-    hand.z -= 0.055f * recoilPos_ * (1.0f - 0.55f * raise);
-    hand.y += 0.016f * recoilPos_ * (1.0f - 0.70f * raise);
-    rotX -= 0.36f * recoilPos_ * (1.0f - 0.72f * raise);
-    rotZ += (recoilRoll_ + recoilPos_ * 0.05f) * (1.0f - 0.60f * raise);
+    // Per-shot punch: steady, controlled shoulder impulse so sights stay locked onto target while firing.
+    hand.z -= 0.032f * recoilPos_ * (1.0f - 0.65f * raise);
+    hand.y += 0.008f * recoilPos_ * (1.0f - 0.78f * raise);
+    rotX -= 0.16f * recoilPos_ * (1.0f - 0.80f * raise);
+    rotZ += (recoilRoll_ + recoilPos_ * 0.025f) * (1.0f - 0.75f * raise);
 
     // Inertial mouse-look weapon sway & jump/landing vertical weapon momentum (heavily steadied when ADS).
     {
@@ -4568,7 +4574,10 @@ void Renderer::render(const FrameParams& fp) {
     // The scene's resolution (pause menu: automatic or a fixed percentage; dev US_RENDER_SCALE=<percent>) and vsync.
     static const bool devNoVsync = devEnv("US_NOVSYNC") != nullptr;
     vsync_ = (!fp.settings || fp.settings->vsync) && !devNoVsync;
-    if (fp.settings) applyGraphicsSettings(*fp.settings);
+    if (fp.settings) {
+        applyGraphicsSettings(*fp.settings);
+        std::copy(std::begin(fp.settings->dotColor), std::end(fp.settings->dotColor), std::begin(dotColor_));
+    }
     {
         float want = autoScale_;
         if (fp.settings && fp.settings->renderScale > 0) want = fp.settings->renderScale / 100.0f;
@@ -4732,9 +4741,9 @@ void Renderer::render(const FrameParams& fp) {
             yaw = specYaw_;
             pitch = specPitch_;
         }
-        // Sight-aligned camera recoil (0.85x so sights track where shots actually land) + synced breathing sway.
-        yaw += viewer->aimPunchYaw * 0.85f + breathYaw_;
-        pitch += viewer->aimPunchPitch * 0.85f + breathPitch_;
+        // Sight-aligned camera recoil (steady tracking) + synced breathing sway.
+        yaw += viewer->aimPunchYaw * 0.72f + breathYaw_;
+        pitch += viewer->aimPunchPitch * 0.72f + breathPitch_;
         if (s->screenShake > 0.0f) {
             float a = s->screenShake * 0.025f;
             yaw += std::sin(fp.time * 61.0f) * a;

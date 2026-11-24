@@ -585,7 +585,7 @@ static void testSprayClimbs() {
     in.fire = true;
     for (int i = 0; i < 64; ++i) tickMatch(s, 1.0f / 64.0f, in);
     CHECK(p.primaryMag <= 21);
-    CHECK(p.aimPunchPitch > 0.05f);
+    CHECK(p.aimPunchPitch > 0.025f);
     in.fire = false;
     for (int i = 0; i < 128; ++i) tickMatch(s, 1.0f / 64.0f, in);
     CHECK(p.aimPunchPitch < 0.01f);
@@ -5718,7 +5718,7 @@ static void testMovementProneAndSniper() {
         }
     };
 
-    // 1. Faster sprint speed (~8.8 m/s with M4) and faster unscoped left/right strafe (~4.8 m/s).
+    // 1. Faster sprint speed (~8.8 m/s with M4) and much faster unscoped left/right strafe (~7.3 m/s).
     {
         GameState s = liveMatch(Team::CT);
         enableFreeArsenal(s);
@@ -5727,9 +5727,9 @@ static void testMovementProneAndSniper() {
         const float startYaw = p.yaw;
         PlayerInput in = idle(p);
         in.strafe = 1.0f;
-        run(s, in, 0.8f);
+        run(s, in, 0.45f);
         const float hipStrafe = planar(p);
-        CHECK(hipStrafe > 4.4f);
+        CHECK(hipStrafe > 6.5f);
 
         p.pos = startPos;
         p.yaw = startYaw;
@@ -5741,7 +5741,7 @@ static void testMovementProneAndSniper() {
         CHECK(p.sprinting && planar(p) > 8.2f);
     }
 
-    // 2. Scoped side-to-side strafe is significantly faster than scoped forward walk (~4.0 m/s vs ~1.6 m/s).
+    // 2. Scoped side-to-side strafe is much faster than scoped forward walk (~6.0 m/s vs ~1.6 m/s).
     {
         GameState s = liveMatch(Team::CT);
         enableFreeArsenal(s);
@@ -5765,7 +5765,7 @@ static void testMovementProneAndSniper() {
         const float strafeScoped = planar(p);
         std::printf("    scoped fwd %.2f m/s, scoped strafe %.2f m/s\n", fwdScoped, strafeScoped);
         CHECK(fwdScoped > 1.40f && fwdScoped < 1.80f);
-        CHECK(strafeScoped > 3.70f && strafeScoped > fwdScoped * 2.2f);
+        CHECK(strafeScoped > 5.50f && strafeScoped > fwdScoped * 3.3f);
     }
 
     // 3. Prone stance: toggle down, low eye/hull, tighter spread, reduced recoil, prone hitbox, crouch/jump/sprint exit.
@@ -5801,7 +5801,7 @@ static void testMovementProneAndSniper() {
         in.strafe = 1.0f;
         run(s, in, 0.6f);
         const float crawlSpd = planar(p);
-        CHECK(crawlSpd > 0.70f && crawlSpd < 2.20f);
+        CHECK(crawlSpd > 0.70f && crawlSpd < 3.20f);
         in.strafe = 0.0f;
         run(s, in, 0.3f);
 

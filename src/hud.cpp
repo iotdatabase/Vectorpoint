@@ -157,21 +157,22 @@ void Renderer::drawHud(const FrameParams& fp, const Player* viewer, const Player
         }
         if (smokeAlpha > 0.0f) fillRect(0, 0, W, H, rgba(0.70f, 0.70f, 0.68f, smokeAlpha));
 
+        const bool useRedDot = gunUsesRedDot(viewer->activeWeapon());
         bool canScope = getWeaponSpec(viewer->activeWeapon()).hasScope;
         float scopeIn = canScope ? scopeBlend_ : 0.0f;
         if (scopeIn > 0.42f) {
             float t = clampf((scopeIn - 0.42f) / 0.30f, 0.0f, 1.0f);
-            drawScopeOverlay(t * t * (3.0f - 2.0f * t));
+            drawScopeOverlay(t * t * (3.0f - 2.0f * t), useRedDot);
         }
         // Rifle scope: the sight picture takes over as the eyepiece reaches the eye. The ACOG keeps its housing in view
         // round the eyepiece and adds its reticle.
-        if (holoPx_[2] > 0.01f) drawHoloReticle();
+        if (holoPx_[2] > 0.01f) drawHoloReticle(useRedDot);
         if (acogAim(viewer->activeWeapon(), viewer->team)) {
-            if (lensOn_) drawAcogOverlay(lensBlur_);
+            if (lensOn_) drawAcogOverlay(lensBlur_, useRedDot);
         } else if (hasRedDot(getWeaponSpec(viewer->activeWeapon())) && !ironSightAim(viewer->activeWeapon(), viewer->team) &&
                    scopeBlend_ > 0.62f) {
             float t = clampf((scopeBlend_ - 0.62f) / 0.22f, 0.0f, 1.0f);
-            drawRedDotScopeOverlay(t * t * (3.0f - 2.0f * t));
+            drawRedDotScopeOverlay(t * t * (3.0f - 2.0f * t), useRedDot);
         }
         // Damage vignette + low-health adrenaline heartbeat pulse (< 35 HP).
         float lowPulse = 0.0f;
@@ -329,8 +330,9 @@ void Renderer::drawCrosshair(const Player& p) {
         cy += std::tan(p.hipAimDrop) / std::tan(viewFov(&p) * 0.5f) * (height_ * 0.5f) * down;
     }
     float sprintAlpha = p.sprinting ? 0.42f : 0.95f;
-    D2D1_COLOR_F col = rgba(0.30f, 1.0f, 0.35f, sprintAlpha);
-    D2D1_COLOR_F out = rgba(0, 0, 0, 0.7f * sprintAlpha);
+    const bool useRed = gunUsesRedDot(w);
+    D2D1_COLOR_F col = useRed ? rgba(1.0f, 0.22f, 0.14f, sprintAlpha) : rgba(0.28f, 1.0f, 0.36f, sprintAlpha);
+    D2D1_COLOR_F out = rgba(0.0f, 0.0f, 0.0f, 0.7f * sprintAlpha);
     if (spec.category == WeaponCategory::Sniper) {
         float d = std::max(2.0f, sc(2.2f));
         fillRect(cx - d, cy - d, d * 2.0f, d * 2.0f, out);
@@ -555,7 +557,7 @@ void Renderer::drawDamageIndicators(const Player& p) {
     }
 }
 
-void Renderer::drawScopeOverlay(float alpha) {
+void Renderer::drawScopeOverlay(float alpha, bool redDot) {
     if (alpha <= 0.01f) return;
     float W = float(width_), H = float(height_);
     float cx = W * 0.5f, cy = H * 0.5f;
@@ -573,6 +575,14 @@ void Renderer::drawScopeOverlay(float alpha) {
     fillRect(cx + gap, cy - th * 0.5f, W - (cx + gap), th, hair);
     fillRect(cx - th * 0.5f, 0, th, cy - gap, hair);
     fillRect(cx - th * 0.5f, cy + gap, th, H - (cy + gap), hair);
+    // Illuminated center dot (Green or Red per gun selection) right inside the scope crosshair gap.
+    const float u = std::max(1.0f, H / 900.0f);
+    const D2D1_COLOR_F glow = redDot ? rgba(1.0f, 0.12f, 0.06f, 0.24f * alpha) : rgba(0.16f, 1.0f, 0.30f, 0.24f * alpha);
+    const D2D1_COLOR_F mid = redDot ? rgba(1.0f, 0.16f, 0.08f, 0.95f * alpha) : rgba(0.22f, 1.0f, 0.36f, 0.95f * alpha);
+    const D2D1_COLOR_F core = redDot ? rgba(1.0f, 0.78f, 0.68f, alpha) : rgba(0.78f, 1.0f, 0.82f, alpha);
+    fillCircle(cx, cy, 4.2f * u, glow);
+    fillCircle(cx, cy, 2.0f * u, mid);
+    fillCircle(cx, cy, 0.9f * u, core);
     if (scopeZoom_ >= 2) {
         float dot = std::max(2.0f, sc(2.0f));
         for (int i = 1; i <= 4; ++i) {
@@ -585,7 +595,7 @@ void Renderer::drawScopeOverlay(float alpha) {
     }
 }
 
-void Renderer::drawRedDotScopeOverlay(float alpha) {
+void Renderer::drawRedDotScopeOverlay(float alpha, bool redDot) {
     if (alpha <= 0.01f) return;
     float W = float(width_), H = float(height_);
     float cx = W * 0.5f, cy = H * 0.5f;
@@ -600,25 +610,31 @@ void Renderer::drawRedDotScopeOverlay(float alpha) {
     brush_->SetColor(rgba(0, 0, 0, 0.22f * alpha));
     d2dRt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r - sc(16), r - sc(16)), brush_, sc(20));
     fillCircle(cx, cy, r, rgba(0.30f, 0.50f, 0.58f, 0.05f * alpha));
-    // Illuminated red dot with a little bloom.
+    // Illuminated green or red dot with a little bloom.
     float u = std::max(1.0f, H / 900.0f); // keep the dot readable at any window size
-    fillCircle(cx, cy, 11.0f * u, rgba(1.0f, 0.12f, 0.06f, 0.18f * alpha));
-    fillCircle(cx, cy, 6.5f * u, rgba(1.0f, 0.12f, 0.06f, 0.35f * alpha));
-    fillCircle(cx, cy, 4.0f * u, rgba(1.0f, 0.10f, 0.05f, 0.95f * alpha));
-    fillCircle(cx, cy, 1.7f * u, rgba(1.0f, 0.70f, 0.60f, alpha));
+    const D2D1_COLOR_F g1 = redDot ? rgba(1.0f, 0.12f, 0.06f, 0.18f * alpha) : rgba(0.16f, 1.0f, 0.30f, 0.18f * alpha);
+    const D2D1_COLOR_F g2 = redDot ? rgba(1.0f, 0.12f, 0.06f, 0.35f * alpha) : rgba(0.20f, 1.0f, 0.34f, 0.35f * alpha);
+    const D2D1_COLOR_F d0 = redDot ? rgba(1.0f, 0.10f, 0.05f, 0.95f * alpha) : rgba(0.24f, 1.0f, 0.38f, 0.95f * alpha);
+    const D2D1_COLOR_F dc = redDot ? rgba(1.0f, 0.70f, 0.60f, alpha) : rgba(0.75f, 1.0f, 0.80f, alpha);
+    fillCircle(cx, cy, 11.0f * u, g1);
+    fillCircle(cx, cy, 6.5f * u, g2);
+    fillCircle(cx, cy, 4.0f * u, d0);
+    fillCircle(cx, cy, 1.7f * u, dc);
 }
 
-// A holographic sight's reticle (the Tactical M4, the Fennec): a red ring with a dot in the middle, seen through the
-// sight's window. drawGreenDot put it where the sight points (at infinity, so it stays on target wherever the eye is
+// A holographic sight's reticle (the Tactical M4, the Fennec): a green or red ring with a dot in the middle, seen through
+// the sight's window. drawGreenDot put it where the sight points (at infinity, so it stays on target wherever the eye is
 // behind the window) and how much of it the window shows.
-void Renderer::drawHoloReticle() {
+void Renderer::drawHoloReticle(bool redDot) {
     const float cx = holoPx_[0], cy = holoPx_[1], a = holoPx_[2];
     const float u = std::max(1.0f, float(height_) / 900.0f);
     const float ring = std::min(21.0f * u, std::max(6.0f * u, holoPx_[3] * 0.62f));
-    const D2D1_COLOR_F glow = rgba(1.0f, 0.10f, 0.05f, 0.16f * a), red = rgba(1.0f, 0.16f, 0.08f, 0.92f * a);
+    const D2D1_COLOR_F glow = redDot ? rgba(1.0f, 0.10f, 0.05f, 0.16f * a) : rgba(0.14f, 1.0f, 0.28f, 0.16f * a);
+    const D2D1_COLOR_F mainCol = redDot ? rgba(1.0f, 0.16f, 0.08f, 0.92f * a) : rgba(0.22f, 1.0f, 0.36f, 0.92f * a);
+    const D2D1_COLOR_F core = redDot ? rgba(1.0f, 0.75f, 0.65f, a) : rgba(0.78f, 1.0f, 0.82f, a);
     brush_->SetColor(glow);
     d2dRt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), ring, ring), brush_, 4.5f * u);
-    brush_->SetColor(red);
+    brush_->SetColor(mainCol);
     d2dRt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), ring, ring), brush_, 1.6f * u);
     // Four short ticks on the ring (top, bottom, left, right) and the 1 MOA dot with a little bloom.
     for (int k = 0; k < 4; ++k) {
@@ -627,15 +643,14 @@ void Renderer::drawHoloReticle() {
                          brush_, 1.6f * u);
     }
     fillCircle(cx, cy, 3.6f * u, glow);
-    fillCircle(cx, cy, 1.7f * u, red);
-    fillCircle(cx, cy, 0.8f * u, rgba(1.0f, 0.75f, 0.65f, a));
+    fillCircle(cx, cy, 1.7f * u, mainCol);
+    fillCircle(cx, cy, 0.8f * u, core);
 }
 
 // Through the ACOG (a 4x TA31-style scope built into the custom AR-15): the zoomed world fills the eyepiece, dimming
-// toward its rim, under an illuminated red chevron whose tip is the aim point and a bullet-drop ladder below it (black
-// stadia lines, narrower for each 100 m from 400 to 800). The housing round the eyepiece is the gun model itself
-// (drawViewmodel) and the post pass blurs the view outside it.
-void Renderer::drawAcogOverlay(float alpha) {
+// toward its rim, under an illuminated green or red chevron whose tip is the aim point and a bullet-drop ladder below it
+// (black stadia lines, narrower for each 100 m from 400 to 800).
+void Renderer::drawAcogOverlay(float alpha, bool redDot) {
     // lensPx_ is in the scene's pixels (it also clips the scene); the HUD draws at the window's resolution.
     const float up = float(height_) / float(std::max(1, sceneH_));
     const float cx = lensPx_[0] * up, cy = lensPx_[1] * up, r = lensPx_[2] * up;
@@ -670,10 +685,10 @@ void Renderer::drawAcogOverlay(float alpha) {
         d2dRt_->DrawLine(D2D1::Point2F(ax - cw, ay + ch), D2D1::Point2F(ax, ay), brush_, width, roundStroke_);
         d2dRt_->DrawLine(D2D1::Point2F(ax, ay), D2D1::Point2F(ax + cw, ay + ch), brush_, width, roundStroke_);
     };
-    chevron(th * 3.4f, rgba(1.0f, 0.12f, 0.05f, 0.14f * alpha)); // glow of the lit fibre
-    chevron(th * 2.0f, rgba(1.0f, 0.14f, 0.06f, 0.30f * alpha));
-    chevron(th, rgba(1.0f, 0.20f, 0.09f, 0.96f * alpha));
-    chevron(th * 0.38f, rgba(1.0f, 0.72f, 0.58f, 0.90f * alpha)); // hot core
+    chevron(th * 3.4f, redDot ? rgba(1.0f, 0.12f, 0.05f, 0.14f * alpha) : rgba(0.14f, 1.0f, 0.28f, 0.14f * alpha));
+    chevron(th * 2.0f, redDot ? rgba(1.0f, 0.14f, 0.06f, 0.30f * alpha) : rgba(0.18f, 1.0f, 0.32f, 0.30f * alpha));
+    chevron(th, redDot ? rgba(1.0f, 0.20f, 0.09f, 0.96f * alpha) : rgba(0.24f, 1.0f, 0.38f, 0.96f * alpha));
+    chevron(th * 0.38f, redDot ? rgba(1.0f, 0.72f, 0.58f, 0.90f * alpha) : rgba(0.78f, 1.0f, 0.82f, 0.90f * alpha));
 }
 
 void Renderer::drawTopBar(const GameState& s) {
