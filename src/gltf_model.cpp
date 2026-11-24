@@ -4080,7 +4080,7 @@ static void wrapFingers(const ModelLibrary::CharacterAsset* ch, std::vector<CMat
     const float travel = 1.0f - 0.85f * clampf(open, 0.0f, 1.0f); // an opening hand keeps its fingers nearly straight
     const int hand = side == 0 ? ch->handL : ch->handR;
     // The thumb only closes a little: it lies along the near side of what the hand holds rather than wrapping it.
-    static const float kMax[5][3] = {{0.30f, 0.35f, 0.40f}, {1.5f, 1.7f, 1.2f}, {1.5f, 1.7f, 1.2f}, {1.5f, 1.7f, 1.2f}, {1.5f, 1.7f, 1.2f}};
+    static const float kMax[5][3] = {{0.30f, 0.35f, 0.40f}, {1.15f, 1.30f, 0.90f}, {1.15f, 1.30f, 0.90f}, {1.15f, 1.30f, 0.90f}, {1.15f, 1.30f, 0.90f}};
     static const float kTrigger[3] = {0.40f, 0.55f, 0.30f};
     auto inside = [&](const Vec3& p) {
         Vec3 d = p - c;
@@ -4092,7 +4092,7 @@ static void wrapFingers(const ModelLibrary::CharacterAsset* ch, std::vector<CMat
         for (int k = 0; k < 3; ++k) {
             const int j = ch->finger[side][f][k];
             if (f == 1 && trigger) {
-                rotateJoint(ch, world, j, axis, kTrigger[k]);
+                rotateJoint(ch, world, j, axis, std::max(0.0f, kTrigger[k] - ch->bindCurl[side][f][k]));
                 continue;
             }
             auto tip = [&]() {
@@ -4100,8 +4100,9 @@ static void wrapFingers(const ModelLibrary::CharacterAsset* ch, std::vector<CMat
                 Vec3 p1 = cpos(world[ch->finger[side][f][1]]), p2 = cpos(world[j]);
                 return p2 + (p2 - p1) * 0.85f;
             };
+            const float limit = std::max(0.0f, kMax[f][k] * travel - ch->bindCurl[side][f][k]);
             const float step = 0.05f;
-            for (float done = 0.0f; done + step <= kMax[f][k] * travel; done += step) {
+            for (float done = 0.0f; done + step <= limit; done += step) {
                 rotateJoint(ch, world, j, axis, step);
                 if (inside(tip())) {
                     rotateJoint(ch, world, j, axis, -step);
@@ -4141,11 +4142,21 @@ static ViewHoldSpec viewHoldSpec(ViewArmsInput::Hold hold) {
         h.across[0] = {0.0f, 1.0f, 0.28f};
         h.palm[0] = {1.0f, 0.1f, 0.25f};
         break;
-    case ViewArmsInput::Knife: // the handle runs forward through the fist, the blade ahead of the index finger
-        h.across[1] = {0.0f, 0.30f, 1.0f};
+    case ViewArmsInput::Knife: // saber grip: handle angled forward-and-up through the fist, blade ahead of the guard
+        h.shoulderDir[1] = {0.26f, -0.32f, -1.0f};
+        h.shoulderDir[0] = {-0.30f, -0.30f, -1.0f};
+        h.extend[1] = h.extend[0] = 0.78f;
+        h.anatomical = true;
+        h.shoulderCam[1] = {0.18f, -0.25f, -0.05f};
+        h.shoulderCam[0] = {-0.18f, -0.25f, -0.05f};
+        h.pole[1] = {0.55f, -0.80f, -0.15f};
+        h.pole[0] = {-0.55f, -0.85f, -0.10f};
+        h.across[1] = {0.0f, 0.45f, 0.89f};
         h.palm[1] = {-1.0f, 0.0f, 0.0f};
-        [[fallthrough]];
-    case ViewArmsInput::OneHand: // grenade (and the knife's arms)
+        h.across[0] = {0.0f, 1.0f, 0.0f};
+        h.palm[0] = {1.0f, 0.0f, 0.0f};
+        break;
+    case ViewArmsInput::OneHand: // grenade
         h.shoulderDir[1] = {0.30f, -0.30f, -1.0f};
         h.shoulderDir[0] = {-0.30f, -0.30f, -1.0f};
         h.extend[1] = h.extend[0] = 0.75f;
@@ -4418,8 +4429,13 @@ bool ModelLibrary::poseViewArms(int slot, const ViewArmsInput& in, ViewArmsPose&
             out.knuckles[side] = toCam((cpos(world[ch->finger[side][1][0]]) + cpos(world[ch->finger[side][4][0]])) * 0.5f);
         }
 
-        // Fingers round the grip (the trigger finger on the trigger).
-        wrapFingers(ch, world, side, cylC, cylA, (rad + 0.008f) / sc, right && in.trigger, right ? 0.0f : in.leftOpen);
+        // Fingers round the grip: steady anatomical fist on the knife handle so fingers never pop or over-curl;
+        // dynamic cylinder wrap on firearms and grenades (with the trigger finger on the trigger).
+        if (in.hold == ViewArmsInput::Knife) {
+            curlFingers(ch, world, side, 0.90f, false);
+        } else {
+            wrapFingers(ch, world, side, cylC, cylA, (rad + 0.008f) / sc, right && in.trigger, right ? 0.0f : in.leftOpen);
+        }
     }
 
     skinBones(ch, world, out.bones);

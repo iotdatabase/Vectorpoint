@@ -4049,7 +4049,7 @@ void Renderer::drawViewmodel(const Player& p, const FrameParams& fp, float yaw, 
     } else {
         switch (spec.category) {
         case WeaponCategory::Pistol: hand = {0.13f, -0.21f, 0.42f}; break;
-        case WeaponCategory::Melee: hand = {0.16f, -0.18f, 0.38f}; break;   // the gloved hand and blade low on the right
+        case WeaponCategory::Melee: hand = {0.16f, -0.175f, 0.36f}; break;   // the gloved hand and blade low on the right
         case WeaponCategory::Grenade: hand = {0.14f, -0.145f, 0.36f}; break; // the grenade in view, ready to throw
         case WeaponCategory::Bomb: hand = {0.18f, -0.25f, 0.30f}; break;
         default: {
@@ -4074,6 +4074,11 @@ void Renderer::drawViewmodel(const Player& p, const FrameParams& fp, float yaw, 
     }
 
     float rotX = -swayY_ * 2.0f + (centred ? aimLevel : 0.0f), rotY = swayX_ * 2.5f, rotZ = -swayX_ * 1.2f;
+    if (spec.category == WeaponCategory::Melee) {
+        // Natural tactical saber grip: blade angled slightly up and inward so the full edge & spine read clearly.
+        rotX -= 0.42f;
+        rotY -= 0.16f;
+    }
     vmHurt_ *= std::exp(-dt * 7.0f);
     hand.y -= 0.03f * vmHurt_;
     hand.z -= 0.02f * vmHurt_;
@@ -4460,7 +4465,7 @@ void Renderer::drawViewmodel(const Player& p, const FrameParams& fp, float yaw, 
                   : spec.category == WeaponCategory::Grenade ? ViewArmsInput::OneHand
                   : spec.category == WeaponCategory::Bomb    ? ViewArmsInput::Bomb
                                                              : ViewArmsInput::Rifle;
-        va.gripRadius = spec.category == WeaponCategory::Grenade ? 0.030f : spec.category == WeaponCategory::Melee ? 0.014f : 0.016f;
+        va.gripRadius = spec.category == WeaponCategory::Grenade ? 0.030f : spec.category == WeaponCategory::Melee ? 0.019f : 0.016f;
         va.aim = raise;
         if (reload.away > 0.0f) {
             va.leftAway = reload.away;
