@@ -11,13 +11,13 @@ namespace us {
 
 namespace {
 D2D1_COLOR_F rgba(float r, float g, float b, float a = 1.0f) { return D2D1::ColorF(r, g, b, a); }
-const D2D1_COLOR_F kWhite = rgba(1, 1, 1);
-const D2D1_COLOR_F kDim = rgba(0.72f, 0.74f, 0.77f);
-const D2D1_COLOR_F kFaint = rgba(0.55f, 0.57f, 0.60f);
-const D2D1_COLOR_F kAccent = rgba(0.95f, 0.62f, 0.15f);
-const D2D1_COLOR_F kPanelBg = rgba(0.03f, 0.04f, 0.05f, 0.80f);
-const D2D1_COLOR_F kTColor = rgba(0.92f, 0.70f, 0.30f);
-const D2D1_COLOR_F kCTColor = rgba(0.42f, 0.62f, 0.95f);
+const D2D1_COLOR_F kWhite = rgba(0.90f, 0.91f, 0.92f);
+const D2D1_COLOR_F kDim = rgba(0.66f, 0.68f, 0.70f);
+const D2D1_COLOR_F kFaint = rgba(0.48f, 0.50f, 0.52f);
+const D2D1_COLOR_F kAccent = rgba(0.88f, 0.56f, 0.16f);
+const D2D1_COLOR_F kPanelBg = rgba(0.015f, 0.017f, 0.019f, 0.88f);
+const D2D1_COLOR_F kTColor = rgba(0.86f, 0.64f, 0.26f);
+const D2D1_COLOR_F kCTColor = rgba(0.40f, 0.58f, 0.86f);
 
 struct OperatorLayout {
     float lx, ly, lw, lh; // left panel
@@ -117,7 +117,7 @@ void Renderer::drawOperatorUi(const FrameParams& fp) {
         const bool hover = inList && mouse.x >= rowX && mouse.x <= rowX + rowW && mouse.y >= top && mouse.y <= top + rowH;
         const bool missing = os.slot[s][i] == OperatorScreen::kMissing;
         fillRect(rowX, top, rowW, rowH,
-                 sel ? rgba(0.22f, 0.24f, 0.28f, 0.96f) : (hover ? rgba(0.17f, 0.19f, 0.22f, 0.95f) : rgba(0.11f, 0.12f, 0.14f, 0.90f)));
+                 sel ? rgba(0.14f, 0.15f, 0.17f, 0.95f) : (hover ? rgba(0.11f, 0.12f, 0.14f, 0.94f) : rgba(0.065f, 0.072f, 0.082f, 0.88f)));
         if (sel) strokeRect(rowX, top, rowW, rowH, rgba(teamColor.r, teamColor.g, teamColor.b, 0.85f), 2.0f);
         if (i == equipped) fillRect(rowX, top, sc(6), rowH, teamColor);
         text(def.name, rowX + sc(18), top + sc(6), rowW - sc(140), sc(30), tfMed_, missing ? kFaint : kWhite);
@@ -145,23 +145,50 @@ void Renderer::drawOperatorUi(const FrameParams& fp) {
     float by = L.ly + L.lh - sc(84);
     button(x, by, w, sc(64), "DONE", {UiAction::OpDone, 0}, mouse, true, true, tfLarge_);
 
-    // ---- Right: dossier ----
+    // ---- Right: dossier (+ modular gear customizer for modular operators) ----
     const OperatorDef& def = operatorDef(os.side, shown);
     fillRect(L.rx, L.ry, L.rw, L.rh, kPanelBg);
     float rx = L.rx + sc(26), rw = L.rw - sc(52), ry = L.ry + sc(24);
     std::string head = std::string(isT ? "TEAM A  \xC2\xB7  " : "TEAM B  \xC2\xB7  ") + def.faction;
     text(head, rx, ry, rw, sc(28), tfSmall_, teamColor);
     ry += sc(34);
-    text(def.name, rx, ry, rw, sc(60), tfLarge_, kWhite);
-    ry += sc(60);
-    text(def.role, rx, ry, rw, sc(34), tfMed_, kAccent);
-    ry += sc(48);
+    text(def.name, rx, ry, rw, sc(56), tfLarge_, kWhite);
+    ry += sc(54);
+    text(def.role, rx, ry, rw, sc(32), tfMed_, kAccent);
+    ry += sc(40);
     fillRect(rx, ry, rw, sc(2), rgba(1, 1, 1, 0.12f));
-    ry += sc(20);
-    DWRITE_WORD_WRAPPING wrap = tfBody_->GetWordWrapping();
-    tfBody_->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
-    text(def.about, rx, ry, rw, sc(190), tfBody_, kWhite, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-    tfBody_->SetWordWrapping(wrap);
+    ry += sc(14);
+    if (def.modular && os.choice) {
+        const ModularLoadout& mod = os.choice->modularFor(os.side);
+        text("CUSTOMIZE GEAR", rx, ry, rw, sc(24), tfSmall_, teamColor);
+        ry += sc(28);
+        const float rby = L.ry + L.rh - sc(150);
+        const float availH = std::max(sc(220), rby - sc(52) - ry);
+        const float rowStep = std::min(sc(40), availH / float(kModSlotCount));
+        const float rowH = std::max(sc(24), rowStep - sc(5));
+        const float btnW = sc(34);
+        const float lblW = sc(124);
+        for (int i = 0; i < kModSlotCount; ++i) {
+            const ModSlot ms = static_cast<ModSlot>(i);
+            text(modSlotLabel(ms), rx, ry, lblW, rowH, tfSmall_, kDim);
+            const float bx0 = rx + lblW;
+            const float valW = rw - lblW - btnW * 2.0f - sc(8);
+            button(bx0, ry, btnW, rowH, "<", {UiAction::OpModCycle, i * 2}, mouse, false, true, tfSmall_);
+            fillRect(bx0 + btnW + sc(4), ry, valW, rowH, rgba(0.11f, 0.13f, 0.16f, 0.90f));
+            text(modOptionName(ms, mod.slot[i]), bx0 + btnW + sc(8), ry, valW - sc(8), rowH, tfSmall_, kWhite, DWRITE_TEXT_ALIGNMENT_CENTER);
+            button(bx0 + btnW + valW + sc(8), ry, btnW, rowH, ">", {UiAction::OpModCycle, i * 2 + 1}, mouse, false, true, tfSmall_);
+            ry += rowStep;
+        }
+        ry += sc(6);
+        const float hw = (rw - sc(10)) * 0.5f;
+        button(rx, ry, hw, sc(34), "RANDOMIZE", {UiAction::OpModRandom, 0}, mouse, false, true, tfSmall_);
+        button(rx + hw + sc(10), ry, hw, sc(34), "RESET DEFAULT", {UiAction::OpModReset, 0}, mouse, false, true, tfSmall_);
+    } else {
+        DWRITE_WORD_WRAPPING wrap = tfBody_->GetWordWrapping();
+        tfBody_->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+        text(def.about, rx, ry, rw, sc(190), tfBody_, kWhite, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        tfBody_->SetWordWrapping(wrap);
+    }
 
     float rby = L.ry + L.rh - sc(150);
     const bool isEquipped = shown == equipped;

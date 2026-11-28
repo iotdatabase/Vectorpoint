@@ -991,6 +991,10 @@ void Renderer::drawModelParts(const std::vector<ModelPart>& parts, const Mat4& w
             if (finishFilter_ == 2 && !part.keepFinish) continue; // ... the parts that keep their own look
             if (team >= 0 && part.team >= 0 && part.team != team) continue;
             if (boneMask_ && part.notArms) continue; // first-person arms
+            if (part.modSlot >= 0) {
+                const uint8_t choice = activeMod_ ? activeMod_->slot[part.modSlot + 1] : 0;
+                if ((part.modMask & (1u << choice)) == 0) continue;
+            }
             bool skin = part.skinned && bones && layoutSkin_ && vsSkin_;
             bool pbrStatic = !skin && !partPs_ && charShade && (part.normal || part.orm || part.metal > 0.01f || part.rough < 0.55f);
             ctx_->IASetInputLayout(skin ? layoutSkin_ : layout_);
@@ -1037,7 +1041,12 @@ void Renderer::drawModelParts(const std::vector<ModelPart>& parts, const Mat4& w
                 }
             }
             emissive_ = part.emissive * emissiveScale_;
-            uploadDrawTex(world, {part.tint[0], part.tint[1], part.tint[2]}, 1.0f, false, part.albedo ? part.albedo : textures_[TexWhite],
+            ID3D11ShaderResourceView* alb = part.albedo;
+            if (part.modCamoGroup >= 0 && activeMod_ && activeModSlot_ >= 0) {
+                if (ID3D11ShaderResourceView* camoSrv = models_.characterCamoAlbedo(activeModSlot_, activeMod_->slot[0], part.modCamoGroup))
+                    alb = camoSrv;
+            }
+            uploadDrawTex(world, {part.tint[0], part.tint[1], part.tint[2]}, 1.0f, false, alb ? alb : textures_[TexWhite],
                           shadow, true);
             UINT stride = part.stride, offset = 0;
             ctx_->IASetVertexBuffers(0, 1, &part.vb, &stride, &offset);
@@ -1094,6 +1103,14 @@ void Renderer::flushAlpha() {
 }
 
 void Renderer::drawLevelModel() {
+    if (!levelModel_.empty() && levelModel_[0].lit) {
+        // Imported PBR maps (e.g. Source 2 VPK maps): render with full directional sun, 2-cascade shadow maps,
+        // normal maps, ORM, SSAO, cutout alpha (fences/foliage), and dynamic lights!
+        setMaterial({0.06f, 14.0f, 0.02f, 1.0f});
+        drawModelParts(levelModel_, Mat4::identity(), nullptr, 0, 1.0f, -1);
+        resetMaterial();
+        return;
+    }
     float bf[4] = {0, 0, 0, 0};
     ctx_->IASetInputLayout(layout_);
     ctx_->VSSetShader(vs_, nullptr, 0);
@@ -1210,8 +1227,12 @@ void Renderer::drawPropModelAt(int index, const Mat4& world, const Vec3& pos) {
     const auto& cat = propModels();
     if (index < 0 || index >= static_cast<int>(cat.size())) return;
     const PropModelDef& d = cat[index];
-    const Vec3 centre = pos + Vec3{0.0f, (d.lo.y + d.hi.y) * 0.5f, 0.0f};
-    const float radius = 0.5f * length(d.hi - d.lo);
+    const float sx = length({world.m[0][0], world.m[0][1], world.m[0][2]});
+    const float sy = length({world.m[1][0], world.m[1][1], world.m[1][2]});
+    const float sz = length({world.m[2][0], world.m[2][1], world.m[2][2]});
+    const float maxS = std::max({1.0f, sx, sy, sz});
+    const Vec3 centre = pos + Vec3{0.0f, (d.lo.y + d.hi.y) * 0.5f * std::max(0.25f, sy), 0.0f};
+    const float radius = 0.5f * length(d.hi - d.lo) * maxS;
     if (lengthSq(centre - camPos_) > (450.0f + radius) * (450.0f + radius)) return; // far off
     const std::vector<ModelPart>* parts = propModelParts(index);
     if (!parts) return;
@@ -1223,7 +1244,8 @@ void Renderer::drawPropModelAt(int index, const Mat4& world, const Vec3& pos) {
 
 void Renderer::drawModelProps() {
     for (const MapProp& p : getGameMap().props)
-        if (p.type == PropType::Model) drawPropModelAt(p.variant, Mat4::rotationY(p.yaw) * Mat4::translation(p.x, p.y, p.z), {p.x, p.y, p.z});
+        if (p.type == PropType::Model)
+            drawPropModelAt(p.variant, Mat4::scale(p.scaleX, p.scaleY, p.scaleZ) * Mat4::rotationY(p.yaw) * Mat4::translation(p.x, p.y, p.z), {p.x, p.y, p.z});
     drawDoors();
     drawGlassBoxes();
 }
@@ -1262,7 +1284,7 @@ void Renderer::drawDoors() {
     for (size_t i = 0; i < props.size(); ++i) {
         const MapProp& p = props[i];
         if (p.type != PropType::Door) continue;
-        const float w = p.length, h = p.count / 100.0f;
+        const float w = p.length * std::max(0.25f, p.scaleX), h = (p.count / 100.0f) * std::max(0.25f, p.scaleY);
         const float open = i < doorOpen_.size() ? doorOpen_[i] : 0.0f;
         const float dir = i < doorDir_.size() ? doorDir_[i] : 1.0f;
         const Mat4 frame = Mat4::rotationY(p.yaw) * Mat4::translation(p.x, p.y, p.z); // x along the wall, z through it
@@ -1431,8 +1453,8 @@ void Renderer::drawRedDotSight(const wm::Rig& rig, const Mat4& base, float shado
     const WeaponAsset* optic = models_.optic();
     if (!optic) return;
     Mat4 m = opticPlacement(rig) * base;
-    Material mat{gunReflections_ ? (viewmodel ? 0.32f : 0.18f) : 0.0f, viewmodel ? 28.0f : 18.0f,
-                 gunReflections_ ? 0.05f : 0.0f, viewmodel ? 1.4f : 1.0f};
+    Material mat{gunReflections_ ? (viewmodel ? 0.18f : 0.14f) : 0.0f, viewmodel ? 24.0f : 18.0f,
+                 gunReflections_ ? 0.02f : 0.0f, viewmodel ? 0.95f : 1.0f};
     setMaterial(mat);
     drawModelParts(optic->parts, m, nullptr, 0, shadow);
     drawLensGlass(*optic, m, shadow);
@@ -1502,7 +1524,8 @@ void Renderer::drawGreenDot(const wm::Rig& rig, const Mat4& base, bool redDot) {
     const float len = length(axis);
     if (len < 1e-4f) return;
     axis = axis / len;
-    const float r = std::max(rig.dotRadius, 0.004f) * 0.92f;
+    const float baseScale = length(Vec3{base.m[0][0], base.m[0][1], base.m[0][2]});
+    const float r = std::max(rig.dotRadius, 0.004f) * 0.92f * (baseScale > 1e-4f ? baseScale : 1.0f);
     const float tFront = dot(front - camPos_, axis), tRear = dot(rear - camPos_, axis);
     if (tRear <= 0.01f) return;
     const Vec3 hitFront = camPos_ + axis * tFront, hitRear = camPos_ + axis * tRear;
@@ -1616,8 +1639,8 @@ void Renderer::drawWeaponModel(WeaponId w, const Mat4& base, float shadow, bool 
         // Every part goes through the weapon shader (its normal and surface maps); in colour passes only.
         const bool pbr = psWeapon_ && skinCb_ && charCb_ && psChar_ && !depthOnly_ && !shadowPass_;
         const bool finish = pbr && skin != 0;
-        const Material factory{gunReflections_ ? (viewmodel ? 0.32f : 0.18f) : 0.0f, viewmodel ? 28.0f : 18.0f,
-                               gunReflections_ ? 0.05f : 0.0f, viewmodel ? 1.4f : 1.0f};
+        const Material factory{gunReflections_ ? (viewmodel ? 0.18f : 0.14f) : 0.0f, viewmodel ? 24.0f : 18.0f,
+                               gunReflections_ ? 0.02f : 0.0f, viewmodel ? 0.95f : 1.0f};
         setMaterial(factory);
         wrapAsset_ = asset;
         auto draw = [&](const std::vector<ModelPart>& parts, const Mat4& m) {
@@ -1818,7 +1841,7 @@ void Renderer::startRagdoll(const Player& p) {
         Mat4 world = Mat4::translation(0, lift, 0) * Mat4::scale(sc, sc, sc) * Mat4::rotationY(p.yaw) * at(p.pos);
         for (int k = 0; k < RjCount; ++k) cur[k] = before[k] = xform(jm[k], world);
     }
-    const bool mechanical = models_.characterOwnViewArms(charSlot(p));
+    const bool mechanical = models_.characterMechanical(charSlot(p));
     rag_[id].start(cur, before, fresh ? std::max(ragJointDt_[id], 1e-3f) : 1.0f, mechanical);
     if (killPending_[id] && killHitValid_[id] && !killHead_[id]) {
         // Pushed where the bullet struck: the nearest joint takes most of it, the next nearest some, the chest a little.
@@ -1877,7 +1900,12 @@ bool Renderer::drawRagdollPlayer(const Player& p, int id) {
     setAmbientAt(c + Vec3{0.0f, 0.4f, 0.0f});
     float sh = useShadowMap_ ? 1.0f : dynamicShadow(c + Vec3{0.0f, 0.3f, 0.0f});
     setMaterial({0.08f, 12.0f, 0.06f, 1.05f});
-    drawModelParts(models_.characterParts(charSlot(p)), world, bones, boneCount, sh, p.team == Team::T ? 0 : 1);
+    const int cs = charSlot(p);
+    activeMod_ = frameMod_[p.team == Team::T ? 0 : 1];
+    activeModSlot_ = cs;
+    drawModelParts(models_.characterParts(cs), world, bones, boneCount, sh, p.team == Team::T ? 0 : 1);
+    activeMod_ = nullptr;
+    activeModSlot_ = -1;
     resetMaterial();
     return true;
 }
@@ -2012,6 +2040,8 @@ void Renderer::updateCharacterAnim(const GameState& s, float dt, float time, flo
             if (!p.alive) want = 0.0f;
             hipTurn_[id] += (want - hipTurn_[id]) * (1.0f - std::exp(-dt * 9.0f));
             sprintVis_[id] = lerpf(sprintVis_[id], p.alive && p.sprinting ? 1.0f : 0.0f, 1.0f - std::exp(-dt * 9.0f));
+            tacSprintVis_[id] = lerpf(tacSprintVis_[id], p.alive && p.tacSprint ? 1.0f : 0.0f, 1.0f - std::exp(-dt * 11.0f));
+            slideVis_[id] = lerpf(slideVis_[id], p.alive && p.sliding ? 1.0f : 0.0f, 1.0f - std::exp(-dt * 15.0f));
         }
         const float bodyScale = models_.characterBodyScale(charSlot(p));
         const Vec3 hipDir = yawEngine(moveDirVis_[id], -hipTurn_[id]);
@@ -2200,6 +2230,8 @@ bool Renderer::drawImportedPlayer(const Player& p, const Vec3& pos, bool carryin
     anim.speed = speedVis_[id];
     anim.hipTurn = p.alive ? hipTurn_[id] : 0.0f;
     anim.sprint = p.alive ? sprintVis_[id] : 0.0f;
+    anim.tacSprint = p.alive ? tacSprintVis_[id] : 0.0f;
+    anim.slide = p.alive ? slideVis_[id] : 0.0f;
     anim.lean = p.alive ? p.lean : 0.0f;
     const float bodyScale = models_.characterBodyScale(charSlot(p));
     anim.strideLen = characterStrideLength(speedVis_[id], duck, yawEngine(moveDirVis_[id], -anim.hipTurn),
@@ -2261,7 +2293,7 @@ bool Renderer::drawImportedPlayer(const Player& p, const Vec3& pos, bool carryin
             Vec3 nomWorld{pos.x + localFoot.x * cy + localFoot.z * sy, 0.0f,
                           pos.z - localFoot.x * sy + localFoot.z * cy};
             if (updatePin) {
-                bool wantPin = p.alive && anim.air < 0.15f && gait > 0.12f && motion.planted[s] > 0.65f;
+                bool wantPin = p.alive && anim.air < 0.15f && anim.slide < 0.15f && gait > 0.12f && motion.planted[s] > 0.65f;
                 if (!wantPin) {
                     footPinned_[id][s] = false;
                     footPinBlend_[id][s] *= std::exp(-fdt * 28.0f);
@@ -2294,7 +2326,8 @@ bool Renderer::drawImportedPlayer(const Player& p, const Vec3& pos, bool carryin
     Mat4 gunLocal = Mat4::identity();
     if (showGun) {
         const float holdPitch = pitch + prone * (kPi * 0.44f);
-        WeaponHold hold = computeWeaponHold(rig, spec.category, motion, holdPitch, aim, kick, anim.gait, phase, anim.sprint);
+        WeaponHold hold = computeWeaponHold(rig, spec.category, motion, holdPitch, aim, kick, anim.gait, phase,
+                                            anim.sprint, anim.tacSprint, anim.slide);
         gunLocal = hold.gun;
         anim.ikRight = true;
         anim.handR = hold.handR;
@@ -2372,7 +2405,12 @@ bool Renderer::drawImportedPlayer(const Player& p, const Vec3& pos, bool carryin
     // With 2-cascade CSM rendering static walls & props, dynamic characters receive real per-pixel shadows without binary popping!
     float sh = useShadowMap_ ? 1.0f : dynamicShadow(pos + Vec3{0, 1.0f, 0});
     setMaterial({0.08f, 12.0f, 0.06f, 1.05f});
-    drawModelParts(models_.characterParts(charSlot(p)), world, bones, boneCount, sh, p.team == Team::T ? 0 : 1);
+    const int cs = charSlot(p);
+    activeMod_ = frameMod_[p.team == Team::T ? 0 : 1];
+    activeModSlot_ = cs;
+    drawModelParts(models_.characterParts(cs), world, bones, boneCount, sh, p.team == Team::T ? 0 : 1);
+    activeMod_ = nullptr;
+    activeModSlot_ = -1;
     resetMaterial();
     if (showGun) drawWeaponModel(w, gunLocal * world, sh, false, {}, p.team, p.weaponSkin[static_cast<int>(w)]);
     if (carryingBomb && p.alive) {
@@ -3364,28 +3402,53 @@ void Renderer::drawParticles() {
 void Renderer::drawEffects(const GameState& s, float time, float dt) {
     setAmbientAt(camPos_);
     if (fxReady()) {
-        // Smoke clouds: dense, lit, slowly turning puffs.
+        // Volumetric smoke clouds: geometry-conforming flood-fill voxels with bullet/HE dispersion and dynamic lighting.
         for (const SmokeCloud& sm : s.smokes) {
-            float age = sm.maxTtl - sm.ttl;
-            float grow = clampf(age / 1.3f, 0.15f, 1.0f);
-            float fade = clampf(sm.ttl / 2.5f, 0.0f, 1.0f);
+            float age = std::max(0.0f, sm.maxTtl - sm.ttl);
+            float fade = clampf(sm.ttl / 2.0f, 0.0f, 1.0f);
             int seed = static_cast<int>(sm.center.x * 13.0f + sm.center.z * 7.0f);
-            Vec3 light = lightAt(sm.center + Vec3{0.0f, 1.0f, 0.0f});
-            for (int k = 0; k < 42; ++k) {
-                float a = hashf(seed, k) * kTwoPi;
-                float r = std::sqrt(hashf(seed, k + 100)) * sm.radius * 0.62f * grow;
-                float y = (hashf(seed, k + 200) - 0.35f) * sm.radius * 0.7f * grow;
-                Vec3 c = sm.center + Vec3{std::cos(a) * r, y, std::sin(a) * r};
-                c.y = std::max(c.y, 0.6f);
-                Particle p;
-                p.pos = c;
-                p.size = sm.radius * (0.55f + 0.25f * hashf(seed, k + 300)) * grow * (1.0f + 0.04f * std::sin(time * 0.7f + k));
-                p.rot = hashf(seed, k + 500) * kTwoPi + time * 0.05f * (hashf(seed, k + 600) > 0.5f ? 1.0f : -1.0f);
-                float shade = (0.74f + 0.1f * hashf(seed, k + 400)) * (0.85f + 0.15f * clampf((c.y - sm.center.y) / sm.radius + 0.5f, 0.0f, 1.0f));
-                p.color = light * shade;
-                p.alpha = 0.9f * fade;
-                p.tile = TileSmoke;
-                frameSprites_.push_back(p);
+            Vec3 baseLight = lightAt(sm.center + Vec3{0.0f, 1.0f, 0.0f});
+            if (!sm.voxels.empty()) {
+                for (size_t k = 0; k < sm.voxels.size(); ++k) {
+                    const SmokeVoxel& v = sm.voxels[k];
+                    if (age < v.delay || v.density <= 0.04f) continue;
+                    float grow = clampf((age - v.delay) / 0.42f, 0.0f, 1.0f);
+                    float smoothGrow = grow * grow * (3.0f - 2.0f * grow);
+                    float dens = clampf(v.density / std::max(0.05f, v.maxDensity), 0.0f, 1.0f);
+                    if (dens <= 0.04f) continue;
+                    Vec3 jitter{(hashf(seed, int(k) + 10) - 0.5f) * 0.24f, (hashf(seed, int(k) + 20) - 0.5f) * 0.18f,
+                                (hashf(seed, int(k) + 30) - 0.5f) * 0.24f};
+                    Vec3 c = v.pos + jitter;
+                    Particle p;
+                    p.pos = c;
+                    p.size = v.radius * (1.08f + 0.22f * hashf(seed, int(k) + 300)) * smoothGrow * (0.55f + 0.45f * dens) *
+                             (1.0f + 0.03f * std::sin(time * 0.75f + float(k)));
+                    p.rot = hashf(seed, int(k) + 500) * kTwoPi + time * 0.045f * (hashf(seed, int(k) + 600) > 0.5f ? 1.0f : -1.0f);
+                    float hGrad = 0.76f + 0.24f * clampf((c.y - sm.center.y) / std::max(1.0f, sm.radius * 0.7f) + 0.45f, 0.0f, 1.0f);
+                    float shade = (0.76f + 0.12f * hashf(seed, int(k) + 400)) * hGrad;
+                    p.color = baseLight * shade;
+                    p.alpha = 0.92f * fade * smoothGrow * dens;
+                    p.tile = TileSmoke;
+                    frameSprites_.push_back(p);
+                }
+            } else {
+                float grow = clampf(age / 1.3f, 0.15f, 1.0f);
+                for (int k = 0; k < 42; ++k) {
+                    float a = hashf(seed, k) * kTwoPi;
+                    float r = std::sqrt(hashf(seed, k + 100)) * sm.radius * 0.62f * grow;
+                    float y = (hashf(seed, k + 200) - 0.35f) * sm.radius * 0.7f * grow;
+                    Vec3 c = sm.center + Vec3{std::cos(a) * r, y, std::sin(a) * r};
+                    c.y = std::max(c.y, 0.6f);
+                    Particle p;
+                    p.pos = c;
+                    p.size = sm.radius * (0.55f + 0.25f * hashf(seed, k + 300)) * grow * (1.0f + 0.04f * std::sin(time * 0.7f + k));
+                    p.rot = hashf(seed, k + 500) * kTwoPi + time * 0.05f * (hashf(seed, k + 600) > 0.5f ? 1.0f : -1.0f);
+                    float shade = (0.74f + 0.1f * hashf(seed, k + 400)) * (0.85f + 0.15f * clampf((c.y - sm.center.y) / sm.radius + 0.5f, 0.0f, 1.0f));
+                    p.color = baseLight * shade;
+                    p.alpha = 0.9f * fade;
+                    p.tile = TileSmoke;
+                    frameSprites_.push_back(p);
+                }
             }
         }
         // Fires: flickering flames and rising smoke.
@@ -3446,12 +3509,24 @@ void Renderer::drawEffects(const GameState& s, float time, float dt) {
             }
         }
     }
+    // Practice mode: live 3D grenade trajectory arc preview when holding a grenade.
+    if (s.practice.enabled && s.practice.showTrajectory) {
+        if (const Player* me = humanPlayer(s); me && me->alive && isGrenadeWeapon(me->activeWeapon())) {
+            const std::vector<Vec3> arc = predictGrenadeTrajectory(getGameMap(), *me, false);
+            for (size_t i = 0; i < arc.size(); ++i) {
+                const bool last = (i + 1 == arc.size());
+                const Vec3 col = last ? Vec3{1.0f, 0.72f, 0.20f} : Vec3{0.28f, 0.88f, 1.0f};
+                const float r = last ? 0.14f : 0.032f;
+                queueAlpha(Mat4::scale(r, r, r) * at(arc[i]), col, last ? 0.85f : 0.65f, true, true, arc[i]);
+            }
+        }
+    }
     // Smoke clouds
     for (size_t i = 0; i < s.smokes.size() && !fxReady(); ++i) {
         const SmokeCloud& sm = s.smokes[i];
         float age = sm.maxTtl - sm.ttl;
         float grow = clampf(age / 1.3f, 0.15f, 1.0f);
-        float fade = clampf(sm.ttl / 2.5f, 0.0f, 1.0f);
+        float fade = clampf(sm.ttl / 2.0f, 0.0f, 1.0f);
         int seed = static_cast<int>(sm.center.x * 13.0f + sm.center.z * 7.0f);
         for (int k = 0; k < 20; ++k) {
             float a = hashf(seed, k) * kTwoPi;
@@ -3935,7 +4010,8 @@ void Renderer::drawViewmodel(const Player& p, const FrameParams& fp, float yaw, 
     if (w == WeaponId::None) return;
     const WeaponSpec& spec = getWeaponSpec(w);
     const wm::Rig& rig = weaponRig(w, p.team);
-    const float vmScale = models_.weapon(w, p.team) ? 1.0f : 0.8f;
+    const float baseVmScale = models_.weapon(w, p.team) ? 1.0f : 0.8f;
+    const float aimVmScale = baseVmScale * 0.90f; // shrink gun viewmodel 10% when aiming down sights / using scope
     float dt = fp.dt;
 
     if (w != lastViewWeapon_ || p.id != lastViewerId_) {
@@ -3984,28 +4060,34 @@ void Renderer::drawViewmodel(const Player& p, const FrameParams& fp, float yaw, 
     // between weapon files, which floated some guns (M4A4, AWP) up into the middle of the screen.
     // Where aiming puts the grip (camera space) and how far it tips the gun, worked out first: the centred hold rests
     // straight under it, so aiming only lifts the gun.
-    Vec3 aimHand{};
     float aimLevel = 0.0f;
-    if (spec.hasScope) {
-        // The scope's own eyepiece where the model marks it (SCAR-20), else the top of the gun (the AWP's scope).
-        Vec3 eyepiece = rig.ownScope ? rig.scopeEye + Vec3{0.0f, 0.008f, 0.0f} : rig.sight;
-        aimHand = Vec3{0.0f, -0.008f, 0.045f} - (eyepiece - rig.grip) * vmScale;
-    } else if (ironSights) {
+    if (!spec.hasScope && ironSights) {
         // The rear aperture (or a dot sight's rear lens) at the eye, the gun tipped so the line from it to the front
         // post's tip (or the front lens) is level: that tip sits on screen centre.
         Vec3 aimPt = rig.dot ? rig.ironFront : rig.ironFront - Vec3{0.0f, rig.ironHold, 0.0f};
         aimLevel = std::atan2(aimPt.y - rig.ironRear.y, aimPt.z - rig.ironRear.z);
-        Vec3 rel = xform((rig.ironRear - rig.grip) * vmScale, Mat4::rotationX(aimLevel));
-        const float relief = spec.category == WeaponCategory::Pistol ? 0.24f : (rig.dot ? 0.12f : 0.085f);
-        aimHand = Vec3{0.0f, 0.0f, relief} - rel; // eye relief behind the aperture / rear lens / pistol rear sight
-    } else if (hasRedDot(spec)) {
-        // 7 cm eye relief behind a fitted optic; the ACOG's eyepiece closer (4.5 cm), so it fills the middle of the view
-        // as it does held to the eye, its housing round it.
-        aimHand = Vec3{0.0f, 0.0f, acog ? 0.045f : 0.07f} - (opticEyepiece(rig, models_.optic()) - rig.grip) * vmScale;
-    } else {
-        // Guns without sights to aim through (pistols): the top of the gun on the eye line at arm's length.
-        aimHand = Vec3{0.0f, 0.0f, spec.category == WeaponCategory::Pistol ? 0.30f : 0.12f} - (rig.sight - rig.grip) * vmScale;
     }
+    auto aimHandForScale = [&](float sc) -> Vec3 {
+        if (spec.hasScope) {
+            // The scope's own eyepiece where the model marks it (SCAR-20), else the top of the gun (the AWP's scope).
+            Vec3 eyepiece = rig.ownScope ? rig.scopeEye + Vec3{0.0f, 0.008f, 0.0f} : rig.sight;
+            return Vec3{0.0f, -0.008f, 0.045f} - (eyepiece - rig.grip) * sc;
+        }
+        if (ironSights) {
+            Vec3 rel = xform((rig.ironRear - rig.grip) * sc, Mat4::rotationX(aimLevel));
+            const float relief = spec.category == WeaponCategory::Pistol ? 0.24f : (rig.dot ? 0.12f : 0.085f);
+            return Vec3{0.0f, 0.0f, relief} - rel; // eye relief behind the aperture / rear lens / pistol rear sight
+        }
+        if (hasRedDot(spec)) {
+            // 7 cm eye relief behind a fitted optic; the ACOG's eyepiece closer (4.5 cm), so it fills the middle of the view
+            // as it does held to the eye, its housing round it.
+            return Vec3{0.0f, 0.0f, acog ? 0.045f : 0.07f} - (opticEyepiece(rig, models_.optic()) - rig.grip) * sc;
+        }
+        // Guns without sights to aim through (pistols): the top of the gun on the eye line at arm's length.
+        return Vec3{0.0f, 0.0f, spec.category == WeaponCategory::Pistol ? 0.30f : 0.12f} - (rig.sight - rig.grip) * sc;
+    };
+    const Vec3 hipAimHand = aimHandForScale(baseVmScale);
+    const Vec3 aimHand = aimHandForScale(aimVmScale);
 
     // Centred hold (the default): every gun rests in the middle, below the eye like a chest-mounted camera sees it, and
     // aiming lifts it straight up onto the sight line. Knife, grenades and the bomb stay in the right hand.
@@ -4024,7 +4106,7 @@ void Renderer::drawViewmodel(const Player& p, const FrameParams& fp, float yaw, 
         float drop = pistolGun ? 0.12f : spec.hasScope ? 0.13f : 0.11f, fwd = pistolGun ? 0.14f : 0.06f;
 #pragma warning(suppress : 4996)
         if (const char* f = devEnv("US_VM_HIP")) std::sscanf(f, "%f,%f", &drop, &fwd); // dev: "drop,forward" in metres
-        hand = aimHand + Vec3{0.0f, -drop, fwd};
+        hand = hipAimHand + Vec3{0.0f, -drop, fwd};
         // Converted guns: tipped down to point along the hip crosshair (Player::hipAimDrop, under the middle) and
         // raised until the top of the gun on screen sits just under the crosshair's lower arm, so sight and gun line
         // up. Every point of the top profile must stay under that line; the lowest allowance sets the height.
@@ -4037,14 +4119,14 @@ void Renderer::drawViewmodel(const Player& p, const FrameParams& fp, float yaw, 
             const Mat4 tip = Mat4::rotationX(aimLevel + p.hipAimDrop);
             float best = 1e9f;
             auto under = [&](const Vec3& q) {
-                const Vec3 r = xform((q - rig.grip) * vmScale, tip);
+                const Vec3 r = xform((q - rig.grip) * baseVmScale, tip);
                 const float z = hand.z + r.z;
                 if (z >= 0.06f) best = std::min(best, -slope * z - r.y); // (points behind the near plane do not count)
             };
             for (const Vec3& q : asset->topProfile) under(q);
             if (rig.hasHold) // the support hand's thumb lies along the top of the handguard, pointing forward
                 for (float dz : {-0.02f, 0.02f, 0.06f}) under(rig.hold + Vec3{0.0f, rig.holdRadius + 0.04f, dz});
-            if (best < 1e8f) hand.y = std::min(best, aimHand.y - 0.02f);
+            if (best < 1e8f) hand.y = std::min(best, hipAimHand.y - 0.02f);
             hipPitch = p.hipAimDrop;
         }
     } else {
@@ -4099,7 +4181,7 @@ void Renderer::drawViewmodel(const Player& p, const FrameParams& fp, float yaw, 
     // (7-13 degrees for pistols; 14-20 for long guns, low enough that the support hand sits near the bottom edge).
     // The centred hold measures from each gun's own aim point instead.
     if (firearm && !centred) {
-        Vec3 sightCam = hand + (rig.sight - rig.grip) * vmScale;
+        Vec3 sightCam = hand + (rig.sight - rig.grip) * baseVmScale;
         float z = std::max(0.05f, sightCam.z);
         const bool pistol = spec.category == WeaponCategory::Pistol;
         const float bandHi = pistol ? 7.0f : 14.0f, bandLo = pistol ? 13.0f : 20.0f;
@@ -4140,24 +4222,30 @@ void Renderer::drawViewmodel(const Player& p, const FrameParams& fp, float yaw, 
     }
     rotX += hipPitch * (1.0f - raise); // pointing along the hip crosshair until the sights come up
 
-    // Sprint: the gun swings down and across the chest (muzzle low and to the left, rolled onto its side), rocking with
-    // the stride; when the sprint ends it comes back up over kSprintOutTime, as long as the sim keeps the trigger locked.
+    // Sprint & Tactical Sprint: normal sprint carries the gun low across the chest; Tactical Sprint raises long guns
+    // into an athletic high-ready muzzle-up burst carry with energetic stride pumping.
     {
         const bool busy = p.reloadLeft > 0.0f || p.inspectTimer > 0.0f;
         float want = p.sprinting && !busy ? 1.0f : 0.0f;
+        float wantTac = p.tacSprint && !busy ? 1.0f : 0.0f;
         if (const char* f = devEnv("US_VM_SPRINT")) want = sprintBlend_ = clampf(static_cast<float>(std::atof(f)), 0.0f, 1.0f);
         sprintBlend_ = want > sprintBlend_ ? std::min(want, sprintBlend_ + dt / 0.20f) : std::max(want, sprintBlend_ - dt / kSprintOutTime);
+        tacSprintBlend_ = wantTac > tacSprintBlend_ ? std::min(wantTac, tacSprintBlend_ + dt / 0.18f) : std::max(wantTac, tacSprintBlend_ - dt / (kSprintOutTime * 1.45f));
         const float k = smooth01(sprintBlend_) * (1.0f - raise);
+        const float tk = smooth01(tacSprintBlend_) * (1.0f - raise);
         if (k > 0.0f) {
             const float sw = std::sin(bobPhase_), up = std::fabs(std::cos(bobPhase_));
             if (firearm) {
-                // Where the grip goes (camera space) and the turn: long guns across the lower right, muzzle down and
-                // left, rolled onto their left side; pistols low and pointing down and in.
                 const bool pistol = spec.category == WeaponCategory::Pistol;
                 float sp[6] = {0.08f, -0.23f, 0.42f, 0.28f, -0.62f, 0.80f};
                 if (pistol) {
                     const float pp[6] = {0.07f, -0.15f, 0.31f, 0.80f, -0.40f, 0.30f};
                     std::copy(pp, pp + 6, sp);
+                }
+                if (tk > 0.0f) {
+                    // Tactical Sprint high-ready muzzle-up carry
+                    const float tsp[6] = {0.06f, -0.14f, 0.36f, -0.68f, -0.44f, 0.36f};
+                    for (int j = 0; j < 6; ++j) sp[j] = lerpf(sp[j], tsp[j], tk);
                 }
 #pragma warning(suppress : 4996)
                 if (const char* f = devEnv("US_VM_SPRINTPOSE")) std::sscanf(f, "%f,%f,%f,%f,%f,%f", sp, sp + 1, sp + 2, sp + 3, sp + 4, sp + 5);
@@ -4169,10 +4257,22 @@ void Renderer::drawViewmodel(const Player& p, const FrameParams& fp, float yaw, 
                 hand = hand + Vec3{0.0f, -0.05f, -0.02f + 0.035f * sw} * k;
                 rotX += 0.30f * k;
             }
-            hand.x += sw * 0.022f * k;
-            hand.y -= up * 0.028f * k;
-            rotZ += sw * 0.07f * k;
-            rotY += sw * 0.05f * k;
+            const float pumpMul = 1.0f + 0.38f * tk;
+            hand.x += sw * 0.022f * pumpMul * k;
+            hand.y -= up * 0.028f * pumpMul * k;
+            rotZ += sw * 0.07f * pumpMul * k;
+            rotY += sw * 0.05f * pumpMul * k;
+        }
+        // Tactical Slide: cant weapon aggressively for combat mobility while sliding.
+        const float wantSlide = p.sliding && !busy ? 1.0f : 0.0f;
+        slideBlend_ += (wantSlide - slideBlend_) * (1.0f - std::exp(-dt * 14.0f));
+        const float sk = smooth01(slideBlend_);
+        if (sk > 0.003f && firearm) {
+            hand.x -= 0.042f * sk * (1.0f - raise);
+            hand.y -= 0.032f * sk * (1.0f - raise);
+            hand.z += 0.022f * sk * (1.0f - raise);
+            rotZ -= 0.42f * sk * (1.0f - raise) + 0.14f * sk * raise;
+            rotX += 0.07f * sk * (1.0f - raise);
         }
     }
 
@@ -4349,11 +4449,31 @@ void Renderer::drawViewmodel(const Player& p, const FrameParams& fp, float yaw, 
         hand.y += 0.035f * env;
         hand.z += 0.055f * env;
     }
-    // Subtle weapon cant into tactical corner lean and dip during ledge mantling.
-    if (std::fabs(p.lean) > 0.005f) {
-        const float ln = clampf(p.lean, -1.0f, 1.0f);
-        rotZ -= 0.10f * ln * (1.0f - 0.55f * raise);
-        hand.x += 0.016f * ln * (1.0f - 0.65f * raise);
+    // Dynamic Corner Slice weapon cant (auto-leans gun around corners) + subtle manual-lean tilt and mantle dip.
+    float adsSliceRoll = 0.0f;
+    {
+        float sliceNow = firearm ? clampf(lerpf(p.prevCornerSlice, p.cornerSlice, fp.interp), -1.0f, 1.0f) : 0.0f;
+        if (const char* f = devEnv("US_VM_SLICE"); f && firearm)
+            sliceNow = clampf(static_cast<float>(std::atof(f)), -1.0f, 1.0f); // dev: preview corner slice (-1..+1)
+        const float sliceMask = (1.0f - clampf(reload.tilt, 0.0f, 1.0f)) * (1.0f - smooth01(sprintBlend_)) *
+                                (1.0f - smooth01(barrelTuck_)) * (p.inspectTimer > 0.0f ? 0.0f : 1.0f);
+        const float slice = sliceNow * sliceMask;
+        if (std::fabs(slice) > 0.003f) {
+            // Hip-fire: crisp ~23 deg dynamic corner-slice cant + slight lateral tuck into the open lane.
+            // ADS: pivot ~16 deg (~9 deg on ACOG) around the camera Z sight-axis after `at(hand)` so optics stay dead-center!
+            rotZ -= 0.40f * slice * (1.0f - raise);
+            hand.x += 0.026f * slice * (1.0f - raise);
+            hand.y -= 0.010f * std::fabs(slice) * (1.0f - raise);
+            const float adsCantMax = acog ? 0.16f : 0.28f;
+            adsSliceRoll = -adsCantMax * slice * raise;
+        }
+        // Any remaining manual lean beyond the auto corner-slice adds a subtle wrist cant.
+        const float leanNow = clampf(lerpf(p.prevLean, p.lean, fp.interp), -1.0f, 1.0f);
+        const float extraLean = clampf(leanNow - slice * 0.56f, -1.0f, 1.0f);
+        if (std::fabs(extraLean) > 0.005f) {
+            rotZ -= 0.10f * extraLean * (1.0f - 0.55f * raise);
+            hand.x += 0.016f * extraLean * (1.0f - 0.65f * raise);
+        }
     }
     if (p.mantling) {
         float mt = std::sin(clampf(p.mantleT, 0.0f, 1.0f) * kPi);
@@ -4393,8 +4513,11 @@ void Renderer::drawViewmodel(const Player& p, const FrameParams& fp, float yaw, 
     }
 
     // Grip goes to `hand`; recoil, reload tilts and sway pivot at the wrist rather than the model origin.
-    Mat4 gunM = at(rig.grip * -1.0f) * Mat4::scale(vmScale, vmScale, vmScale) * Mat4::rotationZ(rotZ) * Mat4::rotationX(rotX) *
+    // When ADS corner-slicing, roll around the camera Z sight-axis (0, 0, z) so the reticle/eyepiece stays dead-center!
+    const float drawScale = lerpf(baseVmScale, aimVmScale, raise);
+    Mat4 gunM = at(rig.grip * -1.0f) * Mat4::scale(drawScale, drawScale, drawScale) * Mat4::rotationZ(rotZ) * Mat4::rotationX(rotX) *
                 Mat4::rotationY(rotY) * at(hand);
+    if (std::fabs(adsSliceRoll) > 1e-4f) gunM = gunM * Mat4::rotationZ(adsSliceRoll);
     float sh = useShadowMap_ ? 1.0f : (dynamicShadow(camPos_) * 0.8f + 0.2f);
     Mat4 gunWorld = gunM * camWorld_;
     // Delayed bolt-action sniper casing ejection: pops out of rig.eject when the bolt actually opens!
@@ -4428,7 +4551,7 @@ void Renderer::drawViewmodel(const Player& p, const FrameParams& fp, float yaw, 
             const float th = std::tan(vmFov_ * 0.5f), W = float(sceneW_), H = float(sceneH_); // scene pixels (the lens clip)
             lensPx_[0] = W * 0.5f + (e.x / e.z) / (th * W / H) * W * 0.5f;
             lensPx_[1] = H * 0.5f - (e.y / e.z) / th * H * 0.5f;
-            lensPx_[2] = 0.94f * lr * vmScale / e.z / th * H * 0.5f; // just inside the glass: its rim stays dark
+            lensPx_[2] = 0.94f * lr * drawScale / e.z / th * H * 0.5f; // just inside the glass: its rim stays dark
             lensOn_ = true;
             lensBlur_ = smooth01((scopeBlend_ - 0.55f) / 0.3f);
             const float lc[4] = {lensPx_[0], lensPx_[1], lensPx_[2], 1.0f};
@@ -4454,9 +4577,10 @@ void Renderer::drawViewmodel(const Player& p, const FrameParams& fp, float yaw, 
         va.gripR = rig.grip;
         // A grenade sits on top of the fist (thumb on the lever) rather than inside it, so it shows.
         if (spec.category == WeaponCategory::Grenade) va.gripR = rig.grip + Vec3{0.0f, -0.035f, -0.01f};
+        const float aimScaleRatio = baseVmScale > 1e-4f ? (drawScale / baseVmScale) : 1.0f;
         va.holdL = leftTarget;
         va.holdRestL = foreHold;
-        va.holdRadius = rig.hasHold ? rig.holdRadius : 0.024f;
+        va.holdRadius = (rig.hasHold ? rig.holdRadius : 0.024f) * aimScaleRatio;
         va.holdVertical = rig.hasForegrip;
         va.holdAxis = rig.holdAxis;
         va.leftOnGun = twoHanded || spec.category == WeaponCategory::Pistol; // pistols are fired with both hands
@@ -4466,7 +4590,7 @@ void Renderer::drawViewmodel(const Player& p, const FrameParams& fp, float yaw, 
                   : spec.category == WeaponCategory::Grenade ? ViewArmsInput::OneHand
                   : spec.category == WeaponCategory::Bomb    ? ViewArmsInput::Bomb
                                                              : ViewArmsInput::Rifle;
-        va.gripRadius = spec.category == WeaponCategory::Grenade ? 0.030f : spec.category == WeaponCategory::Melee ? 0.019f : 0.016f;
+        va.gripRadius = (spec.category == WeaponCategory::Grenade ? 0.030f : spec.category == WeaponCategory::Melee ? 0.019f : 0.016f) * aimScaleRatio;
         va.aim = raise;
         if (reload.away > 0.0f) {
             va.leftAway = reload.away;
@@ -4484,9 +4608,13 @@ void Renderer::drawViewmodel(const Player& p, const FrameParams& fp, float yaw, 
         const int armsSlot = (vs >= 0 && models_.hasCharacter(vs) && !own) ? vs : charSlot(p);
         if (models_.poseViewArms(armsSlot, va, viewArms_)) {
             boneMask_ = viewArms_.mask;
+            activeMod_ = frameMod_[p.team == Team::T ? 0 : 1];
+            activeModSlot_ = armsSlot;
             setMaterial({0.08f, 12.0f, 0.0f, 1.3f});
             drawModelParts(*viewArms_.parts, viewArms_.toCamera * camWorld_, viewArms_.bones, viewArms_.boneCount, sh,
                            p.team == Team::T ? 0 : 1);
+            activeMod_ = nullptr;
+            activeModSlot_ = -1;
             boneMask_ = nullptr;
             resetMaterial();
             armsDrawn = true;
@@ -4602,6 +4730,8 @@ void Renderer::renderShadowMap(const GameState& s, const FrameParams& fp, int vi
 void Renderer::render(const FrameParams& fp) {
     if (!device_ || !d2dRt_) return;
     clickTargets_.clear();
+    frameMod_[0] = fp.modLoadout[0];
+    frameMod_[1] = fp.modLoadout[1];
     // The scene's resolution (pause menu: automatic or a fixed percentage; dev US_RENDER_SCALE=<percent>) and vsync.
     static const bool devNoVsync = devEnv("US_NOVSYNC") != nullptr;
     vsync_ = (!fp.settings || fp.settings->vsync) && !devNoVsync;
@@ -4730,23 +4860,34 @@ void Renderer::render(const FrameParams& fp) {
         const float runBoost = viewer->sprinting ? 1.55f : 1.0f;
         const float bobY = -std::cos(gaitPhase_[vidIdx] * 2.0f) * 0.015f * runBoost * bobW;
         const float bobX = std::sin(gaitPhase_[vidIdx]) * 0.008f * runBoost * bobW;
-        // Smooth camera bank into strafing + tactical corner lean roll (~8.3 deg) + hit flinch roll.
+        // Smooth camera bank into strafing (~1.5 deg) + Tactical Slide roll (-5.2 deg) + tactical corner lean (~8.3 deg) + hit flinch.
         const float leanNow = lerpf(viewer->prevLean, viewer->lean, fp.interp);
         const float syR = std::sin(fp.camYaw), cyR = std::cos(fp.camYaw);
         const float strafeSpd = viewer->vel.x * cyR - viewer->vel.z * syR;
-        const float wantRoll = (-clampf(strafeSpd / 5.5f, -1.0f, 1.0f) * 0.015f * (0.35f + 0.65f * aimDamp)) -
-                               (0.145f * leanNow) + (vmHurt_ * vmHurtSide_ * 0.025f);
+        const float slideRoll = viewer->sliding ? -0.090f : 0.0f;
+        const float wantRoll = (-clampf(strafeSpd / 5.5f, -1.0f, 1.0f) * 0.026f * (0.35f + 0.65f * aimDamp)) +
+                               slideRoll - (0.145f * leanNow) + (vmHurt_ * vmHurtSide_ * 0.025f);
         camRoll_ += (wantRoll - camRoll_) * (1.0f - std::exp(-dt * 12.0f));
-        // Inertial mouse-look sway & vertical jump/landing weapon momentum.
+        // Critically damped spring-damper solver for inertial mouse-look weapon sway & jump/landing weapon momentum.
         if (viewer->id != lastViewerId_) {
             camYawPrev_ = fp.camYaw;
             camPitchPrev_ = fp.camPitch;
-            swayYaw_ = swayPitch_ = vmAirOff_ = 0.0f;
+            swayYaw_ = swayPitch_ = swayYawVel_ = swayPitchVel_ = vmAirOff_ = 0.0f;
         } else if (dt > 1e-4f) {
             float dYaw = clampf(wrapAngle(fp.camYaw - camYawPrev_) / dt, -10.0f, 10.0f);
             float dPitch = clampf((fp.camPitch - camPitchPrev_) / dt, -10.0f, 10.0f);
-            swayYaw_ += (clampf(dYaw * 0.25f, -1.0f, 1.0f) - swayYaw_) * (1.0f - std::exp(-dt * 10.0f));
-            swayPitch_ += (clampf(dPitch * 0.25f, -1.0f, 1.0f) - swayPitch_) * (1.0f - std::exp(-dt * 10.0f));
+            const float targetYaw = clampf(dYaw * 0.25f, -1.0f, 1.0f);
+            const float targetPitch = clampf(dPitch * 0.25f, -1.0f, 1.0f);
+            const float omega = 16.0f;
+            const float sdt = std::min(dt, 0.05f) * 0.5f;
+            for (int sub = 0; sub < 2; ++sub) {
+                float ay = omega * omega * (targetYaw - swayYaw_) - 2.0f * omega * swayYawVel_;
+                swayYawVel_ += ay * sdt;
+                swayYaw_ = clampf(swayYaw_ + swayYawVel_ * sdt, -1.25f, 1.25f);
+                float ap = omega * omega * (targetPitch - swayPitch_) - 2.0f * omega * swayPitchVel_;
+                swayPitchVel_ += ap * sdt;
+                swayPitch_ = clampf(swayPitch_ + swayPitchVel_ * sdt, -1.25f, 1.25f);
+            }
             camYawPrev_ = fp.camYaw;
             camPitchPrev_ = fp.camPitch;
             float wantVmAir = clampf(-viewer->vel.y * 0.0055f, -0.032f, 0.032f) + landDip_ * 0.28f;
@@ -4758,8 +4899,9 @@ void Renderer::render(const FrameParams& fp) {
         lowHpDesat_ += (wantDesat - lowHpDesat_) * (1.0f - std::exp(-dt * 6.0f));
         if (supAmt > 0.05f) postShock_ = std::max(postShock_, supAmt * 0.42f);
         Vec3 camR{cyR, 0.0f, -syR};
-        const float leanDrop = -0.045f * std::fabs(leanNow);
-        eye = pos + Vec3{0, eyeHeight_ + smoothStepY_ + landDip_ + bobY + leanDrop, 0} + camR * (bobX + 0.34f * leanNow);
+        const float leanDrop = -0.045f * std::fabs(leanNow) - 0.08f * slideBlend_;
+        eye = pos + Vec3{0, eyeHeight_ + smoothStepY_ + landDip_ + bobY * (1.0f - slideBlend_) + leanDrop, 0} +
+              camR * (bobX * (1.0f - slideBlend_) + 0.34f * leanNow);
         if (viewer->human) {
             yaw = fp.camYaw;
             pitch = fp.camPitch;
@@ -4875,7 +5017,7 @@ cameraReady:
     ctx_->ClearDepthStencilView(dsv_, D3D11_CLEAR_DEPTH, 1.0f, 0);
     ctx_->OMSetRenderTargets(1, &rtv, dsv_);
     ctx_->RSSetViewports(1, &vp);
-    if (s && shadowMapReady_) {
+    if (s && shadowMapReady_ && shadowQuality_ > 0) {
         ctx_->PSSetShaderResources(1, 1, &shadowSrv_);
         useShadowMap_ = true;
     }

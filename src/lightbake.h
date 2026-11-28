@@ -30,7 +30,7 @@ struct BakeSettings {
     float texelsPerMeter = 4.0f;
     int gatherRays = 160;  // first indirect pass (sky + first bounce)
     int bounceRays = 48;   // second bounce; 0 = single bounce
-    int sunSamples = 4;    // jittered sun rays per texel (soft, anti-aliased shadow edges)
+    int sunSamples = 8;    // jittered sun rays per texel (crisp, anti-aliased shadow penumbras)
     int probeRays = 24;    // per probe direction
     int threads = 0;       // 0 = all cores
 };

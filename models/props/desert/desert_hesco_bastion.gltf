@@ -1,0 +1,380 @@
+{
+ "asset": {
+  "generator": "Vectorpoint Blender Desert Kit",
+  "version": "2.0"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "name": "Scene",
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "mesh": 0,
+   "name": "desert_hesco_bastion"
+  }
+ ],
+ "materials": [
+  {
+   "doubleSided": true,
+   "name": "Mat_Hesco",
+   "normalTexture": {
+    "index": 0,
+    "scale": 0.8500000238418579
+   },
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 1
+    },
+    "metallicRoughnessTexture": {
+     "index": 2
+    }
+   }
+  },
+  {
+   "doubleSided": true,
+   "name": "Mat_Sandstone",
+   "normalTexture": {
+    "index": 3,
+    "scale": 0.8500000238418579
+   },
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 4
+    },
+    "metallicRoughnessTexture": {
+     "index": 5
+    }
+   }
+  },
+  {
+   "doubleSided": true,
+   "name": "Mat_Galv",
+   "normalTexture": {
+    "index": 6,
+    "scale": 0.8500000238418579
+   },
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 7
+    },
+    "metallicRoughnessTexture": {
+     "index": 8
+    }
+   }
+  }
+ ],
+ "meshes": [
+  {
+   "name": "body",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    },
+    {
+     "attributes": {
+      "POSITION": 4,
+      "NORMAL": 5,
+      "TEXCOORD_0": 6
+     },
+     "indices": 7,
+     "material": 1
+    },
+    {
+     "attributes": {
+      "POSITION": 8,
+      "NORMAL": 9,
+      "TEXCOORD_0": 10
+     },
+     "indices": 11,
+     "material": 2
+    }
+   ]
+  }
+ ],
+ "textures": [
+  {
+   "sampler": 0,
+   "source": 0
+  },
+  {
+   "sampler": 0,
+   "source": 1
+  },
+  {
+   "sampler": 0,
+   "source": 2
+  },
+  {
+   "sampler": 0,
+   "source": 3
+  },
+  {
+   "sampler": 0,
+   "source": 4
+  },
+  {
+   "sampler": 0,
+   "source": 5
+  },
+  {
+   "sampler": 0,
+   "source": 6
+  },
+  {
+   "sampler": 0,
+   "source": 7
+  },
+  {
+   "sampler": 0,
+   "source": 8
+  }
+ ],
+ "images": [
+  {
+   "mimeType": "image/png",
+   "name": "hesco_tan_normal.png",
+   "uri": "tex/hesco_tan_normal.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "hesco_tan_albedo.png",
+   "uri": "tex/hesco_tan_albedo.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "hesco_tan_orm.png",
+   "uri": "tex/hesco_tan_orm.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "sandstone_block_normal.png",
+   "uri": "tex/sandstone_block_normal.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "sandstone_block_albedo.png",
+   "uri": "tex/sandstone_block_albedo.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "sandstone_block_orm.png",
+   "uri": "tex/sandstone_block_orm.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "metal_galv_normal.png",
+   "uri": "tex/metal_galv_normal.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "metal_galv_albedo.png",
+   "uri": "tex/metal_galv_albedo.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "metal_galv_orm.png",
+   "uri": "tex/metal_galv_orm.png"
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 96,
+   "max": [
+    0.6600000262260437,
+    1.2899999618530273,
+    0.6600000262260437
+   ],
+   "min": [
+    -0.6600000262260437,
+    0.009999990463256836,
+    -0.6600000262260437
+   ],
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 96,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 96,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5123,
+   "count": 180,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 72,
+   "max": [
+    0.6399999856948853,
+    1.4200000762939453,
+    0.6399999856948853
+   ],
+   "min": [
+    -0.6399999856948853,
+    1.2400000095367432,
+    -0.6399999856948853
+   ],
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5126,
+   "count": 72,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5126,
+   "count": 72,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5123,
+   "count": 132,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 8,
+   "componentType": 5126,
+   "count": 192,
+   "max": [
+    0.6920000314712524,
+    1.340000033378601,
+    0.6920000314712524
+   ],
+   "min": [
+    -0.6920000314712524,
+    0,
+    -0.6920000314712524
+   ],
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 9,
+   "componentType": 5126,
+   "count": 192,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 10,
+   "componentType": 5126,
+   "count": 192,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 11,
+   "componentType": 5123,
+   "count": 336,
+   "type": "SCALAR"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteLength": 1152,
+   "byteOffset": 0,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 1152,
+   "byteOffset": 1152,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 768,
+   "byteOffset": 2304,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 360,
+   "byteOffset": 3072,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteLength": 864,
+   "byteOffset": 3432,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 864,
+   "byteOffset": 4296,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 576,
+   "byteOffset": 5160,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 264,
+   "byteOffset": 5736,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteLength": 2304,
+   "byteOffset": 6000,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 2304,
+   "byteOffset": 8304,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 1536,
+   "byteOffset": 10608,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 672,
+   "byteOffset": 12144,
+   "target": 34963
+  }
+ ],
+ "samplers": [
+  {
+   "magFilter": 9729,
+   "minFilter": 9987
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 12816,
+   "uri": "desert_hesco_bastion.bin"
+  }
+ ]
+}

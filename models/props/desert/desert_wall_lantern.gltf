@@ -1,0 +1,283 @@
+{
+ "asset": {
+  "generator": "Vectorpoint Blender Desert Kit",
+  "version": "2.0"
+ },
+ "extensionsUsed": [
+  "KHR_materials_emissive_strength"
+ ],
+ "scene": 0,
+ "scenes": [
+  {
+   "name": "Scene",
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "mesh": 0,
+   "name": "desert_wall_lantern"
+  }
+ ],
+ "materials": [
+  {
+   "doubleSided": true,
+   "name": "Mat_Dark",
+   "normalTexture": {
+    "index": 0,
+    "scale": 0.8500000238418579
+   },
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 1
+    },
+    "metallicRoughnessTexture": {
+     "index": 2
+    }
+   }
+  },
+  {
+   "doubleSided": true,
+   "emissiveFactor": [
+    1,
+    0.7200000286102295,
+    0.30000001192092896
+   ],
+   "extensions": {
+    "KHR_materials_emissive_strength": {
+     "emissiveStrength": 2.4000000953674316
+    }
+   },
+   "name": "Mat_Emission_Lantern",
+   "normalTexture": {
+    "index": 3,
+    "scale": 0.8500000238418579
+   },
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 4
+    },
+    "metallicRoughnessTexture": {
+     "index": 5
+    }
+   }
+  }
+ ],
+ "meshes": [
+  {
+   "name": "base",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    },
+    {
+     "attributes": {
+      "POSITION": 4,
+      "NORMAL": 5,
+      "TEXCOORD_0": 6
+     },
+     "indices": 7,
+     "material": 1
+    }
+   ]
+  }
+ ],
+ "textures": [
+  {
+   "sampler": 0,
+   "source": 0
+  },
+  {
+   "sampler": 0,
+   "source": 1
+  },
+  {
+   "sampler": 0,
+   "source": 2
+  },
+  {
+   "sampler": 0,
+   "source": 3
+  },
+  {
+   "sampler": 0,
+   "source": 4
+  },
+  {
+   "sampler": 0,
+   "source": 5
+  }
+ ],
+ "images": [
+  {
+   "mimeType": "image/png",
+   "name": "metal_dark_normal.png",
+   "uri": "tex/metal_dark_normal.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "metal_dark_albedo.png",
+   "uri": "tex/metal_dark_albedo.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "metal_dark_orm.png",
+   "uri": "tex/metal_dark_orm.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "lantern_glass_normal.png",
+   "uri": "tex/lantern_glass_normal.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "lantern_glass_albedo.png",
+   "uri": "tex/lantern_glass_albedo.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "lantern_glass_orm.png",
+   "uri": "tex/lantern_glass_orm.png"
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 264,
+   "max": [
+    0.23999999463558197,
+    3.6399998664855957,
+    0.41999998688697815
+   ],
+   "min": [
+    -0.23999999463558197,
+    0,
+    -0.42000001668930054
+   ],
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 264,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 264,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5123,
+   "count": 456,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 48,
+   "max": [
+    0.17000000178813934,
+    3.490000009536743,
+    0.3499999940395355
+   ],
+   "min": [
+    -0.17000000178813934,
+    3.18999981880188,
+    0.01000000536441803
+   ],
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5126,
+   "count": 48,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5126,
+   "count": 48,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5123,
+   "count": 84,
+   "type": "SCALAR"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteLength": 3168,
+   "byteOffset": 0,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 3168,
+   "byteOffset": 3168,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 2112,
+   "byteOffset": 6336,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 912,
+   "byteOffset": 8448,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteLength": 576,
+   "byteOffset": 9360,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 576,
+   "byteOffset": 9936,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 384,
+   "byteOffset": 10512,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 168,
+   "byteOffset": 10896,
+   "target": 34963
+  }
+ ],
+ "samplers": [
+  {
+   "magFilter": 9729,
+   "minFilter": 9987
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 11064,
+   "uri": "desert_wall_lantern.bin"
+  }
+ ]
+}

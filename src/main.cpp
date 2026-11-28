@@ -4,6 +4,7 @@
 #include "editor.h"
 #include "human.h"
 #include "level.h"
+#include "props.h"
 #include "skins.h"
 #include "renderer.h"
 #include "sim.h"
@@ -17,6 +18,7 @@
 #include <deque>
 #include <fstream>
 #include <memory>
+#include <sstream>
 #include <thread>
 
 using namespace us;
@@ -39,12 +41,14 @@ struct App {
     UiSettings settings;
     bool running = true;
     bool active = true;
+    bool isLoading = false; // true while loading a map/match (keeps WM_PAINT/window alive, drops gameplay clicks)
     bool captured = false;
     bool buyOpen = false;
     bool fullscreen = false;
     bool muted = false;
-    int settingsTab = 1;           // Settings panel tab: 0 Game & Audio, 1 Graphics, 2 Controls
-    bool menuSettingsOpen = false; // Main menu Settings overlay open
+    int settingsTab = 1;             // Settings panel tab: 0 Game & Audio, 1 Graphics, 2 Controls
+    bool menuSettingsOpen = false;   // Main menu Settings overlay open
+    bool menuMatchSetupOpen = false; // Main menu Match Setup flyout open
     int rebindAction = -1;         // Controls tab: BindAction index currently listening for a key/mouse press
     float keybindScroll = 0.0f;    // Controls tab: vertical scroll offset
     WINDOWPLACEMENT placement{sizeof(WINDOWPLACEMENT)};
@@ -145,12 +149,12 @@ App* gApp = nullptr;
 
 Player* localPlayer() { return gApp->game ? humanPlayer(*gApp->game) : nullptr; }
 
-std::string levelKey(const LevelEntry& e) { return e.path.empty() ? "builtin:de_dustyard" : e.path; }
+std::string levelKey(const LevelEntry& e) { return e.path.empty() ? "builtin:vp_dustyard" : e.path; }
 
 void refreshLevels() {
     App& a = *gApp;
     std::string keep = a.levels.empty() ? std::string() : levelKey(a.levels[std::clamp(a.settings.levelIndex, 0, int(a.levels.size()) - 1)]);
-    if (keep.empty()) keep = levelsDirectory() + "downtown.lvl"; // the default map (the first in the list when it is missing)
+    if (keep.empty()) keep = levelsDirectory() + "vp_downtown.lvl"; // the default map (the first in the list when it is missing)
     a.levels = listLevels();
     a.settings.levelIndex = 0;
     for (size_t i = 0; i < a.levels.size(); ++i)
@@ -164,27 +168,63 @@ const LevelEntry& selectedLevel() {
     return a.levels[a.settings.levelIndex];
 }
 
+// Pumps Windows messages and redraws the loading progress bar so heavy maps (e.g. imported VPK maps) never trigger
+// "Not Responding" while decoding textures, building navgrids, or baking lighting.
+static void pumpLoadingScreen(const char* mapTitle, float frac, const char* stage, bool force = false) {
+    App& a = *gApp;
+    static ULONGLONG lastDraw = 0;
+    static std::string lastStage;
+    const ULONGLONG now = GetTickCount64();
+    MSG msg;
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        if (msg.message == WM_QUIT) {
+            a.running = false;
+            break;
+        }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    const std::string st = stage ? stage : "";
+    if (!force && frac > 0.02f && frac < 0.99f && st == lastStage && (now - lastDraw) < 28) return;
+    lastDraw = now;
+    lastStage = st;
+    a.renderer.renderLoadingScreen(mapTitle, st.c_str(), frac);
+}
+
 // Loads, compiles and bakes a level into the runtime map. Fails (with the reason) when the file is missing
 // or the level is not playable yet.
 bool activateLevel(const LevelEntry& e, std::string* err) {
     App& a = *gApp;
     if (levelKey(e) == a.activeLevelKey) return true;
+    const bool prevLoading = a.isLoading;
+    a.isLoading = true;
+    const char* title = e.name.empty() ? "MAP" : e.name.c_str();
+    pumpLoadingScreen(title, 0.03f, "Loading level file...", true);
     GameMap m;
     if (e.path.empty()) {
         m = makeDustyardMap();
     } else {
         LevelData d;
-        if (!loadLevelFile(e.path, d, err)) return false;
+        if (!loadLevelFile(e.path, d, err)) {
+            a.isLoading = prevLoading;
+            return false;
+        }
         std::vector<std::string> issues = validateLevel(d);
         if (!issues.empty()) {
             if (err) *err = e.name + " " + issues[0];
+            a.isLoading = prevLoading;
             return false;
         }
+        pumpLoadingScreen(title, 0.08f, "Compiling map collision & spawns...", true);
         m = buildGameMap(d);
     }
+    pumpLoadingScreen(title, 0.14f, "Building navigation grid & bot map intelligence...", true);
     setActiveMap(std::move(m));
-    a.renderer.rebuildWorld(true);
+    a.renderer.rebuildWorld(true, false, [&](float f, const char* st) {
+        pumpLoadingScreen(title, 0.18f + 0.68f * clampf(f, 0.0f, 1.0f), st);
+    });
     a.activeLevelKey = levelKey(e);
+    a.isLoading = prevLoading;
     return true;
 }
 
@@ -586,6 +626,10 @@ void loadPrefs(UiSettings& s) {
                 if (getWeaponSpec(id).slot == WeaponSlot::Secondary && matchesGunName(id, value)) s.secondaryPick = id;
         } else if (key == "gun_position") {
             s.centredGun = value != "right";
+        } else if (key == "corner_slice") {
+            s.cornerSlice = value != "off";
+        } else if (key == "enemy_labels") {
+            s.enemyLabelMode = (value == "off" || value == "0") ? 0 : ((value == "always" || value == "2") ? 2 : 1);
         } else if (key == "gun_reflections") {
             s.gunReflections = value != "off";
         } else if (key == "render_scale") {
@@ -627,6 +671,40 @@ void loadPrefs(UiSettings& s) {
             s.objective = value == "bomb" ? 1 : (value == "points" ? 2 : 0);
         } else if (key == "team_size") {
             s.teamSize = std::clamp(std::atoi(value.c_str()), 1, VersusConfig::kMaxTeam);
+        } else if (key == "bot_skill") {
+            s.botSkill = std::clamp(std::atoi(value.c_str()), 0, 3);
+        } else if (key == "menu_hero_rear") {
+            const int v = std::atoi(value.c_str());
+            s.menuHeroRear = v >= 0 ? std::clamp(v, 0, std::max(0, totalOperatorCount() - 1)) : 0;
+        } else if (key == "menu_hero_front") {
+            const int v = std::atoi(value.c_str());
+            s.menuHeroFront = v >= 0 ? std::clamp(v, 0, std::max(0, totalOperatorCount() - 1)) : -1;
+        } else if (key == "menu_rear_weapon" || key == "menu_front_weapon") {
+            WeaponId& dst = (key == "menu_rear_weapon") ? s.menuRearWeapon : s.menuFrontWeapon;
+            if (value == "None" || value == "Unarmed") dst = WeaponId::None;
+            else if (value == "Knife" || value == getWeaponSpec(WeaponId::Knife).name) dst = WeaponId::Knife;
+            else {
+                for (WeaponId id : kArsenalGuns)
+                    if (matchesGunName(id, value)) dst = id;
+            }
+        } else if (key == "menu_rear_skin") {
+            s.menuRearSkin = std::clamp(std::atoi(value.c_str()), 0, 255);
+        } else if (key == "menu_front_skin") {
+            s.menuFrontSkin = std::clamp(std::atoi(value.c_str()), 0, 255);
+        } else if (key == "menu_rear_pose") {
+            s.menuRearPose = std::clamp(std::atoi(value.c_str()), 0, 3);
+        } else if (key == "menu_front_pose") {
+            s.menuFrontPose = std::clamp(std::atoi(value.c_str()), 0, 3);
+        } else if (key == "menu_rear_yaw") {
+            s.menuRearYaw = std::clamp(std::atoi(value.c_str()), -75, 75);
+        } else if (key == "menu_front_yaw") {
+            s.menuFrontYaw = std::clamp(std::atoi(value.c_str()), -75, 75);
+        } else if (key == "menu_bg_path") {
+            s.menuBgPath = value;
+        } else if (key == "menu_bg_blur") {
+            s.menuBgBlur = std::clamp(static_cast<float>(std::atof(value.c_str())), 0.0f, 1.0f);
+        } else if (key == "menu_bg_darkness") {
+            s.menuBgDarkness = std::clamp(static_cast<float>(std::atof(value.c_str())), 0.0f, 0.90f);
         } else if (key == "dot") {
             size_t bar = value.find('|');
             if (bar == std::string::npos) continue;
@@ -683,6 +761,8 @@ void savePrefs(const UiSettings& s) {
     f << "primary " << getWeaponSpec(s.primaryPick).name << "\n";
     f << "secondary " << getWeaponSpec(s.secondaryPick).name << "\n";
     f << "gun_position " << (s.centredGun ? "centre" : "right") << "\n";
+    f << "corner_slice " << (s.cornerSlice ? "on" : "off") << "\n";
+    f << "enemy_labels " << (s.enemyLabelMode == 0 ? "off" : (s.enemyLabelMode == 2 ? "always" : "aim")) << "\n";
     f << "gun_reflections " << (s.gunReflections ? "on" : "off") << "\n";
     f << "render_scale ";
     if (s.renderScale > 0) f << s.renderScale << "\n";
@@ -703,6 +783,20 @@ void savePrefs(const UiSettings& s) {
     }
     f << "objective " << (s.objective == 1 ? "bomb" : (s.objective == 2 ? "points" : "flag")) << "\n";
     f << "team_size " << s.teamSize << "\n";
+    f << "bot_skill " << std::clamp(s.botSkill, 0, 3) << "\n";
+    f << "menu_hero_rear " << s.menuHeroRear << "\n";
+    if (s.menuHeroFront >= 0) f << "menu_hero_front " << s.menuHeroFront << "\n";
+    f << "menu_rear_weapon " << (s.menuRearWeapon == WeaponId::None ? "None" : getWeaponSpec(s.menuRearWeapon).name) << "\n";
+    f << "menu_front_weapon " << (s.menuFrontWeapon == WeaponId::None ? "None" : getWeaponSpec(s.menuFrontWeapon).name) << "\n";
+    f << "menu_rear_skin " << std::max(0, s.menuRearSkin) << "\n";
+    f << "menu_front_skin " << std::max(0, s.menuFrontSkin) << "\n";
+    f << "menu_rear_pose " << std::clamp(s.menuRearPose, 0, 3) << "\n";
+    f << "menu_front_pose " << std::clamp(s.menuFrontPose, 0, 3) << "\n";
+    f << "menu_rear_yaw " << std::clamp(s.menuRearYaw, -75, 75) << "\n";
+    f << "menu_front_yaw " << std::clamp(s.menuFrontYaw, -75, 75) << "\n";
+    if (!s.menuBgPath.empty()) f << "menu_bg_path " << s.menuBgPath << "\n";
+    f << "menu_bg_blur " << s.menuBgBlur << "\n";
+    f << "menu_bg_darkness " << s.menuBgDarkness << "\n";
     f << "net_name " << s.netName << "\n";
     if (!s.netAddress.empty()) f << "net_address " << s.netAddress << "\n";
     for (const WeaponWrap& w : s.wraps)
@@ -754,6 +848,311 @@ static std::wstring choosePicture(HWND owner) {
     }
     dlg->Release();
     return out;
+}
+
+// Windows file picker for Source 2 VPK maps (*.vpk). Returns chosen path, or empty.
+static std::wstring chooseVpkFile(HWND owner) {
+    std::wstring out;
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    struct ComScope {
+        HRESULT hr;
+        ~ComScope() {
+            if (SUCCEEDED(hr)) CoUninitialize();
+        }
+    } scope{co};
+    IFileOpenDialog* dlg = nullptr;
+    if (FAILED(CoCreateInstance(__uuidof(FileOpenDialog), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))) || !dlg) return out;
+    const COMDLG_FILTERSPEC types[] = {{L"Source 2 VPK Maps (*.vpk)", L"*.vpk"}, {L"All files", L"*.*"}};
+    dlg->SetFileTypes(2, types);
+    dlg->SetTitle(L"Import Source 2 VPK Map");
+    if (SUCCEEDED(dlg->Show(owner))) {
+        IShellItem* item = nullptr;
+        if (SUCCEEDED(dlg->GetResult(&item)) && item) {
+            PWSTR p = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p)) && p) {
+                out = p;
+                CoTaskMemFree(p);
+            }
+            item->Release();
+        }
+    }
+    dlg->Release();
+    return out;
+}
+
+static std::string sanitizeVpkKey(const std::wstring& vpkPath) {
+    size_t slash = vpkPath.find_last_of(L"\\/");
+    std::wstring base = slash == std::wstring::npos ? vpkPath : vpkPath.substr(slash + 1);
+    size_t dot = base.find_last_of(L'.');
+    std::wstring stem = dot == std::wstring::npos ? base : base.substr(0, dot);
+    std::string key;
+    bool prevUnd = false;
+    for (wchar_t ch : stem) {
+        if ((ch >= L'a' && ch <= L'z') || (ch >= L'0' && ch <= L'9')) {
+            key.push_back(static_cast<char>(ch));
+            prevUnd = false;
+        } else if (ch >= L'A' && ch <= L'Z') {
+            key.push_back(static_cast<char>(ch - L'A' + L'a'));
+            prevUnd = false;
+        } else if (!key.empty() && !prevUnd) {
+            key.push_back('_');
+            prevUnd = true;
+        }
+    }
+    while (!key.empty() && key.back() == '_') key.pop_back();
+    return key.empty() ? "imported_vpk" : key;
+}
+
+static bool importVpkMap(App& a, std::wstring vpkPath, bool showUi) {
+    if (vpkPath.empty()) vpkPath = chooseVpkFile(a.hwnd);
+    if (vpkPath.empty()) return false;
+
+    const std::string key = sanitizeVpkKey(vpkPath);
+    // Resolve Vectorpoint root from levelsDirectory() (which ends with "\levels\").
+    std::string root = levelsDirectory();
+    if (root.size() >= 7) root = root.substr(0, root.size() - 7); // strip "levels\"
+    while (!root.empty() && (root.back() == '\\' || root.back() == '/')) root.pop_back();
+    std::wstring wroot(root.begin(), root.end());
+    std::wstring script = wroot + L"\\tools\\vpk_import.py";
+    std::wstring cmd = L"python \"" + script + L"\" \"" + vpkPath + L"\" --name \"" + std::wstring(key.begin(), key.end()) +
+                       L"\" --out-root \"" + wroot + L"\"";
+
+    SetWindowTextW(a.hwnd, L"Vectorpoint  \x2014  Importing VPK map...");
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
+    cmdBuf.push_back(L'\0');
+    const DWORD flags = showUi ? CREATE_NEW_CONSOLE : CREATE_NO_WINDOW;
+    const BOOL ok = CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, FALSE, flags, nullptr, wroot.c_str(), &si, &pi);
+    DWORD exitCode = 1;
+    if (ok) {
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        GetExitCodeProcess(pi.hProcess, &exitCode);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    SetWindowTextW(a.hwnd, L"Vectorpoint");
+
+    if (!ok || exitCode != 0) {
+        if (showUi) {
+            MessageBoxW(a.hwnd,
+                        L"Failed to import the selected VPK map.\n\nMake sure Python (with numpy & pillow) and tools\\vrf\\Source2Viewer-CLI.exe are available, and that the VPK contains a compiled Source 2 world (.vwrld_c).",
+                        L"VPK Import Failed", MB_OK | MB_ICONERROR);
+        }
+        return false;
+    }
+
+    refreshLevels();
+    for (size_t i = 0; i < a.levels.size(); ++i) {
+        if (_stricmp(a.levels[i].name.c_str(), key.c_str()) == 0) {
+            a.settings.levelIndex = static_cast<int>(i);
+            break;
+        }
+    }
+    savePrefs(a.settings);
+    if (a.mode == ScreenMode::Editor) enterEditor(selectedLevel());
+    return true;
+}
+
+// Windows file picker for custom 3D prop models (.glb/.gltf/.fbx/.obj/.blend/.stl/.ply).
+static std::wstring choose3dModelFile(HWND owner) {
+    std::wstring out;
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    struct ComScope {
+        HRESULT hr;
+        ~ComScope() {
+            if (SUCCEEDED(hr)) CoUninitialize();
+        }
+    } scope{co};
+    IFileOpenDialog* dlg = nullptr;
+    if (FAILED(CoCreateInstance(__uuidof(FileOpenDialog), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg))) || !dlg) return out;
+    const COMDLG_FILTERSPEC types[] = {
+        {L"3D Models (*.glb;*.gltf;*.fbx;*.obj;*.blend;*.stl;*.ply)", L"*.glb;*.gltf;*.fbx;*.obj;*.blend;*.stl;*.ply"},
+        {L"All files", L"*.*"},
+    };
+    dlg->SetFileTypes(2, types);
+    dlg->SetTitle(L"Import 3D Model into Vectorpoint Asset Library");
+    if (SUCCEEDED(dlg->Show(owner))) {
+        IShellItem* item = nullptr;
+        if (SUCCEEDED(dlg->GetResult(&item)) && item) {
+            PWSTR p = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p)) && p) {
+                out = p;
+                CoTaskMemFree(p);
+            }
+            item->Release();
+        }
+    }
+    dlg->Release();
+    return out;
+}
+
+static bool importCustom3dModel(App& a) {
+    std::wstring modelPath = choose3dModelFile(a.hwnd);
+    if (modelPath.empty()) return false;
+
+    std::string root = levelsDirectory();
+    if (root.size() >= 7) root = root.substr(0, root.size() - 7);
+    while (!root.empty() && (root.back() == '\\' || root.back() == '/')) root.pop_back();
+    std::wstring wroot(root.begin(), root.end());
+    std::wstring script = wroot + L"\\tools\\prop_import.py";
+    std::wstring cmd = L"python \"" + script + L"\" \"" + modelPath + L"\" --out-root \"" + wroot + L"\"";
+
+    a.isLoading = true;
+    pumpLoadingScreen("3D ASSET IMPORT", 0.18f, "Converting 3D model via Blender & auto-configuring PBR / collision...", true);
+
+    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+    HANDLE hRead = nullptr, hWrite = nullptr;
+    CreatePipe(&hRead, &hWrite, &sa, 0);
+    SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = hWrite;
+    si.hStdError = hWrite;
+    PROCESS_INFORMATION pi{};
+    std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
+    cmdBuf.push_back(L'\0');
+    const BOOL ok = CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, wroot.c_str(), &si, &pi);
+    CloseHandle(hWrite);
+
+    std::string output;
+    DWORD exitCode = 1;
+    if (ok) {
+        float pct = 0.22f;
+        while (WaitForSingleObject(pi.hProcess, 40) == WAIT_TIMEOUT) {
+            DWORD avail = 0;
+            if (PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+                char tmp[1024];
+                DWORD got = 0;
+                if (ReadFile(hRead, tmp, std::min<DWORD>(avail, sizeof(tmp) - 1), &got, nullptr) && got > 0)
+                    output.append(tmp, got);
+            }
+            pct = std::min(0.90f, pct + 0.015f);
+            pumpLoadingScreen("3D ASSET IMPORT", pct, "Auto-categorizing, building thumbnail & packing PBR textures...");
+        }
+        DWORD avail = 0;
+        while (PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+            char tmp[1024];
+            DWORD got = 0;
+            if (ReadFile(hRead, tmp, std::min<DWORD>(avail, sizeof(tmp) - 1), &got, nullptr) && got > 0)
+                output.append(tmp, got);
+        }
+        GetExitCodeProcess(pi.hProcess, &exitCode);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    CloseHandle(hRead);
+    a.isLoading = false;
+
+    if (!ok || exitCode != 0) {
+        MessageBoxW(a.hwnd, L"Could not import 3D model.\nMake sure Blender and Python (numpy + Pillow) are installed and the file contains valid 3D mesh geometry.",
+                    L"3D Model Import Failed", MB_OK | MB_ICONERROR);
+        return false;
+    }
+
+    // Parse RESULT_KEY & RESULT_CATEGORY from stdout
+    std::string newKey, newCat, newLabel;
+    std::istringstream iss(output);
+    std::string ln;
+    while (std::getline(iss, ln)) {
+        if (!ln.empty() && ln.back() == '\r') ln.pop_back();
+        if (ln.rfind("RESULT_KEY=", 0) == 0) newKey = ln.substr(11);
+        else if (ln.rfind("RESULT_CATEGORY=", 0) == 0) newCat = ln.substr(16);
+        else if (ln.rfind("RESULT_LABEL=", 0) == 0) newLabel = ln.substr(13);
+    }
+
+    reloadPropModels();
+    a.renderer.clearAssetThumbnails();
+    const int idx = propModelIndex(newKey);
+    if (idx >= 0) {
+        const auto cats = propModelCategories();
+        for (size_t ci = 0; ci < cats.size(); ++ci) {
+            if (cats[ci] == newCat) {
+                a.editor.setObjectCategory(static_cast<int>(ci));
+                break;
+            }
+        }
+        a.editor.setPropType(PropType::Model);
+        a.editor.setPropModel(idx);
+        a.editor.flash("Imported '" + (newLabel.empty() ? newKey : newLabel) + "' -> " + newCat);
+    }
+    return true;
+}
+
+static std::string summarizeBotBrain(const std::string& mapName) {
+    if (mapName.empty()) return "";
+    std::ifstream f(mapIntelPath(mapName));
+    if (!f) return "Not yet trained \xE2\x80\x94 click TRAIN BOTS to teach lanes, cover & killzones";
+    std::string line;
+    uint32_t matches = 0, samples = 0;
+    int hotspots = 0, danger = 0, stuck = 0;
+    while (std::getline(f, line)) {
+        if (line.rfind("stats ", 0) == 0) {
+            std::istringstream ss(line.substr(6));
+            ss >> matches >> samples;
+        } else if (line.rfind("hot ", 0) == 0) ++hotspots;
+        else if (line.rfind("dt ", 0) == 0 || line.rfind("dc ", 0) == 0) ++danger;
+        else if (line.rfind("st ", 0) == 0) ++stuck;
+    }
+    char buf[160];
+    std::snprintf(buf, sizeof(buf), "Trained: %u run%s \xC2\xB7 %d hotspots \xC2\xB7 %d danger",
+                  matches, matches == 1 ? "" : "s", hotspots, danger);
+    return buf;
+}
+
+static void trainBotsInteractive(App& a, int rounds) {
+    const LevelEntry entry = selectedLevel();
+    const std::string title = entry.name.empty() ? "MAP" : entry.name;
+    const bool prevLoading = a.isLoading;
+    a.isLoading = true;
+    pumpLoadingScreen(title.c_str(), 0.04f, "Loading map & navigation grid for bot training...", true);
+
+    GameMap trainMap;
+    if (entry.path.empty()) {
+        trainMap = makeDustyardMap();
+    } else {
+        LevelData lf;
+        std::string err;
+        if (!loadLevelFile(entry.path, lf, &err)) {
+            a.isLoading = prevLoading;
+            return;
+        }
+        trainMap = buildGameMap(lf);
+    }
+    setActiveMap(std::move(trainMap));
+    const int nRounds = std::clamp(rounds, 1, 16);
+    int totalKills = 0;
+    for (int r = 0; r < nRounds && a.running; ++r) {
+        const Objective obj = (r % 2 == 0) ? Objective::Bomb : Objective::Points;
+        GameState s = createVersusMatch(obj, 5, GetTickCount() + static_cast<uint32_t>(r * 137));
+        s.autopilotHuman = true;
+        s.botSkill = a.settings.botSkill;
+        s.phase = Phase::Live;
+        s.phaseTime = 60.0f;
+        const int maxTicks = 64 * 40;
+        for (int t = 0; t < maxTicks && s.phase != Phase::MatchOver && a.running; ++t) {
+            tickMatch(s, kTickDt, PlayerInput{});
+            s.events.clear();
+            if (s.phase == Phase::Freeze) s.phaseTime = std::min(s.phaseTime, 0.05f);
+            if (s.phase == Phase::Post) break;
+            if ((t & 255) == 0) {
+                float frac = 0.08f + 0.86f * (static_cast<float>(r) + static_cast<float>(t) / maxTicks) / nRounds;
+                char msg[128];
+                std::snprintf(msg, sizeof(msg), "Training bots on %s (Round %d / %d \xC2\xB7 %d kills learned)...",
+                              title.c_str(), r + 1, nRounds, totalKills);
+                pumpLoadingScreen(title.c_str(), frac, msg);
+            }
+        }
+        for (const Player& p : s.players) totalKills += p.kills;
+    }
+    saveActiveMapIntel(true);
+    char doneMsg[128];
+    std::snprintf(doneMsg, sizeof(doneMsg), "Saved learned tactics (%d kills across %d rounds)!", totalKills, nRounds);
+    pumpLoadingScreen(title.c_str(), 1.0f, doneMsg, true);
+    a.isLoading = prevLoading;
 }
 
 void setGunFinish(WeaponId w, int skin) {
@@ -905,6 +1304,8 @@ static void enterMatch(App& a);
 
 void startMatch() {
     App& a = *gApp;
+    const std::string mapTitle = selectedLevel().name.empty() ? "MAP" : selectedLevel().name;
+    a.isLoading = true;
     if (a.activeLevelKey.empty()) {
         std::string err;
         if (!activateLevel(selectedLevel(), &err)) {
@@ -914,6 +1315,7 @@ void startMatch() {
             }
         }
     }
+    pumpLoadingScreen(mapTitle.c_str(), 0.88f, "Spawning teams & loading loadouts...", true);
     // Soldiers against soldiers; the dev demos (and --classic) play classic bomb rounds.
     const bool classic = a.classic || a.ragdollDemo || a.fxDemo || a.motionDemo || a.hitDemo;
     a.game = std::make_unique<GameState>(
@@ -921,6 +1323,8 @@ void startMatch() {
                 : createVersusMatch(devObjective(a.settings.objective), devTeamSize(a.settings.teamSize), GetTickCount(), a.settings.chosenTeam));
     a.game->autopilotHuman = a.autopilot;
     a.game->enemyHoldFire = a.testPlay;
+    a.game->botSkill = std::clamp(a.settings.botSkill, 0, 3);
+    if (a.testPlay) enablePracticeMode(*a.game);
     if (a.ragdollDemo || a.fxDemo || a.viewMode || a.motionDemo || a.hitDemo) {
         a.game->pauseBots = true;
         a.game->phase = Phase::Live;
@@ -956,10 +1360,14 @@ void startMatch() {
 
 // Everything a new match needs, however it was created: who wears what, first-person arms, the camera.
 static void enterMatch(App& a) {
+    const std::string title = getGameMap().name.empty() ? "MAP" : getGameMap().name;
+    if (a.isLoading) pumpLoadingScreen(title.c_str(), 0.93f, "Loading operators & weapons...", true);
     assignMatchCharacters(a);
     applySkins(a);
     // First-person arms: gloved hands in the side's camo sleeves (built after the operators, which free humans).
     for (Team side : {Team::T, Team::CT}) a.renderer.setViewArms(side, a.renderer.models().addViewArms(side));
+    if (a.isLoading) pumpLoadingScreen(title.c_str(), 1.0f, "Deploying...", true);
+    a.isLoading = false;
     a.mode = ScreenMode::Playing;
     a.buyOpen = false;
     a.buyQueue.clear();
@@ -1268,6 +1676,7 @@ void handleUi(const UiAction& act) {
         if (a.levels.empty()) refreshLevels();
         int n = static_cast<int>(a.levels.size());
         a.settings.levelIndex = (a.settings.levelIndex + (act.type == UiAction::LevelNext ? 1 : -1) + n) % n;
+        savePrefs(a.settings);
         break;
     }
     case UiAction::OpenEditor: enterEditor(selectedLevel()); break;
@@ -1288,6 +1697,21 @@ void handleUi(const UiAction& act) {
         a.opChoice.save(OperatorChoice::defaultPath());
         break;
     case UiAction::OpView: a.opScreen.zoomTarget = act.param ? 1.0f : 0.0f; break;
+    case UiAction::OpModCycle: {
+        const ModSlot ms = static_cast<ModSlot>(act.param / 2);
+        const int dir = (act.param % 2) ? 1 : -1;
+        cycleModOption(a.opChoice.modularFor(a.opScreen.side), ms, dir);
+        a.opChoice.save(OperatorChoice::defaultPath());
+        break;
+    }
+    case UiAction::OpModRandom:
+        randomizeModLoadout(a.opChoice.modularFor(a.opScreen.side), static_cast<uint32_t>(GetTickCount()) ^ 0x5A3C19F1u);
+        a.opChoice.save(OperatorChoice::defaultPath());
+        break;
+    case UiAction::OpModReset:
+        a.opChoice.modularFor(a.opScreen.side) = ModularLoadout::defaultFor(a.opScreen.side);
+        a.opChoice.save(OperatorChoice::defaultPath());
+        break;
     case UiAction::OpPreview:
     case UiAction::OpPanel: break; // drags are handled in wndProc; panel backgrounds swallow clicks
     case UiAction::OpDone: leaveOperators(); break;
@@ -1393,6 +1817,7 @@ void handleUi(const UiAction& act) {
         startMatch();
         break;
     case UiAction::ReturnToMenu:
+        if (a.game && getGameMap().intel.samplesLearned > 0) saveActiveMapIntel(false);
         a.rebindAction = -1;
         if (a.net.role() != NetRole::None) a.net.leave();
         a.net.detachMatch();
@@ -1405,6 +1830,7 @@ void handleUi(const UiAction& act) {
             a.editor.worldDirty = true;
         } else {
             a.mode = ScreenMode::MainMenu;
+            a.menuMatchSetupOpen = false;
             refreshLevels();
         }
         break;
@@ -1419,8 +1845,16 @@ void handleUi(const UiAction& act) {
         a.settings.graphicsPreset = -1;
         savePrefs(a.settings);
         break;
+    case UiAction::ToggleMatchSetup:
+        a.menuMatchSetupOpen = !a.menuMatchSetupOpen;
+        if (a.menuMatchSetupOpen) a.menuSettingsOpen = false;
+        break;
+    case UiAction::ImportVpk:
+        importVpkMap(a, L"", true);
+        break;
     case UiAction::OpenSettings:
         a.menuSettingsOpen = true;
+        a.menuMatchSetupOpen = false;
         a.settingsTab = 1;
         a.rebindAction = -1;
         break;
@@ -1430,8 +1864,125 @@ void handleUi(const UiAction& act) {
         savePrefs(a.settings);
         break;
     case UiAction::SettingsTab:
-        a.settingsTab = std::clamp(act.param, 0, 2);
+        a.settingsTab = std::clamp(act.param, 0, 3);
         a.rebindAction = -1;
+        break;
+    case UiAction::CycleBotSkill:
+        a.settings.botSkill = (a.settings.botSkill + 1) % 4;
+        if (a.game) a.game->botSkill = a.settings.botSkill;
+        savePrefs(a.settings);
+        break;
+    case UiAction::TrainBotsOnMap:
+        trainBotsInteractive(a, 6);
+        break;
+    case UiAction::MenuHeroRear:
+    case UiAction::MenuHeroFront: {
+        const int total = totalOperatorCount();
+        if (total > 0) {
+            const bool isFront = act.type == UiAction::MenuHeroFront;
+            int& cur = isFront ? a.settings.menuHeroFront : a.settings.menuHeroRear;
+            Team s = Team::T;
+            int idx = 0;
+            resolveMenuOperator(cur, isFront, s, idx);
+            int g = (s == Team::T) ? idx : (operatorCount(Team::T) + idx);
+            g = (g + (act.param >= 0 ? 1 : -1) + total) % total;
+            cur = g;
+            a.menuLoadWait = 2;
+            savePrefs(a.settings);
+        }
+        break;
+    }
+    case UiAction::MenuRearWeapon:
+    case UiAction::MenuFrontWeapon: {
+        WeaponId& w = (act.type == UiAction::MenuRearWeapon) ? a.settings.menuRearWeapon : a.settings.menuFrontWeapon;
+        std::vector<WeaponId> list;
+        for (WeaponId id : kArsenalGuns) list.push_back(id);
+        list.push_back(WeaponId::Knife);
+        list.push_back(WeaponId::None);
+        int pos = 0;
+        for (size_t i = 0; i < list.size(); ++i)
+            if (list[i] == w) { pos = static_cast<int>(i); break; }
+        pos = (pos + (act.param >= 0 ? 1 : -1) + static_cast<int>(list.size())) % static_cast<int>(list.size());
+        w = list[pos];
+        savePrefs(a.settings);
+        break;
+    }
+    case UiAction::MenuRearSkin:
+    case UiAction::MenuFrontSkin: {
+        int& sk = (act.type == UiAction::MenuRearSkin) ? a.settings.menuRearSkin : a.settings.menuFrontSkin;
+        std::vector<int> choices;
+        for (int i = 0; i < static_cast<int>(std::size(kWeaponSkins)); ++i) choices.push_back(i);
+        for (size_t i = 0; i < a.settings.wraps.size(); ++i) choices.push_back(kWrapSkinBase + static_cast<int>(i));
+        int pos = 0;
+        for (size_t i = 0; i < choices.size(); ++i)
+            if (choices[i] == sk) { pos = static_cast<int>(i); break; }
+        pos = (pos + (act.param >= 0 ? 1 : -1) + static_cast<int>(choices.size())) % static_cast<int>(choices.size());
+        sk = choices[pos];
+        savePrefs(a.settings);
+        break;
+    }
+    case UiAction::MenuRearPose:
+        a.settings.menuRearPose = std::clamp(act.param, 0, 3);
+        savePrefs(a.settings);
+        break;
+    case UiAction::MenuFrontPose:
+        a.settings.menuFrontPose = std::clamp(act.param, 0, 3);
+        savePrefs(a.settings);
+        break;
+    case UiAction::MenuRearYaw:
+        a.settings.menuRearYaw = std::clamp(a.settings.menuRearYaw + act.param, -75, 75);
+        savePrefs(a.settings);
+        break;
+    case UiAction::MenuFrontYaw:
+        a.settings.menuFrontYaw = std::clamp(a.settings.menuFrontYaw + act.param, -75, 75);
+        savePrefs(a.settings);
+        break;
+    case UiAction::MenuBgPick: {
+        std::wstring pic = choosePicture(a.hwnd);
+        if (!pic.empty()) {
+            // Copy into textures\menu_bg_custom.<ext> or store direct UTF-8 path cleanly
+            std::string utf8;
+            int n = WideCharToMultiByte(CP_UTF8, 0, pic.c_str(), -1, nullptr, 0, nullptr, nullptr);
+            if (n > 1) {
+                utf8.resize(n - 1);
+                WideCharToMultiByte(CP_UTF8, 0, pic.c_str(), -1, utf8.data(), n, nullptr, nullptr);
+                a.settings.menuBgPath = utf8;
+                savePrefs(a.settings);
+            }
+        }
+        break;
+    }
+    case UiAction::MenuBgReset:
+        a.settings.menuBgPath.clear();
+        savePrefs(a.settings);
+        break;
+    case UiAction::MenuBgBlur:
+        a.settings.menuBgBlur = std::clamp(a.settings.menuBgBlur + (act.param >= 0 ? 0.10f : -0.10f), 0.0f, 1.0f);
+        savePrefs(a.settings);
+        break;
+    case UiAction::MenuBgDark:
+        a.settings.menuBgDarkness = std::clamp(a.settings.menuBgDarkness + (act.param >= 0 ? 0.08f : -0.08f), 0.0f, 0.90f);
+        savePrefs(a.settings);
+        break;
+    case UiAction::MenuDesignReset:
+        a.settings.menuHeroRear = 0;
+        a.settings.menuHeroFront = operatorCount(Team::T);
+        a.settings.menuRearWeapon = WeaponId::M4A4;
+        a.settings.menuFrontWeapon = WeaponId::M4A1S;
+        a.settings.menuRearSkin = 0;
+        a.settings.menuFrontSkin = 0;
+        a.settings.menuRearPose = 0;
+        a.settings.menuFrontPose = 1;
+        a.settings.menuRearYaw = 0;
+        a.settings.menuFrontYaw = 0;
+        a.settings.menuBgPath.clear();
+        a.settings.menuBgBlur = 0.0f;
+        a.settings.menuBgDarkness = 0.35f;
+        a.menuLoadWait = 2;
+        savePrefs(a.settings);
+        break;
+    case UiAction::EdImportModel:
+        importCustom3dModel(a);
         break;
     case UiAction::StartRebind:
         a.rebindAction = (act.param >= 0 && act.param < kBindCount) ? act.param : -1;
@@ -1519,6 +2070,14 @@ void handleUi(const UiAction& act) {
         break;
     case UiAction::ToggleGunPosition:
         a.settings.centredGun = !a.settings.centredGun;
+        savePrefs(a.settings);
+        break;
+    case UiAction::ToggleCornerSlice:
+        a.settings.cornerSlice = !a.settings.cornerSlice;
+        savePrefs(a.settings);
+        break;
+    case UiAction::CycleEnemyLabels:
+        a.settings.enemyLabelMode = (a.settings.enemyLabelMode + 1) % 3;
         savePrefs(a.settings);
         break;
     case UiAction::ToggleGunReflections:
@@ -1717,6 +2276,8 @@ void onKeyPress(int vk) {
             a.menuSettingsOpen = false;
             a.rebindAction = -1;
             savePrefs(a.settings);
+        } else if (a.mode == ScreenMode::MainMenu && a.menuMatchSetupOpen) {
+            a.menuMatchSetupOpen = false;
         } else if (a.mode == ScreenMode::Playing) {
             if (a.buyOpen) a.buyOpen = false;
             else if (a.game && a.game->phase != Phase::MatchOver) a.mode = ScreenMode::Paused;
@@ -1794,6 +2355,7 @@ PlayerInput buildInput() {
         float leanL = (held(BindAction::LeanLeft) || holdQLean) ? 1.0f : 0.0f;
         float leanR = (held(BindAction::LeanRight) || holdELean) ? 1.0f : 0.0f;
         in.lean = leanR - leanL;
+        in.cornerSlice = a.settings.cornerSlice;
         bool alive = me && me->alive;
         if (a.captured && alive) {
             in.fire = held(BindAction::Fire) || edge(BindAction::Fire);
@@ -2214,6 +2776,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         break;
     case WM_LBUTTONDOWN:
     case WM_RBUTTONDOWN: {
+        if (a->isLoading) return 0;
         bool left = msg == WM_LBUTTONDOWN;
         if (a->mode == ScreenMode::Loadout) {
             float x = float(GET_X_LPARAM(lp)), y = float(GET_Y_LPARAM(lp));
@@ -2480,9 +3043,71 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int show) {
     if (args.find(L"--ct") != std::wstring::npos) app.settings.chosenTeam = Team::CT;
     if (args.find(L"--no-ssao") != std::wstring::npos) app.settings.ssao = false;
     if (args.find(L"--mute") != std::wstring::npos) app.muted = true;
-    if (args.find(L"--write-downtown") != std::wstring::npos) { // dev: (re)writes levels\downtown.lvl from makeDowntownLevel
+    if (args.find(L"--write-downtown") != std::wstring::npos) { // dev: (re)writes levels\vp_downtown.lvl from makeDowntownLevel
         std::string err;
-        return saveLevelFile(levelPathForName("downtown"), makeDowntownLevel(), &err) ? 0 : 1;
+        return saveLevelFile(levelPathForName("vp_downtown"), makeDowntownLevel(), &err) ? 0 : 1;
+    }
+    if (size_t tm = args.find(L"--train-map "); tm != std::wstring::npos) {
+        // Headless bot training pass: load imported/custom map, run fast AI rounds so bots learn topology,
+        // killzones, hotspots, and snag/stuck spots, and persist levels\cache\<map>.botbrain.
+        auto writeOut = [](const std::string& msg) {
+            OutputDebugStringA(msg.c_str());
+            HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+            if (h && h != INVALID_HANDLE_VALUE) {
+                DWORD written = 0;
+                WriteFile(h, msg.c_str(), static_cast<DWORD>(msg.size()), &written, nullptr);
+            }
+        };
+        std::wstring wname = args.substr(tm + 12);
+        while (!wname.empty() && (wname.front() == L' ' || wname.front() == L'"')) wname.erase(wname.begin());
+        size_t endPos = wname.find_first_of(L" \"");
+        if (endPos != std::wstring::npos) wname = wname.substr(0, endPos);
+        std::string mapName;
+        for (wchar_t c : wname) mapName += static_cast<char>(c);
+        int rounds = 4;
+        if (size_t tr = args.find(L"--train-rounds "); tr != std::wstring::npos) {
+            rounds = std::clamp(_wtoi(args.c_str() + tr + 15), 1, 20);
+        }
+        LevelData lf;
+        std::string err;
+        std::string path = levelPathForName(mapName);
+        if (!loadLevelFile(path, lf, &err)) {
+            writeOut("[train-map] ERROR: could not load " + path + ": " + err + "\n");
+            return 1;
+        }
+        setActiveMap(buildGameMap(lf));
+        int totalKills = 0;
+        for (int r = 0; r < rounds; ++r) {
+            const Objective obj = (r % 2 == 0) ? Objective::Bomb : Objective::Points;
+            GameState s = createVersusMatch(obj, 5, 9001u + static_cast<uint32_t>(r * 137));
+            s.autopilotHuman = true;
+            s.phase = Phase::Live;
+            s.phaseTime = 60.0f;
+            const int maxTicks = 64 * 45;
+            for (int t = 0; t < maxTicks && s.phase != Phase::MatchOver; ++t) {
+                tickMatch(s, kTickDt, PlayerInput{});
+                s.events.clear();
+                if (s.phase == Phase::Freeze) s.phaseTime = std::min(s.phaseTime, 0.05f);
+                if (s.phase == Phase::Post) break;
+            }
+            for (const Player& p : s.players) totalKills += p.kills;
+        }
+        saveActiveMapIntel(true);
+        const GameMap& gm = getGameMap();
+        const MapIntel& in = gm.intel;
+        int stuckCells = 0, dangerCells = 0;
+        for (float v : in.stuck)
+            if (v >= 0.05f) ++stuckCells;
+        for (size_t i = 0; i < in.dangerT.size(); ++i)
+            if (in.dangerT[i] >= 0.05f || (i < in.dangerCT.size() && in.dangerCT[i] >= 0.05f)) ++dangerCells;
+        char summary[512];
+        std::snprintf(summary, sizeof(summary),
+                      "[train-map] Learned %s: %d rounds, %d kills | holdA=%zu holdB=%zu chokes=%zu flanks=%zu hotspots=%zu danger=%d stuck=%d -> %s\n",
+                      gm.name.c_str(), rounds, totalKills, in.holdSite[0].size(), in.holdSite[1].size(),
+                      in.chokes.size(), in.flankWaypoints.size(), in.hotspots.size(), dangerCells, stuckCells,
+                      mapIntelPath(gm.name).c_str());
+        writeOut(summary);
+        return 0;
     }
 
     WNDCLASSEXW wc{sizeof(wc)};
@@ -2592,6 +3217,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int show) {
         }
     }
     if (args.find(L"--creator") != std::wstring::npos) enterCharacters();   // the hidden character editor
+    if (size_t st = args.find(L"--settings-tab="); st != std::wstring::npos) {
+        app.menuSettingsOpen = true;
+        app.settingsTab = std::clamp(_wtoi(args.c_str() + st + 15), 0, 3);
+    }
     if (audioThread.joinable()) audioThread.join();
     ShowWindow(app.hwnd, show);
     UpdateWindow(app.hwnd);
@@ -2617,6 +3246,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int show) {
     }
     if (args.find(L"--editor") != std::wstring::npos) {
         enterEditor(selectedLevel());
+        if (args.find(L"--editor-assets") != std::wstring::npos) {
+            app.editor.setTool(EdTool::Prop);
+            app.editor.setPropType(PropType::Model);
+            const auto cats = propModelCategories();
+            for (size_t ci = 0; ci < cats.size(); ++ci)
+                if (cats[ci] == "Desert") app.editor.setObjectCategory(static_cast<int>(ci));
+        }
         if (args.find(L"--baked") != std::wstring::npos) app.editor.toggleLightingPreview(); // open with baked lighting on
         // --edcam x,y,z,yawDeg,pitchDeg (dev aid): where the editor camera starts.
         if (size_t ec = args.find(L"--edcam "); ec != std::wstring::npos) {
@@ -2738,8 +3374,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int show) {
         }
         netFrame(app);
         if (app.mode == ScreenMode::MainMenu || app.mode == ScreenMode::Multiplayer) {
-            // The menu's stage: the player's Team A and Team B human operators facing off.
-            const std::pair<Team, int> hero[2] = {{Team::T, app.opChoice.forSide(Team::T)}, {Team::CT, app.opChoice.forSide(Team::CT)}};
+            // The menu's stage: strictly driven by Menu Design settings (never changes when choosing a playable operator).
+            Team s0 = Team::T, s1 = Team::CT;
+            int i0 = 0, i1 = 0;
+            resolveMenuOperator(app.settings.menuHeroRear, false, s0, i0);
+            resolveMenuOperator(app.settings.menuHeroFront, true, s1, i1);
+            const std::pair<Team, int> hero[2] = {{s0, i0}, {s1, i1}};
             bool waiting = false;
             for (const auto& [side, index] : hero) waiting |= app.opScreen.slot[sideIndex(side)][index] == OperatorScreen::kNotLoaded;
             if (waiting && app.menuLoadWait++ >= 2) {
@@ -2819,6 +3459,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int show) {
         fp.editor = app.mode == ScreenMode::Editor ? &app.editor : nullptr;
         fp.creator = app.mode == ScreenMode::Characters ? &app.creator : nullptr;
         fp.operators = app.mode == ScreenMode::Operators ? &app.opScreen : nullptr;
+        fp.modLoadout[0] = &app.opChoice.modular[0];
+        fp.modLoadout[1] = &app.opChoice.modular[1];
         if (app.mode == ScreenMode::Loadout) {
             if (app.loadoutAuto) app.loadoutYaw = kPi * 0.5f + 0.45f * std::sin(wallTime * 0.55f);
             fp.loadoutView = static_cast<int>(app.loadoutView);
@@ -2837,14 +3479,28 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int show) {
         fp.netClient = app.net.role() == NetRole::Client;
         fp.settingsTab = app.settingsTab;
         fp.menuSettingsOpen = app.menuSettingsOpen;
+        fp.menuMatchSetupOpen = app.menuMatchSetupOpen;
         fp.rebindAction = app.rebindAction;
         fp.keybindScroll = app.keybindScroll;
-        fp.levelName = app.levels.empty() ? std::string("backrooms") : selectedLevel().name;
+        fp.levelName = app.levels.empty() ? std::string("vp_backrooms") : selectedLevel().name;
+        {
+            static std::string sBrainMap, sBrainTxt;
+            static ULONGLONG sBrainAt = 0;
+            const ULONGLONG nowMs = GetTickCount64();
+            if (fp.levelName != sBrainMap || (nowMs - sBrainAt) > 1500) {
+                sBrainMap = fp.levelName;
+                sBrainTxt = summarizeBotBrain(fp.levelName);
+                sBrainAt = nowMs;
+            }
+            fp.botBrainSummary = sBrainTxt;
+        }
         if (app.mode == ScreenMode::MainMenu || app.mode == ScreenMode::Multiplayer)
             for (int i = 0; i < 2; ++i) {
-                const Team side = i == 0 ? Team::T : Team::CT;
-                const int pick = app.opChoice.forSide(side);
+                Team side = i == 0 ? Team::T : Team::CT;
+                int pick = 0;
+                resolveMenuOperator(i == 0 ? app.settings.menuHeroRear : app.settings.menuHeroFront, i == 1, side, pick);
                 fp.menuHero[i] = app.opScreen.slot[sideIndex(side)][pick];
+                fp.menuHeroTeam[i] = side;
                 fp.menuHeroName[i] = operatorDef(side, pick).name;
             }
         LARGE_INTEGER r0, r1;
@@ -2858,6 +3514,27 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int show) {
                 shotRequested = true;
             } else if (shotRequested) {
                 app.running = false; // the frame was captured during the render just done
+            }
+        } else {
+            // Laptop / thermal-friendly frame pacing: cap to 60 FPS on Low graphics or in menus
+            // so the GPU never sits pegged at 100% utilization and stutters from thermal throttling.
+#pragma warning(suppress : 4996)
+            static const bool kNoCap = std::getenv("US_NOVSYNC") != nullptr;
+            const bool cap60 = !kNoCap && (app.settings.graphicsPreset == 0 || app.mode != ScreenMode::Playing);
+            if (cap60) {
+                constexpr double kTargetSec = 1.0 / 60.0;
+                LARGE_INTEGER fEnd;
+                QueryPerformanceCounter(&fEnd);
+                double elapsed = double(fEnd.QuadPart - now.QuadPart) / double(freq.QuadPart);
+                if (elapsed < kTargetSec) {
+                    const double remMs = (kTargetSec - elapsed) * 1000.0;
+                    if (remMs > 1.5) Sleep(static_cast<DWORD>(remMs - 1.0));
+                    while (true) {
+                        QueryPerformanceCounter(&fEnd);
+                        if (double(fEnd.QuadPart - now.QuadPart) / double(freq.QuadPart) >= kTargetSec) break;
+                        SwitchToThread();
+                    }
+                }
             }
         }
     }

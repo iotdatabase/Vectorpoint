@@ -1331,7 +1331,7 @@ static void testEditorPlacesAndUndoes() {
 static void testDevTestroomPlaysToTheEnd() {
     LevelData L;
     std::string err;
-    bool ok = loadLevelFile(levelsDirectory() + "dev_testroom.lvl", L, &err);
+    bool ok = loadLevelFile(levelsDirectory() + "vp_testroom.lvl", L, &err);
     CHECK(ok);
     if (!ok) {
         std::printf("    %s\n", err.c_str());
@@ -1507,13 +1507,13 @@ static void testNewMapTowns() {
 static void testBackroomsPlaysToTheEnd() {
     bool dust = false, backrooms = false;
     for (const LevelEntry& e : listLevels()) {
-        dust |= e.name.find("dust") != std::string::npos || e.path.empty();
-        backrooms |= e.name == "backrooms";
+        dust |= e.name == "vp_dustyard" || e.path.empty();
+        backrooms |= e.name == "vp_backrooms";
     }
     CHECK(!dust && backrooms);
     LevelData L;
     std::string err;
-    bool ok = loadLevelFile(levelsDirectory() + "backrooms.lvl", L, &err);
+    bool ok = loadLevelFile(levelsDirectory() + "vp_backrooms.lvl", L, &err);
     CHECK(ok);
     if (!ok) {
         std::printf("    %s\n", err.c_str());
@@ -2028,7 +2028,7 @@ static void testStrikeMode() {
     // stations down, and the match ends with a result.
     LevelData L;
     std::string err;
-    if (!loadLevelFile(levelsDirectory() + "backrooms.lvl", L, &err)) {
+    if (!loadLevelFile(levelsDirectory() + "vp_backrooms.lvl", L, &err)) {
         CHECK(false);
         return;
     }
@@ -2321,7 +2321,7 @@ static void testVersusMatches() {
         float seconds = 0.0f;
         int matches = 0;
     } balance[2][3];
-    for (const char* level : {"downtown", "backrooms"}) {
+    for (const char* level : {"vp_downtown", "vp_backrooms"}) {
         LevelData L;
         std::string err;
         const bool ok = loadLevelFile(levelsDirectory() + level + ".lvl", L, &err);
@@ -2428,7 +2428,7 @@ static void testVersusMatches() {
     std::printf("    versus totals: T %d wins, CT %d wins, %d flag captures, %d bombs planted, %d defused\n", wins[0], wins[1], captures, plants, defuses);
     for (int l = 0; l < 2; ++l)
         for (int o = 0; o < 3; ++o) {
-            static const char* kLevels[2] = {"downtown", "backrooms"};
+            static const char* kLevels[2] = {"vp_downtown", "vp_backrooms"};
             static const char* kObj[3] = {"flag", "bomb", "points"};
             const Balance& b = balance[l][o];
             std::printf("    balance %-9s %-6s: began-T %d, began-CT %d, draws %d, avg %.0fs", kLevels[l], kObj[o], b.startedT, b.startedCT, b.draws,
@@ -2759,7 +2759,7 @@ static void testNetMatch() {
 static void testDowntown() {
     LevelData L;
     std::string err;
-    const bool ok = loadLevelFile(levelsDirectory() + "downtown.lvl", L, &err);
+    const bool ok = loadLevelFile(levelsDirectory() + "vp_downtown.lvl", L, &err);
     CHECK(ok);
     if (!ok) {
         std::printf("    %s\n", err.c_str());
@@ -2768,7 +2768,7 @@ static void testDowntown() {
     const std::vector<std::string> issues = validateLevel(L);
     for (const std::string& s : issues) std::printf("    downtown: %s\n", s.c_str());
     CHECK(issues.empty());
-    CHECK(L.name == "downtown" && L.model.empty() && L.stationSpots.size() == 12 && L.hasFlag && L.hasExtract);
+    CHECK(L.name == "vp_downtown" && L.model.empty() && L.stationSpots.size() == 12 && L.hasFlag && L.hasExtract);
     CHECK(L.spawnsT.size() >= 5 && L.spawnsCT.size() >= 5 && L.hasSite[0] && L.hasSite[1] && L.callouts.size() >= 10);
     {   // what the town is made of
         int doors = 0, lamps = 0, cars = 0, buildings = 0, trains = 0;
@@ -2933,7 +2933,7 @@ static void testLightBake() {
 static void testDevTestroomBakes() {
     LevelData L;
     std::string err;
-    CHECK(loadLevelFile(levelsDirectory() + "dev_testroom.lvl", L, &err));
+    CHECK(loadLevelFile(levelsDirectory() + "vp_testroom.lvl", L, &err));
     GameMap m = buildGameMap(L);
     BakeSettings bs;
     LightBake b = bakeLighting(m, bs);
@@ -4781,14 +4781,24 @@ static void testCustomRifle() {
 }
 
 static void testOperators() {
-    // Only human soldiers are in the roster (no humanoid robots): 6 on Team A (Strike Company & Recon) and 5 on Team B
-    // (Special Actions Group & Mountain Detachment), all distinct and rigged on disk.
+    // Only human soldiers are in the roster (no humanoid robots or removed Rifleman): 7 on Team A (including Stormtrooper & Nomad)
+    // and 6 on Team B (including Specter Customize Character), all distinct and rigged on disk.
     std::vector<std::string> files = operatorFiles();
-    CHECK(operatorCount(Team::T) == 6 && operatorCount(Team::CT) == 5);
+    CHECK(operatorCount(Team::T) == 7 && operatorCount(Team::CT) == 6);
+    const int trooperIdx = findOperator(Team::T, "stormtrooper");
+    CHECK(trooperIdx >= 0 && std::strcmp(operatorDef(Team::T, trooperIdx).name, "Stormtrooper") == 0);
+    CHECK(findOperator(Team::T, "rifleman") == -1 && findOperator(Team::CT, "rifleman") == -1);
     for (const char* robot : {"robot", "robot2", "robot3", "robot4"})
         CHECK(findOperator(Team::CT, robot) == -1 && findOperator(Team::T, robot) == -1);
     CHECK(OperatorChoice{}.forSide(Team::CT) == 0);
     CHECK(findOperator(Team::CT, "nightops") == 0 && findOperator(Team::CT, "arctic") >= 0);
+    const int nomadIdx = findOperator(Team::T, "elite_a");
+    const int specterIdx = findOperator(Team::CT, "elite_b");
+    CHECK(nomadIdx >= 0 && operatorDef(Team::T, nomadIdx).modular);
+    CHECK(specterIdx >= 0 && operatorDef(Team::CT, specterIdx).modular);
+    CHECK(std::strcmp(operatorDef(Team::T, nomadIdx).faction, "CUSTOMIZE CHARACTER") == 0);
+    CHECK(std::strcmp(operatorDef(Team::CT, specterIdx).faction, "CUSTOMIZE CHARACTER") == 0);
+    CHECK(!operatorDef(Team::T, 0).modular && !operatorDef(Team::CT, 0).modular);
     CHECK(files.size() == static_cast<size_t>(operatorCount(Team::T) + operatorCount(Team::CT)));
     std::vector<std::string> names;
     bool complete = true, grouped = true, keys = true;
@@ -4846,7 +4856,7 @@ static void testOperators() {
                 rigged);
     CHECK(found == static_cast<int>(files.size()));
     CHECK(rigged == static_cast<int>(files.size()));
-    // All roster operators are human soldiers wearing the gloved first-person view arms.
+    // Standard roster operators use shared gloved view arms; Modular Elite operators carry their own rigged human arms + camos.
     {
         std::ifstream df(dir + operatorDef(Team::T, 0).file);
         std::string dt((std::istreambuf_iterator<char>(df)), std::istreambuf_iterator<char>());
@@ -4854,18 +4864,63 @@ static void testOperators() {
         std::ifstream cf(dir + operatorDef(Team::CT, 0).file);
         std::string ct((std::istreambuf_iterator<char>(cf)), std::istreambuf_iterator<char>());
         CHECK(!ct.empty() && ct.find("viewArms") == std::string::npos);
+        for (const char* modFile : {operatorDef(Team::T, nomadIdx).file, operatorDef(Team::CT, specterIdx).file}) {
+            std::ifstream mf(dir + modFile);
+            std::string mt((std::istreambuf_iterator<char>(mf)), std::istreambuf_iterator<char>());
+            CHECK(!mt.empty());
+            CHECK(mt.find("\"viewArms\": \"human\"") != std::string::npos);
+            CHECK(mt.find("\"modular\": true") != std::string::npos);
+            CHECK(mt.find("\"camos\"") != std::string::npos);
+            CHECK(mt.find("\"arm_lower_L_TWIST\"") != std::string::npos && mt.find("\"arm_lower_R_TWIST\"") != std::string::npos);
+        }
+        // Stormtrooper operator carries full 60-bone rig + own armored first-person view arms.
+        {
+            std::ifstream af(dir + operatorDef(Team::T, trooperIdx).file);
+            std::string at((std::istreambuf_iterator<char>(af)), std::istreambuf_iterator<char>());
+            CHECK(!at.empty());
+            CHECK(at.find("\"viewArms\": \"human\"") != std::string::npos);
+            CHECK(at.find("\"stormtrooper_thirdperson\"") != std::string::npos);
+            CHECK(at.find("\"arm_lower_L_TWIST\"") != std::string::npos && at.find("\"arm_lower_R_TWIST\"") != std::string::npos);
+            CHECK(at.find("\"finger_thumb_2_R\"") != std::string::npos && at.find("\"finger_index_2_L\"") != std::string::npos);
+        }
     }
 
-    // The pick per side is saved by model name and read back, and out-of-range picks are clamped.
+    // Modular loadout cycling, randomization, and operators.txt round-trip persistence.
+    {
+        for (int s = 0; s < kModSlotCount; ++s) {
+            CHECK(modSlotLabel(static_cast<ModSlot>(s)) != nullptr);
+            CHECK(modOptionCount(static_cast<ModSlot>(s)) >= 2);
+            CHECK(modOptionName(static_cast<ModSlot>(s), 0) != nullptr);
+        }
+        ModularLoadout ml = ModularLoadout::defaultFor(Team::T);
+        const int origCamo = ml.slot[0];
+        cycleModOption(ml, ModSlot::Camo, +1);
+        CHECK(ml.slot[0] == (origCamo + 1) % modOptionCount(ModSlot::Camo));
+        cycleModOption(ml, ModSlot::Camo, -1);
+        CHECK(ml.slot[0] == origCamo);
+        randomizeModLoadout(ml, 0x12345678u);
+        for (int s = 0; s < kModSlotCount; ++s)
+            CHECK(ml.slot[s] >= 0 && ml.slot[s] < modOptionCount(static_cast<ModSlot>(s)));
+    }
+
+    // The pick per side (plus modular gear) is saved by model name and read back, and out-of-range picks are clamped.
     OperatorChoice c;
     c.set(Team::T, 3);
     c.set(Team::CT, 420);
+    c.modular[0] = ModularLoadout::defaultFor(Team::T);
+    c.modular[0].slot[static_cast<int>(ModSlot::Camo)] = 6;
+    c.modular[0].slot[static_cast<int>(ModSlot::Nvg)] = 3;
+    c.modular[1] = ModularLoadout::defaultFor(Team::CT);
+    c.modular[1].slot[static_cast<int>(ModSlot::Backpack)] = 2;
     CHECK(c.forSide(Team::T) == 3 && c.forSide(Team::CT) == operatorCount(Team::CT) - 1);
     const std::string path = "operators_test.txt";
     CHECK(c.save(path));
     OperatorChoice back;
     CHECK(back.load(path));
     CHECK(back.forSide(Team::T) == 3 && back.forSide(Team::CT) == operatorCount(Team::CT) - 1);
+    CHECK(back.modular[0].slot[static_cast<int>(ModSlot::Camo)] == 6);
+    CHECK(back.modular[0].slot[static_cast<int>(ModSlot::Nvg)] == 3);
+    CHECK(back.modular[1].slot[static_cast<int>(ModSlot::Backpack)] == 2);
     // Older files named removed robot models or saved an index: the side's first human soldier stands in.
     {
         FILE* f = nullptr;
@@ -5897,7 +5952,7 @@ static void testMovementProneAndSniper() {
         for (const MapSound& ms : dtGen.sounds) CHECK(ms.kind != AmbientKind::Traffic);
         LevelData dtDisk;
         std::string err;
-        CHECK(loadLevelFile("levels/downtown.lvl", dtDisk, &err));
+        CHECK(loadLevelFile("levels/vp_downtown.lvl", dtDisk, &err));
         for (const MapSound& ms : dtDisk.sounds) CHECK(ms.kind != AmbientKind::Traffic);
     }
 
@@ -6275,6 +6330,961 @@ static void testCtfAndBombGameplayE2E() {
     }
 }
 
+static void testSection1MovementPhysics() {
+    const float dt = 1.0f / 64.0f;
+    setActiveMap(makeDustyardMap());
+
+    // 1. Counter-strafing stops significantly faster than releasing keys.
+    {
+        auto measureStopTicks = [&](bool counterStrafe) {
+            GameState s = liveMatch(Team::CT);
+            enableFreeArsenal(s);
+            Player& p = human(s);
+            p.pos = {36.0f, 0.0f, 30.0f};
+            p.yaw = 0.0f;
+            PlayerInput in = idle(p);
+            in.strafe = 1.0f;
+            for (int i = 0; i < 35; ++i) tickMatch(s, dt, in);
+            CHECK(p.speed > 5.0f);
+            in.strafe = counterStrafe ? -1.0f : 0.0f;
+            int ticks = 0;
+            for (; ticks < 40; ++ticks) {
+                tickMatch(s, dt, in);
+                if (p.vel.x <= 0.2f) break;
+            }
+            return ticks;
+        };
+        int coastTicks = measureStopTicks(false);
+        int counterTicks = measureStopTicks(true);
+        std::printf("    counter-strafe stop: %d ticks vs coast %d ticks\n", counterTicks, coastTicks);
+        CHECK(counterTicks > 0 && counterTicks < coastTicks - 4);
+        CHECK(counterTicks <= 10);
+    }
+
+    // 2. Anti-crouch-spam fatigue slows repeated rapid crouch taps and recovers.
+    {
+        GameState s = liveMatch(Team::CT);
+        Player& p = human(s);
+        p.pos = {36.0f, 0.0f, 30.0f};
+        PlayerInput in = idle(p);
+        for (int tap = 0; tap < 5; ++tap) {
+            in.crouch = true;
+            for (int i = 0; i < 5; ++i) tickMatch(s, dt, in);
+            in.crouch = false;
+            for (int i = 0; i < 3; ++i) tickMatch(s, dt, in);
+        }
+        CHECK(p.duckSpeed < 0.70f);
+        // Pause standing: crouch speed recovers back to 1.0.
+        in.crouch = false;
+        for (int i = 0; i < 64; ++i) tickMatch(s, dt, in);
+        CHECK(p.duckSpeed > 0.98f);
+    }
+
+    // 3. Jump buffer pressed just before landing executes jump on touchdown.
+    {
+        GameState s = liveMatch(Team::CT);
+        Player& p = human(s);
+        p.pos = {36.0f, 0.25f, 30.0f};
+        p.vel = {0.0f, -6.0f, 0.0f};
+        p.grounded = false;
+        p.jumpLatch = false;
+        PlayerInput in = idle(p);
+        in.jump = true;
+        tickMatch(s, dt, in);
+        CHECK(p.jumpBuffer > 0.0f);
+        in.jump = false;
+        bool jumped = false;
+        for (int i = 0; i < 8; ++i) {
+            tickMatch(s, dt, in);
+            if (!p.grounded && p.vel.y > 4.0f) {
+                jumped = true;
+                break;
+            }
+        }
+        CHECK(jumped);
+    }
+
+    // 4. Stair step-up engages stepSmooth and decays smoothly back to 0.
+    {
+        LevelData L;
+        L.width = L.depth = 20.0f;
+        L.spawnsT.push_back({2.0f, 0.0f, 2.0f, 0.0f});
+        L.spawnsCT.push_back({18.0f, 0.0f, 18.0f, 0.0f});
+        Brush st;
+        st.type = BrushType::Stairs;
+        st.mn = {5, 0, 5};
+        st.mx = {7, 2, 9};
+        st.dir = RiseDir::PosZ;
+        L.brushes.push_back(st);
+        setActiveMap(buildGameMap(L));
+        GameState s = liveMatch(Team::CT);
+        Player& p = human(s);
+        p.pos = {6.0f, 0.0f, 4.6f};
+        p.yaw = 0.0f;
+        PlayerInput in = idle(p);
+        in.forward = 1.0f;
+        bool sawSmooth = false;
+        for (int i = 0; i < 50; ++i) {
+            tickMatch(s, dt, in);
+            if (p.stepSmooth < -0.04f) sawSmooth = true;
+        }
+        CHECK(sawSmooth);
+        in.forward = 0.0f;
+        for (int i = 0; i < 40; ++i) tickMatch(s, dt, in);
+        CHECK(std::fabs(p.stepSmooth) < 0.005f);
+        setActiveMap(makeDustyardMap());
+    }
+
+    // 5. Damage tagging scales with damage and immediately damps planar speed.
+    {
+        GameState s = liveMatch(Team::CT);
+        Player& me = human(s);
+        Player& e = firstEnemy(s);
+        parkEveryoneElse(s, me.id, e.id);
+        me.pos = {36.0f, 0.0f, 30.0f};
+        me.yaw = 0.0f;
+        me.primary = WeaponId::M4A4;
+        me.primaryMag = 30;
+        me.activeSlot = WeaponSlot::Primary;
+        e.pos = {36.0f, 0.0f, 37.0f};
+        e.vel = {5.5f, 0.0f, 0.0f};
+        e.grounded = true;
+        e.armor = 0.0f;
+        PlayerInput in = idle(me);
+        in.pitch = pitchTo(me, e, 1.30f);
+        in.fire = true;
+        tickMatch(s, dt, in);
+        CHECK(e.tagTimer >= 0.35f && e.tagStrength >= 0.45f);
+        CHECK(std::fabs(e.vel.x) < 5.0f);
+    }
+}
+
+static void testSection2ShootingPhysics() {
+    const float dt = 1.0f / 64.0f;
+    setActiveMap(makeDustyardMap());
+
+    // 1. Distinct per-weapon deterministic spray patterns (AK vs M4 vs SG553 vs MP7).
+    {
+        float akVsM4 = 0.0f, sgVsM4 = 0.0f;
+        float akEarlyYaw = 0.0f, m4EarlyYaw = 0.0f;
+        for (int i = 0; i < 30; ++i) {
+            RecoilOffset ak = getWeaponRecoilStep(WeaponId::Ak47, i);
+            RecoilOffset m4 = getWeaponRecoilStep(WeaponId::M4A4, i);
+            RecoilOffset sg = getWeaponRecoilStep(WeaponId::Sg553, i);
+            CHECK(ak.pitch == getWeaponRecoilStep(WeaponId::Ak47, i).pitch);
+            akVsM4 += std::fabs(ak.yaw - m4.yaw);
+            sgVsM4 += std::fabs(sg.yaw - m4.yaw);
+            if (i >= 5 && i <= 8) {
+                akEarlyYaw += ak.yaw;
+                m4EarlyYaw += m4.yaw;
+            }
+        }
+        CHECK(akVsM4 > 0.15f && sgVsM4 > 0.04f);
+        CHECK(akEarlyYaw < -0.01f && m4EarlyYaw > 0.01f); // AK sweeps left while M4 sweeps right
+        CHECK(getWeaponRecoveryTime(WeaponId::Ak47, true) < getWeaponRecoveryTime(WeaponId::Ak47, false));
+        CHECK(getWeaponRecoveryTime(WeaponId::Deagle, false) > getWeaponRecoveryTime(WeaponId::UspS, false));
+    }
+
+    // 2. Continuous firing inaccuracy blooms per shot and recovers faster when crouched than standing.
+    {
+        auto fireAndRecover = [&](bool crouched) {
+            GameState s = liveMatch(Team::CT);
+            Player& p = human(s);
+            p.pos = {36.0f, 0.0f, 30.0f};
+            p.primary = WeaponId::Ak47;
+            p.primaryMag = 30;
+            p.activeSlot = WeaponSlot::Primary;
+            PlayerInput in = idle(p);
+            in.crouch = crouched;
+            if (crouched) {
+                for (int i = 0; i < 16; ++i) tickMatch(s, dt, in);
+                CHECK(p.crouch);
+            }
+            p.fireInaccuracy = 0.020f;
+            for (int i = 0; i < 16; ++i) tickMatch(s, dt, in); // 0.25 s recovery
+            return p.fireInaccuracy;
+        };
+        float standLeft = fireAndRecover(false);
+        float crouchLeft = fireAndRecover(true);
+        std::printf("    fireInaccuracy after 0.25s: stand %.4f, crouch %.4f\n", standLeft, crouchLeft);
+        CHECK(standLeft < 0.020f && crouchLeft < standLeft * 0.88f);
+    }
+
+    // 3. Landing from a jump spikes landInaccuracy and decays smoothly.
+    {
+        GameState s = liveMatch(Team::CT);
+        Player& p = human(s);
+        p.pos = {36.0f, 0.0f, 30.0f};
+        p.primary = WeaponId::M4A4;
+        p.activeSlot = WeaponSlot::Primary;
+        float baseSpread = computeWeaponSpread(p);
+        PlayerInput in = idle(p);
+        in.jump = true;
+        tickMatch(s, dt, in);
+        in.jump = false;
+        for (int i = 0; i < 120 && !p.grounded; ++i) tickMatch(s, dt, in);
+        CHECK(p.grounded && p.landInaccuracy > 0.015f);
+        float landSpread = computeWeaponSpread(p);
+        CHECK(landSpread > baseSpread + 0.014f);
+        for (int i = 0; i < 32; ++i) tickMatch(s, dt, in); // 0.5 s settle
+        CHECK(p.landInaccuracy < 0.002f);
+    }
+
+    // 4. Shotgun pellets form a stratified center + balanced ring pattern across quadrants.
+    {
+        GameState s = liveMatch(Team::CT);
+        Player& p = human(s);
+        parkEveryoneElse(s, p.id, -1);
+        p.pos = {36.0f, 0.0f, 20.0f};
+        p.yaw = 0.0f;
+        p.pitch = 0.0f;
+        p.primary = WeaponId::Nova;
+        p.primaryMag = 8;
+        p.activeSlot = WeaponSlot::Primary;
+        PlayerInput in = idle(p);
+        in.fire = true;
+        s.events.clear();
+        tickMatch(s, dt, in);
+        int qMask = 0;
+        int impacts = 0;
+        Vec3 eye = playerEyePos(p);
+        for (const SimEvent& ev : s.events) {
+            if (ev.kind != SimEventKind::BulletImpact) continue;
+            ++impacts;
+            float dx = ev.dir.x;
+            float dy = ev.dir.y;
+            int q = (dx >= 0.0f ? 1 : 0) | (dy >= 0.0f ? 2 : 0);
+            qMask |= (1 << q);
+        }
+        CHECK(impacts >= 9);
+        CHECK(qMask == 0xF); // pellets spread across all 4 quadrants around the aim line
+        (void)eye;
+    }
+}
+
+static void testSection3VolumetricSmoke() {
+    const float dt = 1.0f / 64.0f;
+
+    // 1. Flood-fill conforms to geometry: stops at solid walls (no bleed-through into adjacent room).
+    {
+        LevelData L;
+        L.width = 24.0f;
+        L.depth = 24.0f;
+        L.spawnsT.push_back({4.0f, 0.0f, 4.0f, 0.0f});
+        L.spawnsCT.push_back({20.0f, 0.0f, 20.0f, 0.0f});
+        // Solid dividing wall at x = 12.0 spanning the full map
+        Brush wall;
+        wall.type = BrushType::Box;
+        wall.kind = BoxKind::Wall;
+        wall.mat = SurfaceMat::Concrete;
+        wall.mn = {11.8f, 0.0f, 0.0f};
+        wall.mx = {12.2f, 4.5f, 24.0f};
+        L.brushes.push_back(wall);
+        GameMap map = buildGameMap(L);
+
+        SmokeCloud sc;
+        sc.center = {10.5f, 0.8f, 12.0f}; // 1.3m from wall on left side
+        sc.radius = 3.8f;
+        sc.ttl = 15.0f;
+        sc.maxTtl = 18.0f; // age = 3s (fully bloomed)
+        buildSmokeVolume(map, sc);
+        CHECK(sc.built && sc.voxels.size() >= 20);
+
+        bool leakedThroughWall = false;
+        for (const SmokeVoxel& v : sc.voxels) {
+            if (v.pos.x >= 11.8f) leakedThroughWall = true;
+        }
+        CHECK(!leakedThroughWall);
+
+        // Sight line on left side through smoke is blocked; sight line on right side of wall is NOT blocked.
+        std::vector<SmokeCloud> list{sc};
+        CHECK(sightBlockedBySmoke({10.5f, 1.4f, 6.0f}, {10.5f, 1.4f, 18.0f}, list));
+        CHECK(!sightBlockedBySmoke({13.0f, 1.4f, 6.0f}, {13.0f, 1.4f, 18.0f}, list));
+    }
+
+    // 2. Bullets carve temporary tunnels and HE blasts temporarily disperse volumetric smoke, then refill over time.
+    {
+        setActiveMap(makeDustyardMap());
+        GameState s = liveMatch(Team::CT);
+        Player& p = human(s);
+        parkEveryoneElse(s, p.id, -1);
+
+        SmokeCloud sc;
+        sc.center = {36.0f, 0.6f, 35.0f};
+        sc.radius = 3.8f;
+        sc.ttl = 15.0f;
+        sc.maxTtl = 18.0f;
+        buildSmokeVolume(getGameMap(), sc);
+        s.smokes.push_back(std::move(sc));
+        CHECK(sightBlockedBySmoke({36.0f, 1.4f, 28.0f}, {36.0f, 1.4f, 42.0f}, s.smokes));
+
+        // Fire a few sniper/rifle rounds through the smoke center -> drops voxel density along ray.
+        float avgBefore = 0.0f;
+        for (const SmokeVoxel& v : s.smokes[0].voxels) avgBefore += v.density;
+        carveSmokeRay(s.smokes, {36.0f, 1.4f, 28.0f}, {36.0f, 1.4f, 42.0f}, 0.95f);
+        float avgAfterBullet = 0.0f;
+        for (const SmokeVoxel& v : s.smokes[0].voxels) avgAfterBullet += v.density;
+        CHECK(avgAfterBullet < avgBefore - 2.0f);
+
+        // HE grenade blast clears a wide sightline straight through the smoke!
+        disperseSmokeBlast(s.smokes, {36.0f, 1.2f, 35.0f}, 4.5f);
+        CHECK(!sightBlockedBySmoke({36.0f, 1.4f, 28.0f}, {36.0f, 1.4f, 42.0f}, s.smokes));
+
+        // After ~2.5 seconds of simulation ticks, the smoke billows back in and blocks sight again.
+        PlayerInput in = idle(p);
+        for (int i = 0; i < 160; ++i) tickMatch(s, dt, in);
+        CHECK(!s.smokes.empty());
+        CHECK(sightBlockedBySmoke({36.0f, 1.4f, 28.0f}, {36.0f, 1.4f, 42.0f}, s.smokes));
+    }
+}
+
+static void testSection4PracticeBotsAndServer() {
+    const float dt = 1.0f / 64.0f;
+    setActiveMap(makeDustyardMap());
+
+    // 1. Practice mode: infinite ammo & grenades, grenade trajectory prediction, rethrow, and bot placement.
+    {
+        GameState s = createVersusMatch(Objective::Points, 2, 777u, Team::CT);
+        enableFreeArsenal(s);
+        enablePracticeMode(s);
+        s.phase = Phase::Live;
+        s.phaseTime = 600.0f;
+        s.pauseBots = true;
+        Player& me = human(s);
+        me.pos = {36.0f, 0.0f, 30.0f};
+        me.yaw = 0.0f;
+        me.pitch = 0.15f;
+        me.activeSlot = WeaponSlot::Grenade;
+        me.grenades = {WeaponId::SmokeGrenade};
+        me.activeGrenadeIdx = 0;
+
+        std::vector<Vec3> arc = predictGrenadeTrajectory(getGameMap(), me, false);
+        CHECK(arc.size() >= 10);
+
+        // Throw smoke grenade: replenished automatically and recorded for rethrow!
+        PlayerInput in = idle(me);
+        in.pitch = 0.15f;
+        in.fire = true;
+        tickMatch(s, dt, in);
+        in.fire = false;
+        CHECK(s.grenades.size() == 1);
+        CHECK(me.grenades.size() == 1 && me.grenades[0] == WeaponId::SmokeGrenade);
+        CHECK(s.practice.hasLastThrow && s.practice.lastThrowType == WeaponId::SmokeGrenade);
+
+        // Let thrown grenade land & pop, verify it matches predicted landing spot closely.
+        for (int i = 0; i < 120 && s.smokes.empty(); ++i) tickMatch(s, dt, in);
+        CHECK(!s.smokes.empty());
+        CHECK(distXZ(s.smokes[0].center, arc.back()) < 1.5f);
+
+        // Rethrow replays the exact recorded grenade even from a new position.
+        me.pos = {30.0f, 0.0f, 22.0f};
+        CHECK(rethrowLastGrenade(s, me));
+        CHECK(s.grenades.size() == 1);
+        CHECK(length(s.grenades.back().pos - s.practice.lastThrowPos) < 0.01f);
+
+        // Place practice bot at crosshair aim point.
+        me.pos = {36.0f, 0.0f, 30.0f};
+        me.yaw = 0.0f;
+        me.pitch = -0.08f;
+        CHECK(placePracticeBot(s, me));
+        bool foundPlaced = false;
+        for (const Player& q : s.players) {
+            if (!q.human && q.team != me.team && q.alive && distXZ(q.pos, me.pos) < 26.0f && q.pos.z > me.pos.z + 2.0f) {
+                foundPlaced = true;
+            }
+        }
+        CHECK(foundPlaced);
+
+        // Infinite reserve ammo during firing in practice mode.
+        me.activeSlot = WeaponSlot::Primary;
+        me.shootCooldown = 0.0f;
+        me.fireLatch = false;
+        me.primaryMag = 30;
+        me.primaryReserve = 5;
+        in.fire = true;
+        tickMatch(s, dt, in);
+        CHECK(me.primaryReserve == getWeaponSpec(me.primary).reserveMax);
+    }
+
+    // 2. Dedicated headless server mode + sub-tick lag compensation + NetStats telemetry over UDP.
+    {
+        double now = 500.0;
+        std::string err;
+        NetSession server, c1, c2;
+        CHECK(server.hostDedicated(0, true, &err));
+        CHECK(server.isDedicated() && server.lobby().players.empty());
+        const std::string addr = "127.0.0.1:" + std::to_string(server.port());
+        CHECK(c1.join(addr, server.code(), "Alpha", true, &err));
+        CHECK(c2.join(addr, server.code(), "Bravo", true, &err));
+        for (int i = 0; i < 128 && (c1.status() != NetStatus::Lobby || c2.status() != NetStatus::Lobby); ++i)
+            netPump({&server, &c1, &c2}, now, 1);
+        CHECK(server.lobby().players.size() == 2);
+
+        server.setMatchOptions(Objective::Points, 2, "test", 1u);
+        server.setConditions({2.0f, 30.0f, 12.0f});
+        c1.setConditions({2.0f, 30.0f, 12.0f});
+        c2.setConditions({2.0f, 30.0f, 12.0f});
+        CHECK(server.startMatch(999u));
+        CHECK(server.takeMatchStart());
+        for (int i = 0; i < 256 && !(c1.status() == NetStatus::Match && c2.status() == NetStatus::Match); ++i)
+            netPump({&server, &c1, &c2}, now, 1);
+        CHECK(c1.takeMatchStart() && c2.takeMatchStart());
+
+        GameState hs = server.buildMatch();
+        GameState s1 = c1.buildMatch();
+        GameState s2 = c2.buildMatch();
+        hs.phase = Phase::Live;
+        hs.phaseTime = VersusConfig::kMatchTime;
+        CHECK(hs.localId == -1); // headless dedicated server has no local player slot
+        CHECK(s1.localId > 0 && s2.localId > 0 && s1.localId != s2.localId);
+        enableFreeArsenal(hs);
+
+        for (int t = 0; t < 160; ++t) {
+            now += dt;
+            PlayerInput in1, in2;
+            if (const Player* p1 = findPlayer(s1, s1.localId)) in1 = idle(*p1);
+            if (const Player* p2 = findPlayer(s2, s2.localId)) in2 = idle(*p2);
+            in1.forward = 1.0f;
+            server.hostTick(hs, PlayerInput{}, dt, now);
+            c1.clientTick(s1, in1, dt, now);
+            c2.clientTick(s2, in2, dt, now);
+        }
+
+        const NetStats srvStats = server.stats();
+        const NetStats c1Stats = c1.stats();
+        std::printf("    dedicated server: rtt %dms, jitter %.1fms; client1: interp %.1fms, loss %.1f%%\n",
+                    srvStats.rttMs, srvStats.jitterMs, c1Stats.interpDelayMs, c1Stats.lossPct);
+        CHECK(srvStats.dedicated && srvStats.tickRateHz == 64);
+        CHECK(c1Stats.interpDelayMs >= 75.0f && c1Stats.interpDelayMs <= 160.0f);
+        CHECK(hs.hitHistory.size() == 48);
+        // Verify client 1 moved on the dedicated server.
+        const Player* srvP1 = findPlayer(hs, s1.localId);
+        const Player* cliP1 = findPlayer(s1, s1.localId);
+        CHECK(srvP1 != nullptr && cliP1 != nullptr);
+        if (srvP1 && cliP1) CHECK(distXZ(srvP1->pos, cliP1->pos) < 1.2f);
+    }
+}
+
+static void testSection6MapGraphics() {
+    // 1. Upgraded BakeSettings (8-sample sun penumbras + bilateral edge-preserving GI filter):
+    //    crisp shadows, zero light leak in sealed rooms, bright outdoor bounce, finite texels, cache round-trip.
+    BakeSettings bs;
+    CHECK(bs.sunSamples >= 8);
+    GameMap dark = bakeTestMap(false);
+    LightBake b = bakeLighting(dark, bs);
+    CHECK(b.baked && b.atlasW >= 64 && b.atlasH >= 64);
+    bool finite = true;
+    for (float v : b.texels)
+        if (!std::isfinite(v) || v < 0.0f) finite = false;
+    CHECK(finite);
+
+    Vec3 openInd{}, roomInd{};
+    float openVis = 0.0f, roomVis = 1.0f;
+    CHECK(b.sample({2.0f, 0.0f, 12.0f}, {0, 1, 0}, openInd, openVis));
+    CHECK(openVis > 0.95f && openInd.y > 0.20f);
+    CHECK(b.sample({17.0f, 0.0f, 7.0f}, {0, 1, 0}, roomInd, roomVis));
+    CHECK(roomVis < 0.05f && (roomInd.x + roomInd.y + roomInd.z) < 0.05f);
+
+    // 2. Architectural map dressing remains deterministic and clear of spawns.
+    GameMap dust = makeDustyardMap();
+    LevelDetail det = buildLevelDetail(dust);
+    CHECK(!det.addedBoxes.empty());
+    CHECK(det.doorways > 0);
+}
+
+static void testEditorEscAndCornerResize() {
+    LevelEditor ed;
+    ed.setLevel(makeEmptyLevel(0), "");
+    ed.camPos = {20.0f, 10.0f, 10.0f};
+    ed.camYaw = 0.0f;
+    ed.camPitch = -0.55f;
+    const int W = 1280, H = 720;
+    LevelEditor::Keys noKeys{};
+    ed.update(0.016f, noKeys, W * 0.5f, H * 0.5f, W, H);
+
+    auto findHandle = [&](EdHandle want, Vec3& outPos) {
+        std::vector<std::pair<EdHandle, Vec3>> hs;
+        if (!ed.selectionHandles(hs)) return false;
+        for (const auto& [h, p] : hs) {
+            if (h == want) {
+                outPos = p;
+                return true;
+            }
+        }
+        return false;
+    };
+
+    // 1. Placing a Box then pressing Esc automatically switches to Select tool while keeping the box selected.
+    ed.setTool(EdTool::Box);
+    const size_t brushesBefore = ed.level().brushes.size();
+    ed.mouseDown(W * 0.5f, H * 0.5f, false, false);
+    ed.mouseUp(W * 0.5f, H * 0.5f);
+    CHECK(ed.level().brushes.size() == brushesBefore + 1);
+    CHECK(ed.selection().kind == EdSelKind::Brush);
+    CHECK(ed.tool() == EdTool::Box);
+
+    CHECK(ed.keyPress(VK_ESCAPE, false, false));
+    CHECK(ed.tool() == EdTool::Select);
+    CHECK(ed.selection().kind == EdSelKind::Brush); // kept selected for immediate resize/move/raise
+
+    // Verify all 9 gizmo handles (8 corners + ElevateY) exist for the selected brush.
+    std::vector<std::pair<EdHandle, Vec3>> handles;
+    CHECK(ed.selectionHandles(handles));
+    CHECK(handles.size() == 9);
+
+    // 2. Dragging bottom corner (Corner101 = maxX, minY, maxZ) enlarges brush XZ while anchoring minX/minZ.
+    const int bIdx = ed.selection().index;
+    const Brush bOrig = ed.level().brushes[bIdx];
+    Vec3 hPos{};
+    CHECK(findHandle(EdHandle::Corner101, hPos));
+    float sx0 = 0.0f, sy0 = 0.0f, sx1 = 0.0f, sy1 = 0.0f;
+    CHECK(ed.worldToView(hPos, sx0, sy0));
+    CHECK(ed.worldToView(hPos + Vec3{2.0f, 0.0f, 2.0f}, sx1, sy1));
+    ed.mouseDown(sx0, sy0, false, false);
+    CHECK(ed.activeHandle() == EdHandle::Corner101);
+    ed.mouseMove(sx1, sy1);
+    ed.mouseUp(sx1, sy1);
+    const Brush bAfterXZ = ed.level().brushes[bIdx];
+    CHECK(bAfterXZ.mx.x > bOrig.mx.x + 1.0f);
+    CHECK(bAfterXZ.mx.z > bOrig.mx.z + 1.0f);
+    CHECK(std::fabs(bAfterXZ.mn.x - bOrig.mn.x) < 1e-4f);
+    CHECK(std::fabs(bAfterXZ.mn.z - bOrig.mn.z) < 1e-4f);
+
+    // 3. Dragging top corner (Corner111 = maxX, maxY, maxZ) raises top height AND enlarges.
+    CHECK(findHandle(EdHandle::Corner111, hPos));
+    CHECK(ed.worldToView(hPos, sx0, sy0));
+    CHECK(ed.worldToView(hPos + Vec3{1.5f, 2.0f, 0.0f}, sx1, sy1));
+    ed.mouseDown(sx0, sy0, false, false);
+    CHECK(ed.activeHandle() == EdHandle::Corner111);
+    ed.mouseMove(sx1, sy1);
+    ed.mouseUp(sx1, sy1);
+    const Brush bAfterTop = ed.level().brushes[bIdx];
+    CHECK(bAfterTop.mx.y > bAfterXZ.mx.y + 1.0f);
+    CHECK(bAfterTop.mx.x > bAfterXZ.mx.x + 0.5f);
+
+    // 4. Dragging ElevateY handle raises and lowers the whole brush while preserving height.
+    const float hBeforeElev = bAfterTop.mx.y - bAfterTop.mn.y;
+    CHECK(findHandle(EdHandle::ElevateY, hPos));
+    CHECK(ed.worldToView(hPos, sx0, sy0));
+    CHECK(ed.worldToView(hPos + Vec3{0.0f, 2.0f, 0.0f}, sx1, sy1));
+    ed.mouseDown(sx0, sy0, false, false);
+    CHECK(ed.activeHandle() == EdHandle::ElevateY);
+    ed.mouseMove(sx1, sy1);
+    ed.mouseUp(sx1, sy1);
+    const Brush bRaised = ed.level().brushes[bIdx];
+    CHECK(bRaised.mn.y > bAfterTop.mn.y + 1.0f);
+    CHECK(std::fabs((bRaised.mx.y - bRaised.mn.y) - hBeforeElev) < 1e-3f);
+
+    // Lower it back down via ElevateY handle.
+    CHECK(findHandle(EdHandle::ElevateY, hPos));
+    CHECK(ed.worldToView(hPos, sx0, sy0));
+    CHECK(ed.worldToView(hPos + Vec3{0.0f, -1.5f, 0.0f}, sx1, sy1));
+    ed.mouseDown(sx0, sy0, false, false);
+    ed.mouseMove(sx1, sy1);
+    ed.mouseUp(sx1, sy1);
+    CHECK(ed.level().brushes[bIdx].mn.y < bRaised.mn.y - 0.5f);
+
+    // Undo restores the raised elevation cleanly.
+    ed.undo();
+    CHECK(std::fabs(ed.level().brushes[bIdx].mn.y - bRaised.mn.y) < 1e-3f);
+
+    // Second Esc while already in Select tool clears selection.
+    CHECK(ed.keyPress(VK_ESCAPE, false, false));
+    CHECK(ed.tool() == EdTool::Select);
+    CHECK(!ed.selection().valid());
+
+    // 5. Placing a Prop then pressing Esc switches to Select, and corner/elevate handles resize/raise/lower it.
+    ed.setTool(EdTool::Prop);
+    int smallModel = -1;
+    for (size_t i = 0; i < propModels().size(); ++i) {
+        const PropModelDef& d = propModels()[i];
+        if (!d.pole && (d.hi.x - d.lo.x) >= 0.6f && (d.hi.x - d.lo.x) <= 5.0f && (d.hi.y - d.lo.y) >= 0.6f && (d.hi.y - d.lo.y) <= 4.0f) {
+            smallModel = static_cast<int>(i);
+            break;
+        }
+    }
+    if (smallModel >= 0) {
+        ed.setPropType(PropType::Model);
+        ed.setPropModel(smallModel);
+    } else {
+        ed.setPropType(PropType::PalletStack);
+    }
+    const size_t propsBefore = ed.level().props.size();
+    ed.mouseDown(W * 0.55f, H * 0.55f, false, false);
+    ed.mouseUp(W * 0.55f, H * 0.55f);
+    CHECK(ed.level().props.size() == propsBefore + 1);
+    CHECK(ed.selection().kind == EdSelKind::Prop);
+
+    CHECK(ed.keyPress(VK_ESCAPE, false, false));
+    CHECK(ed.tool() == EdTool::Select);
+    CHECK(ed.selection().kind == EdSelKind::Prop);
+
+    const int pIdx = ed.selection().index;
+    const MapProp pOrig = ed.level().props[pIdx];
+    const MapBox cOrig = propCollider(pOrig);
+    CHECK(findHandle(EdHandle::Corner111, hPos));
+    CHECK(ed.worldToView(hPos, sx0, sy0));
+    CHECK(ed.worldToView(hPos + Vec3{1.5f, 1.5f, 1.5f}, sx1, sy1));
+    ed.mouseDown(sx0, sy0, false, false);
+    CHECK(ed.activeHandle() == EdHandle::Corner111);
+    ed.mouseMove(sx1, sy1);
+    ed.mouseUp(sx1, sy1);
+    const MapProp pScaled = ed.level().props[pIdx];
+    const MapBox cScaled = propCollider(pScaled);
+    CHECK(pScaled.scaleX > pOrig.scaleX + 0.05f);
+    CHECK(pScaled.scaleY > pOrig.scaleY + 0.05f);
+    CHECK((cScaled.maxX - cScaled.minX) > (cOrig.maxX - cOrig.minX) + 0.05f);
+    CHECK((cScaled.maxY - cScaled.minY) > (cOrig.maxY - cOrig.minY) + 0.05f);
+
+    // Raise prop via ElevateY handle, then lower it back down.
+    CHECK(findHandle(EdHandle::ElevateY, hPos));
+    CHECK(ed.worldToView(hPos, sx0, sy0));
+    CHECK(ed.worldToView(hPos + Vec3{0.0f, 1.5f, 0.0f}, sx1, sy1));
+    ed.mouseDown(sx0, sy0, false, false);
+    CHECK(ed.activeHandle() == EdHandle::ElevateY);
+    ed.mouseMove(sx1, sy1);
+    ed.mouseUp(sx1, sy1);
+    const float pRaisedY = ed.level().props[pIdx].y;
+    CHECK(pRaisedY > pScaled.y + 0.5f);
+
+    CHECK(findHandle(EdHandle::ElevateY, hPos));
+    CHECK(ed.worldToView(hPos, sx0, sy0));
+    CHECK(ed.worldToView(hPos + Vec3{0.0f, -1.0f, 0.0f}, sx1, sy1));
+    ed.mouseDown(sx0, sy0, false, false);
+    ed.mouseMove(sx1, sy1);
+    ed.mouseUp(sx1, sy1);
+    CHECK(ed.level().props[pIdx].y < pRaisedY - 0.25f);
+
+    // Also verify Drum uniform radial scaling + procedural mesh generation on scaled props.
+    ed.setTool(EdTool::Prop);
+    ed.setPropType(PropType::Drum);
+    ed.mouseDown(W * 0.42f, H * 0.55f, false, false);
+    ed.mouseUp(W * 0.42f, H * 0.55f);
+    CHECK(ed.keyPress(VK_ESCAPE, false, false));
+    CHECK(ed.tool() == EdTool::Select && ed.selection().kind == EdSelKind::Prop);
+    const int drumIdx = ed.selection().index;
+    ed.adjust(EdProp::PropScale, 2);
+    CHECK(ed.level().props[drumIdx].scaleX > 1.2f && std::fabs(ed.level().props[drumIdx].scaleX - ed.level().props[drumIdx].scaleZ) < 1e-4f);
+    GameMap gm = buildGameMap(ed.level());
+    PropMeshes pm = buildPropMeshes(gm, true);
+    CHECK(pm.vertexCount() > 0 && pm.triangleCount() > 0);
+
+    // 6. Scaled props round-trip losslessly through saveLevelFile / loadLevelFile.
+    const std::string tmpPath = levelsDirectory() + "_test_scaled_props.lvl";
+    std::string err;
+    CHECK(saveLevelFile(tmpPath, ed.level(), &err));
+    LevelData reloaded;
+    CHECK(loadLevelFile(tmpPath, reloaded, &err));
+    CHECK(reloaded.props.size() == ed.level().props.size());
+    for (int idx : {pIdx, drumIdx}) {
+        const MapProp& rp = reloaded.props[idx];
+        const MapProp& ep = ed.level().props[idx];
+        CHECK(std::fabs(rp.scaleX - ep.scaleX) < 1e-2f);
+        CHECK(std::fabs(rp.scaleY - ep.scaleY) < 1e-2f);
+        CHECK(std::fabs(rp.scaleZ - ep.scaleZ) < 1e-2f);
+        CHECK(std::fabs(rp.y - ep.y) < 1e-2f);
+    }
+    DeleteFileA(tmpPath.c_str());
+}
+
+static void testMapBotLearning() {
+    // 1. Topology learning on Dustyard discovers hold spots, chokes, and flank waypoints.
+    setActiveMap(makeDustyardMap());
+    const GameMap& dy = getGameMap();
+    CHECK(!dy.intel.holdSite[0].empty());
+    CHECK(!dy.intel.holdSite[1].empty());
+    CHECK(!dy.intel.chokes.empty());
+    CHECK(!dy.intel.flankWaypoints.empty());
+
+    // 2. Danger & stuck heatmaps persist via .botbrain round-trip and influence A* pathfinding.
+    const Vec3 midPt = dy.intel.chokes[0].pos;
+    GameMap testMap = dy;
+    testMap.name = "_test_botbrain_tmp";
+    // Baseline path across mid
+    Vec3 startPos = {dy.spawnsT[0].x, dy.spawnsT[0].y, dy.spawnsT[0].z};
+    Vec3 endPos = {dy.sites[0].x, dy.sites[0].y, dy.sites[0].z};
+    auto basePath = findNavPath(testMap, startPos, endPos, Team::T, 0.0f);
+    CHECK(basePath.size() >= 2);
+
+    // Penalize a cell on the baseline path and verify danger/stuck learning saves & reloads cleanly.
+    const Vec3 midWp = basePath[basePath.size() / 2];
+    setActiveMap(testMap);
+    recordMapDanger(Team::T, midWp, 6.0f);
+    recordMapStuck(midWp, 6.0f);
+    recordMapEngagement(midWp);
+    CHECK(getGameMap().intel.samplesLearned >= 2);
+    CHECK(!getGameMap().intel.hotspots.empty());
+
+    const std::string tmpPath = mapIntelPath("_test_botbrain_tmp");
+    CHECK(saveMapIntel(getGameMap(), tmpPath));
+    GameMap reloaded = dy;
+    reloaded.name = "_test_botbrain_tmp";
+    std::fill(reloaded.intel.dangerT.begin(), reloaded.intel.dangerT.end(), 0.0f);
+    std::fill(reloaded.intel.stuck.begin(), reloaded.intel.stuck.end(), 0.0f);
+    reloaded.intel.hotspots.clear();
+    CHECK(loadMapIntel(reloaded, tmpPath));
+    CHECK(reloaded.intel.samplesLearned >= 2);
+    CHECK(!reloaded.intel.hotspots.empty());
+    int ci = std::clamp(static_cast<int>(midWp.x / reloaded.intel.cell), 0, reloaded.intel.cols - 1);
+    int cj = std::clamp(static_cast<int>(midWp.z / reloaded.intel.cell), 0, reloaded.intel.rows - 1);
+    CHECK(reloaded.intel.dangerT[cj * reloaded.intel.cols + ci] > 1.0f);
+    CHECK(reloaded.intel.stuck[cj * reloaded.intel.cols + ci] > 1.0f);
+    std::remove(tmpPath.c_str());
+
+    // 3. Imported VPK map (vp_dust2.lvl) automatically learns topology and supports live bot combat!
+    LevelData d2;
+    if (loadLevelFile(levelPathForName("vp_dust2"), d2)) {
+        setActiveMap(buildGameMap(d2));
+        const GameMap& m2 = getGameMap();
+        CHECK(!m2.intel.holdSite[0].empty());
+        CHECK(!m2.intel.holdSite[1].empty());
+        CHECK(!m2.intel.chokes.empty());
+        CHECK(!m2.intel.flankWaypoints.empty());
+        std::printf("    vp_dust2 topology: holdA=%zu holdB=%zu chokes=%zu flanks=%zu\n",
+                    m2.intel.holdSite[0].size(), m2.intel.holdSite[1].size(),
+                    m2.intel.chokes.size(), m2.intel.flankWaypoints.size());
+    }
+    // 4. Custom desert map vp_kasbah + Blender Desert Kit assets in Map Builder catalog
+    {
+        int desertCount = 0;
+        for (const PropModelDef& def : propModels())
+            if (def.category == "Desert") ++desertCount;
+        CHECK(desertCount >= 14);
+        LevelData kasbah;
+        CHECK(loadLevelFile(levelPathForName("vp_kasbah"), kasbah));
+        auto issues = validateLevel(kasbah);
+        if (!issues.empty()) std::printf("    vp_kasbah validation issue: %s\n", issues[0].c_str());
+        CHECK(issues.empty());
+        // Verify every listed map uses the vp_ game naming convention
+        for (const LevelEntry& e : listLevels()) {
+            CHECK(e.name.rfind("vp_", 0) == 0);
+        }
+        setActiveMap(buildGameMap(kasbah));
+        const GameMap& mk = getGameMap();
+        CHECK(!mk.intel.holdSite[0].empty());
+        CHECK(!mk.intel.holdSite[1].empty());
+        CHECK(!mk.intel.chokes.empty());
+        CHECK(!mk.intel.flankWaypoints.empty());
+        std::printf("    vp_kasbah: %d Desert catalog assets, %zu props, holdA=%zu holdB=%zu chokes=%zu flanks=%zu\n",
+                    desertCount, mk.props.size(), mk.intel.holdSite[0].size(), mk.intel.holdSite[1].size(),
+                    mk.intel.chokes.size(), mk.intel.flankWaypoints.size());
+    }
+    setActiveMap(makeDustyardMap());
+}
+
+static void testAutoCornerSlice() {
+    // Build a test arena with:
+    //  - Left building corner: wall at x in [6.0, 10.0], z in [6.0, 12.0] (corner at x=10, z=12)
+    //  - Right building corner: wall at x in [20.0, 24.0], z in [6.0, 12.0] (corner at x=20, z=12)
+    //  - Long flat wall on left: x in [0.0, 2.0], z in [20.0, 36.0] (no corner nearby)
+    //  - Narrow corridor: walls at x in [29.0, 30.0] and x in [31.2, 32.2], z in [20.0, 30.0] (1.2 m wide)
+    GameMap m;
+    m.width = 40.0f;
+    m.depth = 40.0f;
+    m.spawnsT = {{15.0f, 0.0f, 4.0f, 0.0f}};
+    m.spawnsCT = {{15.0f, 0.0f, 34.0f, kPi}};
+    m.sites[0] = {'A', 15.0f, 0.0f, 20.0f, 3.0f};
+    m.sites[1] = {'B', 25.0f, 0.0f, 20.0f, 3.0f};
+    m.boxes.push_back({6.0f, 10.0f, 0.0f, 3.2f, 6.0f, 12.0f, BoxKind::Wall, SurfaceMat::Concrete});
+    m.boxes.push_back({20.0f, 24.0f, 0.0f, 3.2f, 6.0f, 12.0f, BoxKind::Wall, SurfaceMat::Concrete});
+    m.boxes.push_back({0.0f, 2.0f, 0.0f, 3.2f, 20.0f, 36.0f, BoxKind::Wall, SurfaceMat::Concrete});
+    m.boxes.push_back({29.0f, 30.0f, 0.0f, 3.2f, 20.0f, 30.0f, BoxKind::Wall, SurfaceMat::Concrete});
+    m.boxes.push_back({31.2f, 32.2f, 0.0f, 3.2f, 20.0f, 30.0f, BoxKind::Wall, SurfaceMat::Concrete});
+    setActiveMap(m);
+
+    GameState st = createMatch(Team::T, 7, 7777);
+    st.phase = Phase::Live;
+    st.pauseBots = true;
+    Player* me = humanPlayer(st);
+    CHECK(me != nullptr);
+    if (!me) {
+        setActiveMap(makeDustyardMap());
+        return;
+    }
+    me->primary = WeaponId::M4A4;
+    me->primaryMag = 30;
+    me->activeSlot = WeaponSlot::Primary;
+
+    auto resetAt = [&](float x, float z, float yaw) {
+        me->pos = me->prevPos = {x, 0.0f, z};
+        me->vel = {};
+        me->speed = 0.0f;
+        me->yaw = yaw;
+        me->pitch = 0.0f;
+        me->lean = me->prevLean = 0.0f;
+        me->cornerSlice = me->prevCornerSlice = 0.0f;
+        me->activeSlot = WeaponSlot::Primary;
+        me->reloadLeft = 0.0f;
+    };
+
+    // 1. Moving around LEFT corner (wall ends at z=12 on left): auto-leans & slices RIGHT (+).
+    resetAt(10.60f, 11.45f, 0.0f);
+    PlayerInput in;
+    in.yaw = 0.0f;
+    in.forward = 0.4f;
+    in.cornerSlice = true;
+    for (int i = 0; i < 24; ++i) {
+        me->pos.z = 11.45f; // keep right at the corner edge while walking
+        tickMatch(st, 1.0f / 64.0f, in);
+    }
+    CHECK(me->cornerSlice > 0.55f);
+    CHECK(me->lean > 0.30f);
+
+    // 2. Moving around RIGHT corner (wall ends at z=12 on right): auto-leans & slices LEFT (-).
+    resetAt(19.40f, 11.45f, 0.0f);
+    for (int i = 0; i < 24; ++i) {
+        me->pos.z = 11.45f;
+        tickMatch(st, 1.0f / 64.0f, in);
+    }
+    CHECK(me->cornerSlice < -0.55f);
+    CHECK(me->lean < -0.30f);
+
+    // 3. Walking parallel along a long flat wall with NO corner: gun stays upright.
+    resetAt(2.58f, 24.0f, 0.0f);
+    for (int i = 0; i < 24; ++i) {
+        me->pos.z = 24.0f;
+        tickMatch(st, 1.0f / 64.0f, in);
+    }
+    CHECK(std::fabs(me->cornerSlice) < 0.05f);
+    CHECK(std::fabs(me->lean) < 0.05f);
+
+    // 4. Moving through a narrow symmetric corridor (walls on both sides): gun stays upright.
+    resetAt(30.60f, 24.0f, 0.0f);
+    for (int i = 0; i < 24; ++i) {
+        me->pos.z = 24.0f;
+        tickMatch(st, 1.0f / 64.0f, in);
+    }
+    CHECK(std::fabs(me->cornerSlice) < 0.05f);
+
+    // 5. Knife equipped at corner does NOT corner-slice (firearms only).
+    resetAt(10.60f, 11.45f, 0.0f);
+    me->activeSlot = WeaponSlot::Knife;
+    for (int i = 0; i < 24; ++i) {
+        me->pos.z = 11.45f;
+        tickMatch(st, 1.0f / 64.0f, in);
+    }
+    CHECK(std::fabs(me->cornerSlice) < 0.05f);
+
+    // 6. Disabling Corner Slice in settings turns off auto-lean cleanly.
+    resetAt(10.60f, 11.45f, 0.0f);
+    in.cornerSlice = false;
+    for (int i = 0; i < 24; ++i) {
+        me->pos.z = 11.45f;
+        tickMatch(st, 1.0f / 64.0f, in);
+    }
+    CHECK(std::fabs(me->cornerSlice) < 0.05f);
+    CHECK(std::fabs(me->lean) < 0.05f);
+
+    setActiveMap(makeDustyardMap());
+}
+
+static void testMovementSpecUpgrades() {
+    // Open flat test arena so sprint, Tactical Sprint, and Tactical Slide have plenty of runway.
+    GameMap m;
+    m.width = 48.0f;
+    m.depth = 48.0f;
+    m.spawnsT = {{6.0f, 0.0f, 24.0f, kPi * 0.5f}};
+    m.spawnsCT = {{42.0f, 0.0f, 24.0f, -kPi * 0.5f}};
+    m.sites[0] = {'A', 12.0f, 0.0f, 12.0f, 3.0f};
+    m.sites[1] = {'B', 36.0f, 0.0f, 36.0f, 3.0f};
+    setActiveMap(m);
+
+    GameState st = liveMatch(Team::T);
+    st.pauseBots = true;
+    Player& p = human(st);
+    p.pos = p.prevPos = {6.0f, 0.0f, 24.0f};
+    p.yaw = kPi * 0.5f; // +X direction
+    p.pitch = 0.0f;
+    p.vel = {};
+    p.activeSlot = WeaponSlot::Primary;
+    p.primary = WeaponId::M4A4;
+    p.primaryMag = 30;
+
+    const float dt = 1.0f / 64.0f;
+    auto stepFor = [&](const PlayerInput& in, float sec) {
+        int n = std::max(1, static_cast<int>(std::round(sec / dt)));
+        for (int i = 0; i < n; ++i) tickMatch(st, dt, in);
+    };
+
+    PlayerInput in = idle(p);
+    stepFor(in, 0.05f);
+    CHECK(p.moveState == CombatMovementState::Idle);
+
+    // 1. Walking state
+    in.forward = 1.0f;
+    stepFor(in, 0.35f);
+    CHECK(p.moveState == CombatMovementState::Walking);
+    CHECK(!p.sprinting && !p.tacSprint);
+
+    // 2. Normal Sprint state
+    in.sprint = true;
+    stepFor(in, 0.50f);
+    const float normSprintSpd = std::hypot(p.vel.x, p.vel.z);
+    CHECK(p.sprinting && !p.tacSprint);
+    CHECK(p.moveState == CombatMovementState::Sprinting);
+
+    // 3. Double-tap Shift engages Tactical Sprint with +12% burst speed, stamina drain & longer sprint-out recovery
+    in.sprint = false;
+    stepFor(in, dt * 2.0f);
+    in.sprint = true; // second tap within 0.32 s window!
+    stepFor(in, 0.45f);
+    const float tacSprintSpd = std::hypot(p.vel.x, p.vel.z);
+    CHECK(p.sprinting && p.tacSprint);
+    CHECK(p.moveState == CombatMovementState::TacticalSprint);
+    CHECK(tacSprintSpd > normSprintSpd * 1.08f);
+    CHECK(p.tacStamina < 0.92f);
+
+    // Stopping Tactical Sprint imposes longer sprint-out recovery (> kSprintOutTime)
+    in.sprint = false;
+    stepFor(in, dt);
+    CHECK(!p.tacSprint && p.sprintRecover > kSprintOutTime + 0.03f);
+    // Stamina regenerates cleanly while walking/standing
+    const float stamBefore = p.tacStamina;
+    in.forward = 0.0f;
+    stepFor(in, 0.5f);
+    CHECK(p.tacStamina > stamBefore + 0.08f);
+
+    // 4. Tactical Slide: crouch while sprinting -> high-speed low-friction slide -> smooth crouch transition
+    p.pos = p.prevPos = {6.0f, 0.0f, 24.0f};
+    p.vel = {};
+    in = idle(p);
+    in.forward = 1.0f;
+    in.sprint = true;
+    stepFor(in, 0.55f);
+    const float preSlideSpd = std::hypot(p.vel.x, p.vel.z);
+    CHECK(preSlideSpd > 6.5f);
+
+    in.crouch = true;
+    stepFor(in, dt * 3.0f);
+    const float slidePeakSpd = std::hypot(p.vel.x, p.vel.z);
+    CHECK(p.sliding && p.moveState == CombatMovementState::Sliding);
+    CHECK(slidePeakSpd >= preSlideSpd * 0.95f); // burst + low friction keeps speed high
+    CHECK(p.duck > 0.7f);
+
+    // Let slide bleed down naturally -> transitions cleanly into Crouching with cooldown
+    stepFor(in, 0.85f);
+    CHECK(!p.sliding && p.crouch && p.moveState == CombatMovementState::Crouching);
+    CHECK(p.slideCooldown > 0.0f);
+
+    // 5. Jump cancels a slide immediately into Airborne
+    p.pos = p.prevPos = {6.0f, 0.0f, 24.0f};
+    p.vel = {};
+    p.slideCooldown = 0.0f;
+    in = idle(p);
+    stepFor(in, 0.30f); // uncrouch fully
+    in.forward = 1.0f;
+    in.sprint = true;
+    stepFor(in, 0.55f);
+    in.crouch = true;
+    stepFor(in, dt * 3.0f);
+    CHECK(p.sliding);
+    in.jump = true;
+    stepFor(in, dt * 2.0f);
+    CHECK(!p.sliding && !p.grounded && p.moveState == CombatMovementState::Airborne);
+
+    setActiveMap(makeDustyardMap());
+}
+
 int main(int argc, char** argv) {
     struct Test {
         const char* name;
@@ -6368,6 +7378,24 @@ int main(int argc, char** argv) {
          testFn502PistolDotSight},
         {"CTF & bomb gameplay E2E: flag steal/drop/return/3-cap win, C4 drop cooldown, plant & defuse",
          testCtfAndBombGameplayE2E},
+        {"Section 1 movement physics: counter-strafe, crouch-spam fatigue, jump buffer, step smoothing, tagging",
+         testSection1MovementPhysics},
+        {"Section 2 shooting physics: per-weapon spray tables, continuous recovery, landing spread, shotgun ring",
+         testSection2ShootingPhysics},
+        {"Section 3 volumetric smoke: wall-conforming flood fill, bullet carve, HE dispersion & refill",
+         testSection3VolumetricSmoke},
+        {"Section 4 practice, bots & server: practice tools, grenade arc, dedicated UDP host & NetStats",
+         testSection4PracticeBotsAndServer},
+        {"Section 6 map graphics: 8-sample sun penumbras, bilateral GI lightbake, architectural detail",
+         testSection6MapGraphics},
+        {"editor Esc-to-Select and interactive corner resize / raise / lower / prop scaling",
+         testEditorEscAndCornerResize},
+        {"per-map bot learning: topology discovery, danger/stuck heatmaps, .botbrain persistence, imported map support",
+         testMapBotLearning},
+        {"auto corner slice: auto-leans gun around left/right corners, ignores flat walls/corridors/knife",
+         testAutoCornerSlice},
+        {"movement spec upgrades: CombatMovementState, Tactical Sprint stamina/burst, Tactical Slide & jump-cancel",
+         testMovementSpecUpgrades},
     };
 
     for (const auto& t : tests) {

@@ -167,7 +167,7 @@ struct MatchConfig {
     static constexpr float kCrouchEye = 1.12f;
     static constexpr float kProneEye = 0.42f;
     static constexpr float kHeadRadius = 0.16f;
-    static constexpr float kStepHeight = 0.42f;
+    static constexpr float kStepHeight = 0.52f;
     static constexpr float kUseRadius = 2.35f;
     static constexpr float kPickupRadius = 1.35f;
     static constexpr float kBombDamage = 420.0f;
@@ -177,6 +177,7 @@ struct MatchConfig {
 const WeaponSpec& getWeaponSpec(WeaponId id);
 bool weaponAllowedForTeam(WeaponId id, Team team);
 RecoilOffset getWeaponRecoilStep(WeaponId id, int shotIndex);
+float getWeaponRecoveryTime(WeaponId id, bool crouched);
 bool isGrenadeWeapon(WeaponId id);
 
 // The guns in play: the ones the user added (models/weapons/urban_strike_weapons, built by tools/wpnbuild.cpp) - the M4

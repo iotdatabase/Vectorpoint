@@ -49,13 +49,22 @@ float vnoise3(const Vec3& p, uint32_t seed) {
              fz);
 }
 
-// Yaw rotation plus translation (local +X turns towards -Z as yaw grows; the colliders only care about 90-degree turns).
+// Yaw rotation plus scale and translation (local +X turns towards -Z as yaw grows).
 struct Xform {
     Vec3 o{};
     float c = 1.0f, s = 0.0f;
+    Vec3 sc{1.0f, 1.0f, 1.0f};
     Xform() = default;
-    Xform(const Vec3& origin, float yaw) : o(origin), c(std::cos(yaw)), s(std::sin(yaw)) {}
-    Vec3 dir(const Vec3& d) const { return {d.x * c + d.z * s, d.y, -d.x * s + d.z * c}; }
+    Xform(const Vec3& origin, float yaw, Vec3 scale = {1.0f, 1.0f, 1.0f}) : o(origin), c(std::cos(yaw)), s(std::sin(yaw)), sc(scale) {}
+    Vec3 dir(const Vec3& d) const {
+        Vec3 ds{d.x * sc.x, d.y * sc.y, d.z * sc.z};
+        return {ds.x * c + ds.z * s, ds.y, -ds.x * s + ds.z * c};
+    }
+    Vec3 nrm(const Vec3& n) const {
+        Vec3 ns{n.x / std::max(0.01f, sc.x), n.y / std::max(0.01f, sc.y), n.z / std::max(0.01f, sc.z)};
+        Vec3 r{ns.x * c + ns.z * s, ns.y, -ns.x * s + ns.z * c};
+        return lengthSq(r) > 1e-12f ? normalize(r) : Vec3{0, 1, 0};
+    }
     Vec3 point(const Vec3& p) const { return o + dir(p); }
 };
 
@@ -248,6 +257,15 @@ void buildDrum(PropMeshes& m, const MapProp& pr, uint16_t id) {
         V.push_back(pv);
         for (int k = 0; k < bs; ++k) I.insert(I.end(), {centre, first + 2 * (bs + 1) + k + 1, first + 2 * (bs + 1) + k});
     }
+    const float sx = std::max(0.1f, pr.scaleX), sy = std::max(0.1f, pr.scaleY), sz = std::max(0.1f, pr.scaleZ);
+    if (std::fabs(sx - 1.0f) > 1e-4f || std::fabs(sy - 1.0f) > 1e-4f || std::fabs(sz - 1.0f) > 1e-4f) {
+        for (size_t vi = v0; vi < V.size(); ++vi) {
+            Vec3 rel = V[vi].pos - base;
+            V[vi].pos = base + Vec3{rel.x * sx, rel.y * sy, rel.z * sz};
+            Vec3 nn{V[vi].nrm.x / sx, V[vi].nrm.y / sy, V[vi].nrm.z / sz};
+            V[vi].nrm = lengthSq(nn) > 1e-12f ? normalize(nn) : Vec3{0, 1, 0};
+        }
+    }
     computeTangents(V, I, v0, i0);
 }
 
@@ -293,7 +311,7 @@ void addBoard(PropMeshes& m, const Xform& X, const Vec3& c, const Vec3& h, int g
             float up = lp[1] / std::max(2.0f * h.y, 1e-4f) + 0.5f;            // 0..1
             PropVertex pv;
             pv.pos = X.point(local);
-            pv.nrm = X.dir(n);
+            pv.nrm = X.nrm(n);
             if (axis == 1) { // top / bottom: the board's face
                 pv.u = (along / kBoardStripLen) + look.uOff;
                 pv.v = sv0 + (sv1 - sv0) * across;
@@ -330,8 +348,9 @@ void buildPalletStack(PropMeshes& m, const MapProp& pr, uint16_t id) {
         uint32_t ps = mix(seed + j * 977u);
         // Each pallet sits a little off square on the one below.
         Vec3 off{rndS(ps, 1) * 0.014f, j * prop::kPalletHeight, rndS(ps, 2) * 0.014f};
-        Xform stack(Vec3{pr.x, pr.y, pr.z}, pr.yaw);
-        Xform X(stack.point(off), pr.yaw + rndS(ps, 3) * 0.022f);
+        const Vec3 sc{pr.scaleX, pr.scaleY, pr.scaleZ};
+        Xform stack(Vec3{pr.x, pr.y, pr.z}, pr.yaw, sc);
+        Xform X(stack.point(off), pr.yaw + rndS(ps, 3) * 0.022f, sc);
         float w = clampf(weather + rndS(ps, 4) * 0.2f, 0.0f, 1.0f);
         Vec3 palletTint = fresh + (grey - fresh) * w;
         const bool top = j == n - 1;
@@ -500,7 +519,7 @@ void buildSandbagWall(PropMeshes& m, const MapProp& pr, uint16_t id) {
     auto& I = m.inds[PropBurlap];
     const size_t v0 = V.size(), i0 = I.size();
     const uint32_t seed = mix((pr.seed ? pr.seed : id) * 15485863u + 0x3Bu);
-    const Xform wall(Vec3{pr.x, pr.y, pr.z}, pr.yaw);
+    const Xform wall(Vec3{pr.x, pr.y, pr.z}, pr.yaw, {pr.scaleX, pr.scaleY, pr.scaleZ});
     const int n = std::max(1, pr.count);
     const float L = std::max(0.6f, pr.length);
     const float bagH = 0.15f;
@@ -695,9 +714,17 @@ std::vector<PropModelDef> loadCatalog() {
 }
 } // namespace
 
-const std::vector<PropModelDef>& propModels() {
-    static const std::vector<PropModelDef> catalog = loadCatalog();
+static std::vector<PropModelDef>& propModelsStore() {
+    static std::vector<PropModelDef> catalog = loadCatalog();
     return catalog;
+}
+
+const std::vector<PropModelDef>& propModels() {
+    return propModelsStore();
+}
+
+void reloadPropModels() {
+    propModelsStore() = loadCatalog();
 }
 
 int propModelIndex(const std::string& key) {
@@ -730,9 +757,10 @@ bool propSolid(const MapProp& p) {
 MapBox propCollider(const MapProp& p) {
     MapBox b{};
     b.kind = BoxKind::Crate;
+    const float sx = std::max(0.25f, p.scaleX), sy = std::max(0.25f, p.scaleY), sz = std::max(0.25f, p.scaleZ);
     float hx = 0.0f, hz = 0.0f, h = 0.0f;
     if (p.type == PropType::Door) { // the closed leaf (for selecting it; doors are not solid)
-        const float hw = std::max(0.3f, p.length) * 0.5f, ht = 0.06f;
+        const float hw = std::max(0.3f, p.length) * 0.5f * sx, ht = 0.06f * sz;
         const bool side = sideways(p.yaw);
         b.kind = BoxKind::Wall;
         b.mat = SurfaceMat::WoodCrate;
@@ -741,7 +769,7 @@ MapBox propCollider(const MapProp& p) {
         b.minZ = p.z - (side ? hw : ht);
         b.maxZ = p.z + (side ? hw : ht);
         b.minY = p.y;
-        b.maxY = p.y + std::max(1.0f, p.count / 100.0f);
+        b.maxY = p.y + std::max(1.0f, p.count / 100.0f) * sy;
         return b;
     }
     if (p.type == PropType::Model) {
@@ -752,23 +780,26 @@ MapBox propCollider(const MapProp& p) {
                 : d->category == "Nature"                         ? SurfaceMat::WoodCrate
                                                                    : SurfaceMat::Concrete;
         if (d->pole) {
+            const float sr = std::max(sx, sz);
             b.shape = BoxShape::Cylinder;
             b.kind = BoxKind::Wall;
-            b.minX = p.x - d->radius;
-            b.maxX = p.x + d->radius;
-            b.minZ = p.z - d->radius;
-            b.maxZ = p.z + d->radius;
+            b.minX = p.x - d->radius * sr;
+            b.maxX = p.x + d->radius * sr;
+            b.minZ = p.z - d->radius * sr;
+            b.maxZ = p.z + d->radius * sr;
             b.minY = p.y;
-            b.maxY = p.y + d->hi.y;
+            b.maxY = p.y + d->hi.y * sy;
             return b;
         }
         const bool axisAligned = std::fabs(std::sin(2.0f * p.yaw)) < 0.05f;
-        b.kind = d->hi.y > 2.5f ? BoxKind::Wall : BoxKind::Crate;
-        b.minY = p.y + d->lo.y;
-        b.maxY = p.y + d->hi.y;
+        const Vec3 lo{d->lo.x * sx, d->lo.y * sy, d->lo.z * sz};
+        const Vec3 hi{d->hi.x * sx, d->hi.y * sy, d->hi.z * sz};
+        b.kind = hi.y > 2.5f ? BoxKind::Wall : BoxKind::Crate;
+        b.minY = p.y + lo.y;
+        b.maxY = p.y + hi.y;
         if (axisAligned) {
             const int q = static_cast<int>(std::lround(p.yaw / (kPi * 0.5f))) & 3; // quarter turns
-            float x0 = d->lo.x, x1 = d->hi.x, z0 = d->lo.z, z1 = d->hi.z;
+            float x0 = lo.x, x1 = hi.x, z0 = lo.z, z1 = hi.z;
             for (int k = 0; k < q; ++k) { // a quarter turn about +Y: (x, z) -> (z, -x)
                 const float nx0 = z0, nx1 = z1, nz0 = -x1, nz1 = -x0;
                 x0 = nx0, x1 = nx1, z0 = nz0, z1 = nz1;
@@ -779,8 +810,8 @@ MapBox propCollider(const MapProp& p) {
             b.maxZ = p.z + z1;
         } else {
             // Arbitrary yaw: true oriented bounding box (OBB) with tight world AABB envelope.
-            float lcx = (d->lo.x + d->hi.x) * 0.5f, lcz = (d->lo.z + d->hi.z) * 0.5f;
-            float lhx = (d->hi.x - d->lo.x) * 0.5f, lhz = (d->hi.z - d->lo.z) * 0.5f;
+            float lcx = (lo.x + hi.x) * 0.5f, lcz = (lo.z + hi.z) * 0.5f;
+            float lhx = (hi.x - lo.x) * 0.5f, lhz = (hi.z - lo.z) * 0.5f;
             float c = std::cos(p.yaw), s = std::sin(p.yaw);
             float wcx = p.x + lcx * c + lcz * s;
             float wcz = p.z - lcx * s + lcz * c;
@@ -799,21 +830,21 @@ MapBox propCollider(const MapProp& p) {
     }
     switch (p.type) {
     case PropType::Drum:
-        hx = hz = prop::kDrumCollide;
-        h = prop::kDrumHeight;
+        hx = hz = prop::kDrumCollide * std::max(sx, sz);
+        h = prop::kDrumHeight * sy;
         b.mat = SurfaceMat::MetalDoor;
         b.shape = BoxShape::Cylinder;
         break;
     case PropType::PalletStack:
-        hx = prop::kPalletLength * 0.5f;
-        hz = prop::kPalletWidth * 0.5f;
-        h = std::max(1, p.count) * prop::kPalletHeight;
+        hx = prop::kPalletLength * 0.5f * sx;
+        hz = prop::kPalletWidth * 0.5f * sz;
+        h = std::max(1, p.count) * prop::kPalletHeight * sy;
         b.mat = SurfaceMat::WoodCrate;
         break;
     case PropType::Sandbags:
-        hx = std::max(prop::kBagMinLength, p.length) * 0.5f;
-        hz = prop::kBagWall * 0.5f - 0.02f; // between the base and the stepped-in top
-        h = std::max(1, p.count) * prop::kBagCourse + 0.01f;
+        hx = std::max(prop::kBagMinLength, p.length) * 0.5f * sx;
+        hz = (prop::kBagWall * 0.5f - 0.02f) * sz; // between the base and the stepped-in top
+        h = (std::max(1, p.count) * prop::kBagCourse + 0.01f) * sy;
         b.mat = SurfaceMat::SandGround;
         break;
     default: break;
@@ -897,11 +928,15 @@ const char* palletWeatherLabel(int weather) {
 void clampProp(MapProp& p) {
     p.yaw = std::isfinite(p.yaw) ? p.yaw : 0.0f;
     p.y = std::max(0.0f, p.y);
+    p.scaleX = std::isfinite(p.scaleX) ? clampf(p.scaleX, 0.25f, 8.0f) : 1.0f;
+    p.scaleY = std::isfinite(p.scaleY) ? clampf(p.scaleY, 0.25f, 8.0f) : 1.0f;
+    p.scaleZ = std::isfinite(p.scaleZ) ? clampf(p.scaleZ, 0.25f, 8.0f) : 1.0f;
     switch (p.type) {
     case PropType::Model:
         p.variant = std::clamp(p.variant, 0, std::max(0, static_cast<int>(propModels().size()) - 1));
         p.count = 1;
         p.length = 0.0f;
+        if (const PropModelDef* d = propModelOf(p); d && d->pole) p.scaleZ = p.scaleX;
         break;
     case PropType::Door:
         p.variant = std::clamp(p.variant, 0, 1); // 0 wood, 1 metal
@@ -912,6 +947,7 @@ void clampProp(MapProp& p) {
         p.variant = std::clamp(p.variant, 0, prop::kDrumPaints - 1);
         p.count = 1;
         p.length = 0.0f;
+        p.scaleZ = p.scaleX;
         break;
     case PropType::PalletStack:
         p.variant = std::clamp(p.variant, 0, prop::kPalletWeathers - 1);

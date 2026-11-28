@@ -221,6 +221,9 @@ struct BotBrain {
     int role = 0;         // 0 = site/execute, 1 = mid/lurk
     bool bought = false;
     float stuckTimer = 0.0f;
+    Vec3 stuckAnchor{};
+    float evadeTimer = 0.0f;
+    float evadeDir = 1.0f;
     int targetId = -1;
     float targetDist = 1e9f;
     // Vectorpoint vs Humanoids: a robot's patrol point and pause there, and whether it is off to charge.
@@ -247,6 +250,18 @@ struct BotBrain {
     Vec3 flankPos{};
     int flankTarget = -1;
     float alertWait = 0.0f;
+};
+
+enum class CombatMovementState : uint8_t {
+    Idle = 0,
+    Walking,
+    Sprinting,
+    TacticalSprint,
+    Crouching,
+    Sliding,
+    Mantling,
+    Prone,
+    Airborne
 };
 
 struct Player {
@@ -279,6 +294,7 @@ struct Player {
     float spawnYaw = 0.0f;   // which way this player faced at their last spawn
     uint8_t spawnSerial = 0; // counts spawns (a network client turns its camera to spawnYaw when it changes)
     int lagTicks = 0;        // network host: how many ticks behind this player sees the others (their shots are rewound)
+    float lagFrac = 0.0f;    // sub-tick interpolation fraction (0..1) between lagTicks and lagTicks + 1
     float speed = 0.0f;
     float stepAccum = 0.0f;  // stride distance accumulator for acoustic Footstep events
     bool grounded = true;
@@ -288,13 +304,28 @@ struct Player {
     bool proneLatch = false;
     bool walking = false;    // moving at the walk (not sprinting)
     bool sprinting = false;
+    bool tacSprint = false;  // high-speed tactical sprint burst (double-tap Shift, uses tacStamina)
+    float tacStamina = 1.0f; // 0..1 regenerating stamina pool for Tactical Sprint
+    float sprintTapWindow = 0.0f; // double-tap Shift window (s) to trigger Tactical Sprint
+    bool prevSprintInp = false;
     float sprintRecover = 0.0f; // seconds until the gun is up again after a sprint (no firing before)
+    bool sliding = false;    // tactical combat slide (crouch while sprinting / high horizontal speed)
+    float slideTimer = 0.0f;
+    float slideCooldown = 0.0f;
+    Vec3 slideDir{};
+    CombatMovementState moveState = CombatMovementState::Idle;
     float duck = 0.0f;      // 0 standing .. 1 fully crouched (hull and eye blend)
+    float duckSpeed = 1.0f; // 0.42..1.0 crouch-spam fatigue multiplier (recovers smoothly)
+    bool prevWantDuck = false;
     float prone = 0.0f;     // 0 upright/crouch .. 1 fully laying down (hull and eye blend)
     float stamina = 0.0f;   // 0..80, raised by jumping/landing, slows movement and jump height
+    float stepSmooth = 0.0f; // vertical camera smoothing offset when stepping up stairs/curbs
+    float jumpBuffer = 0.0f; // brief pre-landing jump buffer for responsive edge/landing jumps
     bool airDucked = false; // legs tucked during a crouch-jump
     float lean = 0.0f;      // -1 left .. +1 right tactical corner lean (wall-clamped)
     float prevLean = 0.0f;  // lean at start of tick for smooth frame interpolation
+    float cornerSlice = 0.0f;     // -1 left .. +1 right auto corner-slice gun cant around corners
+    float prevCornerSlice = 0.0f; // cornerSlice at start of tick for smooth frame interpolation
     bool mantling = false;  // climbing over a waist/chest-high ledge or barrier
     float mantleT = 0.0f;   // 0..1 climb progress
     Vec3 mantleStart{};
@@ -361,9 +392,12 @@ struct Player {
 
     int recoilShots = 0;
     float recoilResetTimer = 0.0f;
+    float fireInaccuracy = 0.0f; // continuous firing spread bloom (decays exponentially; faster crouched/prone)
+    float landInaccuracy = 0.0f; // brief jump-landing accuracy penalty
     float aimPunchPitch = 0.0f;
     float aimPunchYaw = 0.0f;
     float tagTimer = 0.0f;
+    float tagStrength = 0.0f; // 0..1 weapon stopping-power tagging slowdown
     float spottedTimer = 0.0f;
     float blindTimer = 0.0f;
     float blindDuration = 1.0f;
@@ -424,6 +458,7 @@ struct PlayerInput {
     bool crouch = false;
     bool prone = false;        // X: toggle laying down (prone) for steady sniping and low profile
     bool sprint = false;       // Shift: sprint (only moving forward, not aiming, crouching, prone or firing)
+    bool tacSprint = false;    // Optional explicit Tactical Sprint request (double-tap Shift also triggers it)
     bool fire = false;
     bool altFire = false;
     bool aimHold = true;       // rifle scope: holding right mouse past a tap lowers it again on release
@@ -435,6 +470,7 @@ struct PlayerInput {
     bool inspect = false;
     bool ping = false;         // Middle-click / V: 3D tactical ping & squad order
     float lean = 0.0f;         // -1 lean left, +1 lean right
+    bool cornerSlice = true;   // auto-lean / corner-slice guns around corners while moving or aiming
     int selectSlot = -1;       // 1..5 (1=primary,2=secondary,3=knife,4=grenade,5=bomb), -1=none
     WeaponId selectGrenade = WeaponId::None;
     WeaponId selectGun = WeaponId::None; // take out this gun the player carries (the mouse wheel steps through every one)
@@ -535,6 +571,16 @@ struct TacticalPing {
     std::string callout;
 };
 
+struct PracticeState {
+    bool enabled = false;
+    bool infiniteAmmo = true;
+    bool showTrajectory = true;
+    bool hasLastThrow = false;
+    WeaponId lastThrowType = WeaponId::SmokeGrenade;
+    Vec3 lastThrowPos{};
+    Vec3 lastThrowVel{};
+};
+
 struct GameState {
     Rng rng;
     float time = 0.0f;
@@ -583,6 +629,8 @@ struct GameState {
     bool autopilotHuman = false; // the human slot is driven by bot AI (attract mode / demo)
     bool freeArsenal = false;    // every player spawns owning every weapon, nothing has to be bought
     bool enemyHoldFire = false;  // test play: the Humanoids never shoot or throw (to look round the map and at them)
+    int botSkill = 1;            // 0 Recruit, 1 Veteran, 2 Elite, 3 Spec Ops
+    PracticeState practice;      // practice mode: infinite ammo/nades, grenade trajectory preview, rethrow, bot placement
     int roundCallSite = 0; // 0 or 1 for bot team execute
     std::vector<DoorState> doors;
     std::vector<DrumState> drums;
@@ -620,6 +668,11 @@ int versusLivesLeft(const GameState& state, Team team);
 void tickMatch(GameState& state, float dt, const PlayerInput& humanInput, const std::vector<PlayerInput>* perPlayer = nullptr);
 // Turns on the free arsenal and equips every player with it right away (and again each round).
 void enableFreeArsenal(GameState& state);
+// Practice mode helpers: infinite ammo/grenades, trajectory preview, rethrow last grenade, place enemy bot at aim point.
+void enablePracticeMode(GameState& state);
+std::vector<Vec3> predictGrenadeTrajectory(const GameMap& map, const Player& p, bool underhand);
+bool rethrowLastGrenade(GameState& state, Player& p);
+bool placePracticeBot(GameState& state, const Player& p, float maxDist = 32.0f);
 // Team A and Team B stay with their players when a Versus match's sides swap: call with the match being shown.
 void syncTeamNames(const GameState& state);
 

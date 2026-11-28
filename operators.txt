@@ -1,3 +1,5 @@
 # Vectorpoint operators (written by the game's operator screen)
-operator T armor
-operator CT robot4
+operator T stormtrooper
+operator CT elite_b
+modular T 7 1 0 2 1 2 2 2 0 1
+modular CT 9 1 0 1 1 0 0 0 1 1

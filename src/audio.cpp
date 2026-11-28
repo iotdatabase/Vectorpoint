@@ -540,7 +540,7 @@ void AudioEngine::updateAmbience(const Player* listener, float dt) {
     bool roads = false;
     for (const MapBox& b : map.boxes) roads |= b.mat == SurfaceMat::Asphalt;
     const bool outdoor = map.visualModel.empty();
-    const bool want[2] = {roads && map.name != "downtown", outdoor && map.ground != SurfaceMat::DevFloor};
+    const bool want[2] = {roads && map.name != "vp_downtown", outdoor && map.ground != SurfaceMat::DevFloor};
     static const char* bedClip[2] = {"amb_traffic", "amb_wind"};
     static const float bedGain[2] = {0.22f, 0.30f};
     for (int b = 0; b < 2; ++b) {

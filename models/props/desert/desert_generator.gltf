@@ -1,0 +1,380 @@
+{
+ "asset": {
+  "generator": "Vectorpoint Blender Desert Kit",
+  "version": "2.0"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "name": "Scene",
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "mesh": 0,
+   "name": "desert_generator"
+  }
+ ],
+ "materials": [
+  {
+   "doubleSided": true,
+   "name": "Mat_Dark",
+   "normalTexture": {
+    "index": 0,
+    "scale": 0.8500000238418579
+   },
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 1
+    },
+    "metallicRoughnessTexture": {
+     "index": 2
+    }
+   }
+  },
+  {
+   "doubleSided": true,
+   "name": "Mat_Yellow",
+   "normalTexture": {
+    "index": 3,
+    "scale": 0.8500000238418579
+   },
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 4
+    },
+    "metallicRoughnessTexture": {
+     "index": 5
+    }
+   }
+  },
+  {
+   "doubleSided": true,
+   "name": "Mat_Galv",
+   "normalTexture": {
+    "index": 6,
+    "scale": 0.8500000238418579
+   },
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 7
+    },
+    "metallicRoughnessTexture": {
+     "index": 8
+    }
+   }
+  }
+ ],
+ "meshes": [
+  {
+   "name": "skid",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    },
+    {
+     "attributes": {
+      "POSITION": 4,
+      "NORMAL": 5,
+      "TEXCOORD_0": 6
+     },
+     "indices": 7,
+     "material": 1
+    },
+    {
+     "attributes": {
+      "POSITION": 8,
+      "NORMAL": 9,
+      "TEXCOORD_0": 10
+     },
+     "indices": 11,
+     "material": 2
+    }
+   ]
+  }
+ ],
+ "textures": [
+  {
+   "sampler": 0,
+   "source": 0
+  },
+  {
+   "sampler": 0,
+   "source": 1
+  },
+  {
+   "sampler": 0,
+   "source": 2
+  },
+  {
+   "sampler": 0,
+   "source": 3
+  },
+  {
+   "sampler": 0,
+   "source": 4
+  },
+  {
+   "sampler": 0,
+   "source": 5
+  },
+  {
+   "sampler": 0,
+   "source": 6
+  },
+  {
+   "sampler": 0,
+   "source": 7
+  },
+  {
+   "sampler": 0,
+   "source": 8
+  }
+ ],
+ "images": [
+  {
+   "mimeType": "image/png",
+   "name": "metal_dark_normal.png",
+   "uri": "tex/metal_dark_normal.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "metal_dark_albedo.png",
+   "uri": "tex/metal_dark_albedo.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "metal_dark_orm.png",
+   "uri": "tex/metal_dark_orm.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "generator_yellow_normal.png",
+   "uri": "tex/generator_yellow_normal.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "generator_yellow_albedo.png",
+   "uri": "tex/generator_yellow_albedo.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "generator_yellow_orm.png",
+   "uri": "tex/generator_yellow_orm.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "metal_galv_normal.png",
+   "uri": "tex/metal_galv_normal.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "metal_galv_albedo.png",
+   "uri": "tex/metal_galv_albedo.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "metal_galv_orm.png",
+   "uri": "tex/metal_galv_orm.png"
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 468,
+   "max": [
+    1.1699999570846558,
+    1.7699999809265137,
+    0.5900000333786011
+   ],
+   "min": [
+    -1.1699999570846558,
+    0,
+    -0.5900000333786011
+   ],
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 468,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 468,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5123,
+   "count": 864,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 96,
+   "max": [
+    1.0700000524520874,
+    1.3000000715255737,
+    0.47999998927116394
+   ],
+   "min": [
+    -1.0700000524520874,
+    0.21999995410442352,
+    -0.5399999618530273
+   ],
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5126,
+   "count": 96,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5126,
+   "count": 96,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5123,
+   "count": 180,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 8,
+   "componentType": 5126,
+   "count": 60,
+   "max": [
+    0.7323080897331238,
+    2.0999999046325684,
+    -0.1550000011920929
+   ],
+   "min": [
+    0.627691924571991,
+    1.7399998903274536,
+    -0.26500001549720764
+   ],
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 9,
+   "componentType": 5126,
+   "count": 60,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 10,
+   "componentType": 5126,
+   "count": 60,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 11,
+   "componentType": 5123,
+   "count": 108,
+   "type": "SCALAR"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteLength": 5616,
+   "byteOffset": 0,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 5616,
+   "byteOffset": 5616,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 3744,
+   "byteOffset": 11232,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 1728,
+   "byteOffset": 14976,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteLength": 1152,
+   "byteOffset": 16704,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 1152,
+   "byteOffset": 17856,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 768,
+   "byteOffset": 19008,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 360,
+   "byteOffset": 19776,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteLength": 720,
+   "byteOffset": 20136,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 720,
+   "byteOffset": 20856,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 480,
+   "byteOffset": 21576,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 216,
+   "byteOffset": 22056,
+   "target": 34963
+  }
+ ],
+ "samplers": [
+  {
+   "magFilter": 9729,
+   "minFilter": 9987
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 22272,
+   "uri": "desert_generator.bin"
+  }
+ ]
+}

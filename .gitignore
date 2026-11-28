@@ -32,3 +32,8 @@ __pycache__/
 models/characters/robots/humanoid_robot/simple_robot.fbx
 models/characters/robots/humanoid_robot/converted/
 models/characters/robots/humanoid_robot/**/*.tx
+
+# Locally imported Valve CS2 Dust2 VPK (de_dust2.bin is 169 MB, exceeds GitHub's 100 MB limit) and VRF extractor binaries
+models/maps/de_dust2/
+levels/vp_dust2.lvl
+tools/vrf/

@@ -71,8 +71,8 @@ char toolKey(EdTool t) {
 const char* toolHint(EdTool t) {
     switch (t) {
     case EdTool::Select:
-        return "Click to select, drag to move (Shift: whole room)  |  Arrows nudge, Shift+Arrows resize, PgUp/PgDn raise  |  "
-               "R rotate  |  Ctrl+D duplicate  |  Del delete";
+        return "Click to select, drag body to move (Shift: whole room)  |  Drag corners to resize/raise, green handle to raise/lower  |  "
+               "R rotate  |  Ctrl+D duplicate  |  Del delete  |  Esc deselect";
     case EdTool::Wall: return "Drag along the floor to draw a wall, or click for a 4 m wall  |  height = Tool height";
     case EdTool::Box: return "Drag a footprint or click for a box  |  boxes are cover players can jump onto";
     case EdTool::Floor: return "Drag a floor / platform slab  |  click a top surface to build on it (upper floors, ledges)";
@@ -127,6 +127,7 @@ void LevelEditor::setLevel(const LevelData& level, const std::string& path) {
     undo_.clear();
     redo_.clear();
     sel_ = hover_ = EdSel{};
+    hoverHandle_ = activeHandle_ = EdHandle::None;
     drag_ = Drag::None;
     exitArmed = false;
     nextGroup_ = 1;
@@ -171,9 +172,9 @@ void LevelEditor::openLevel(const LevelEntry& e) {
     openDialog = false;
     if (e.path.empty()) {
         LevelData d = levelFromGameMap(makeDustyardMap());
-        d.name = "dustyard_copy";
+        d.name = "vp_dustyard_copy";
         setLevel(d, "");
-        flash("Opened a copy of de_dustyard (saves as a new level)");
+        flash("Opened a copy of vp_dustyard (saves as a new level)");
         return;
     }
     LevelData d;
@@ -308,9 +309,10 @@ void LevelEditor::update(float dt, const Keys& k, float mx, float my, int w, int
         }
     }
     if (drag_ == Drag::None) {
+        hoverHandle_ = (tool_ == EdTool::Select && sel_.valid()) ? pickHandle(mx, my) : EdHandle::None;
         Vec3 o, d, n;
         float t = 0.0f;
-        hover_ = screenRay(mx, my, o, d) ? pick(o, d, t, n) : EdSel{};
+        hover_ = hoverHandle_ == EdHandle::None && screenRay(mx, my, o, d) ? pick(o, d, t, n) : EdSel{};
         Vec3 p;
         cursorValid_ = surfacePoint(mx, my, p);
         if (cursorValid_) cursor_ = snapXZ(p);
@@ -534,6 +536,158 @@ bool LevelEditor::selectionBounds(const EdSel& s, Vec3& mn, Vec3& mx) const {
         return true;
     default: return false;
     }
+}
+
+bool LevelEditor::worldToView(const Vec3& p, float& sx, float& sy) const {
+    Vec3 rel = p - camPos;
+    float z = dot(rel, forwardDir());
+    if (z <= 0.05f) return false;
+    float x = dot(rel, rightDir());
+    float y = dot(rel, upDir());
+    float th = std::tan(fovY * 0.5f);
+    float aspect = viewW_ / float(viewH_);
+    float ndcX = x / (z * th * aspect);
+    float ndcY = y / (z * th);
+    sx = (ndcX + 1.0f) * 0.5f * viewW_;
+    sy = (1.0f - ndcY) * 0.5f * viewH_;
+    return true;
+}
+
+bool LevelEditor::activeBounds(Vec3& mn, Vec3& mx) const {
+    if (!sel_.valid()) return false;
+    if (drag_ == Drag::ResizeBrush || (drag_ == Drag::Elevate && sel_.kind == EdSelKind::Brush)) {
+        mn = resizeBrush_.mn;
+        mx = resizeBrush_.mx;
+        return true;
+    }
+    if (drag_ == Drag::Move && sel_.kind == EdSelKind::Brush) {
+        mn = moveOrig_.mn + moveDelta_;
+        mx = moveOrig_.mx + moveDelta_;
+        return true;
+    }
+    if (drag_ == Drag::ResizeProp || (drag_ == Drag::Elevate && sel_.kind == EdSelKind::Prop) ||
+        (drag_ == Drag::MoveProp && moveStarted_ && sel_.kind == EdSelKind::Prop)) {
+        MapBox b = propCollider(moveProp_);
+        mn = {b.minX, b.minY, b.minZ};
+        mx = {b.maxX, b.maxY, b.maxZ};
+        return true;
+    }
+    if (drag_ == Drag::ResizeSite && sel_.kind == EdSelKind::Site) {
+        const BombSite& st = level_.sites[sel_.index];
+        mn = {st.x - resizeSiteCurR_, st.y, st.z - resizeSiteCurR_};
+        mx = {st.x + resizeSiteCurR_, st.y + 2.6f, st.z + resizeSiteCurR_};
+        return true;
+    }
+    if ((drag_ == Drag::Elevate || drag_ == Drag::MovePoint) && sel_.kind != EdSelKind::Brush && sel_.kind != EdSelKind::Prop) {
+        if (!selectionBounds(sel_, mn, mx)) return false;
+        Vec3 delta = movePointPos_ - pointOf(sel_);
+        mn += delta;
+        mx += delta;
+        return true;
+    }
+    if (sel_.kind == EdSelKind::Site && sel_.index >= 0 && sel_.index <= 1 && level_.hasSite[sel_.index]) {
+        const BombSite& st = level_.sites[sel_.index];
+        mn = {st.x - 0.6f, st.y, st.z - 0.6f};
+        mx = {st.x + 0.6f, st.y + 2.6f, st.z + 0.6f};
+        return true;
+    }
+    return selectionBounds(sel_, mn, mx);
+}
+
+bool LevelEditor::selectionHandles(std::vector<std::pair<EdHandle, Vec3>>& out) const {
+    out.clear();
+    if (tool_ != EdTool::Select || !sel_.valid()) return false;
+    Vec3 mn, mx;
+    if (!activeBounds(mn, mx)) return false;
+    if (sel_.kind == EdSelKind::Brush || sel_.kind == EdSelKind::Prop) {
+        for (int bits = 0; bits < 8; ++bits) {
+            EdHandle h = static_cast<EdHandle>(static_cast<int>(EdHandle::Corner000) + bits);
+            Vec3 p{(bits & 1) ? mx.x : mn.x, (bits & 2) ? mx.y : mn.y, (bits & 4) ? mx.z : mn.z};
+            out.push_back({h, p});
+        }
+    } else if (sel_.kind == EdSelKind::Site) {
+        const BombSite& st = level_.sites[sel_.index];
+        const float r = drag_ == Drag::ResizeSite ? resizeSiteCurR_ : st.radius;
+        const float y = (drag_ == Drag::Elevate || drag_ == Drag::MovePoint) ? movePointPos_.y : st.y;
+        const float cx = (drag_ == Drag::MovePoint) ? movePointPos_.x : st.x;
+        const float cz = (drag_ == Drag::MovePoint) ? movePointPos_.z : st.z;
+        out.push_back({EdHandle::Corner000, {cx - r, y + 0.08f, cz - r}});
+        out.push_back({EdHandle::Corner100, {cx + r, y + 0.08f, cz - r}});
+        out.push_back({EdHandle::Corner001, {cx - r, y + 0.08f, cz + r}});
+        out.push_back({EdHandle::Corner101, {cx + r, y + 0.08f, cz + r}});
+    }
+    // In straight top-down view (pitch <= -1.20 rad), ElevateY sits directly on top of the object's center
+    // and would intercept body-move drags; show ElevateY in all 3D and elevation views.
+    if (camPitch > -1.20f) {
+        Vec3 center{(mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f, (mn.z + mx.z) * 0.5f};
+        float dist = std::max(1.0f, length(center - camPos));
+        float stem = clampf(dist * 0.055f, 0.35f, 2.0f);
+        out.push_back({EdHandle::ElevateY, {center.x, mx.y + stem, center.z}});
+    }
+    return !out.empty();
+}
+
+EdHandle LevelEditor::pickHandle(float x, float y) const {
+    std::vector<std::pair<EdHandle, Vec3>> handles;
+    if (!selectionHandles(handles)) return EdHandle::None;
+    constexpr float kPickRadiusPx = 18.0f;
+    EdHandle best = EdHandle::None;
+    float bestScore = 1e9f;
+    for (const auto& [h, pos] : handles) {
+        float sx = 0.0f, sy = 0.0f;
+        if (!worldToView(pos, sx, sy)) continue;
+        float dx = sx - x, dy = sy - y;
+        float distPx = std::sqrt(dx * dx + dy * dy);
+        if (distPx > kPickRadiusPx) continue;
+        float depth = std::max(0.1f, dot(pos - camPos, forwardDir()));
+        // Prefer handles closer to the cursor, using camera depth to break ties when corners overlap on screen.
+        float score = distPx + depth * 0.15f;
+        if (score < bestScore) {
+            bestScore = score;
+            best = h;
+        }
+    }
+    return best;
+}
+
+bool LevelEditor::cornerRayTarget(float x, float y, bool topCorner, const Vec3& grabPos, float floorY, Vec3& out) const {
+    Vec3 o, d;
+    if (!screenRay(x, y, o, d)) return false;
+    if (!topCorner && std::fabs(d.y) > 0.08f) {
+        float t = (floorY - o.y) / d.y;
+        if (t > 0.05f && t < 2000.0f) {
+            out = o + d * t;
+            out.y = floorY;
+            return true;
+        }
+    }
+    Vec3 n = forwardDir();
+    float denom = dot(d, n);
+    if (std::fabs(denom) < 1e-4f) return false;
+    float t = dot(grabPos - o, n) / denom;
+    if (t <= 0.05f || t > 2000.0f) return false;
+    out = o + d * t;
+    if (!topCorner) out.y = floorY;
+    return true;
+}
+
+bool LevelEditor::verticalRayY(float x, float y, const Vec3& anchorPos, float& outY) const {
+    if (std::fabs(camPitch) > 1.35f) {
+        outY = anchorPos.y + (pressY_ - y) * 0.04f;
+        return true;
+    }
+    Vec3 o, d;
+    if (!screenRay(x, y, o, d)) return false;
+    Vec3 f = forwardDir();
+    Vec3 n{f.x, 0.0f, f.z};
+    if (lengthSq(n) < 1e-4f) return false;
+    n = normalize(n);
+    float denom = dot(d, n);
+    if (std::fabs(denom) < 1e-4f) return false;
+    float t = dot(anchorPos - o, n) / denom;
+    if (t <= 0.05f || t > 2000.0f) return false;
+    outY = o.y + d.y * t;
+    return true;
 }
 
 EdSel LevelEditor::pick(const Vec3& o, const Vec3& d, float& tBest, Vec3& nBest, EdSel skip) const {
@@ -994,7 +1148,8 @@ bool LevelEditor::cutOpening(float x, float y, bool door) {
 
 std::vector<Brush> LevelEditor::previewBrushes() const {
     if (drag_ == Drag::Place) return brushesFromDrag(dragA_, dragB_);
-    if (drag_ == Drag::Move) {
+    if (drag_ == Drag::ResizeBrush) return {resizeBrush_};
+    if (drag_ == Drag::Move || (drag_ == Drag::Elevate && sel_.kind == EdSelKind::Brush)) {
         std::vector<Brush> v;
         if (moveGroup_.empty()) {
             Brush b = moveOrig_;
@@ -1016,7 +1171,8 @@ std::vector<Brush> LevelEditor::previewBrushes() const {
 }
 
 bool LevelEditor::previewPoint(EdSelKind& kind, Vec3& p) const {
-    if (drag_ == Drag::MovePoint) {
+    if (drag_ == Drag::MovePoint || drag_ == Drag::ResizeSite ||
+        (drag_ == Drag::Elevate && sel_.valid() && sel_.kind != EdSelKind::Brush && sel_.kind != EdSelKind::Prop)) {
         kind = sel_.kind;
         p = movePointPos_;
         return true;
@@ -1128,7 +1284,7 @@ void LevelEditor::settleProp(MapProp& p, int skip) const {
             if (y1 <= c.minY + 0.05f || y0 >= c.maxY - 0.02f) return; // the floor it stands on, or overhead
             if (round && otherRound) {
                 float ox = (x0 + x1) * 0.5f, oz = (z0 + z1) * 0.5f;
-                float want = prop::kDrumCollide + (x1 - x0) * 0.5f + gap;
+                float want = prop::kDrumCollide * std::max(p.scaleX, p.scaleZ) + (x1 - x0) * 0.5f + gap;
                 float dx = p.x - ox, dz = p.z - oz, d = std::sqrt(dx * dx + dz * dz);
                 if (d >= want - 1e-4f) return;
                 if (d < 1e-4f) {
@@ -1148,7 +1304,7 @@ void LevelEditor::settleProp(MapProp& p, int skip) const {
             if (round) {
                 float qx = clampf(p.x, x0, x1), qz = clampf(p.z, z0, z1);
                 float dx = p.x - qx, dz = p.z - qz, d = std::sqrt(dx * dx + dz * dz);
-                const float R = prop::kDrumCollide;
+                const float R = prop::kDrumCollide * std::max(p.scaleX, p.scaleZ);
                 if (d > 1e-4f) {
                     if (d >= R - 1e-4f) return;
                     p.x = qx + dx / d * R;
@@ -1239,8 +1395,8 @@ bool LevelEditor::propAt(float x, float y, const MapProp& base, int skip, MapPro
 }
 
 bool LevelEditor::previewProp(MapProp& out) const {
-    if (drag_ == Drag::MoveProp) {
-        if (!moveStarted_) return false;
+    if (drag_ == Drag::MoveProp || drag_ == Drag::ResizeProp || (drag_ == Drag::Elevate && sel_.kind == EdSelKind::Prop)) {
+        if (drag_ == Drag::MoveProp && !moveStarted_) return false;
         out = moveProp_;
         return true;
     }
@@ -1306,11 +1462,74 @@ void LevelEditor::mouseDown(float x, float y, bool shift, bool) {
     mouseX_ = x;
     mouseY_ = y;
     if (tool_ == EdTool::Select) {
+        if (sel_.valid()) {
+            EdHandle h = pickHandle(x, y);
+            if (h != EdHandle::None) {
+                activeHandle_ = h;
+                hoverHandle_ = h;
+                pressX_ = x;
+                pressY_ = y;
+                selectionBounds(sel_, resizeOrigMn_, resizeOrigMx_);
+                std::vector<std::pair<EdHandle, Vec3>> handles;
+                selectionHandles(handles);
+                resizeGrabPos_ = (resizeOrigMn_ + resizeOrigMx_) * 0.5f;
+                for (const auto& [hk, hp] : handles)
+                    if (hk == h) resizeGrabPos_ = hp;
+                if (h == EdHandle::ElevateY) {
+                    elevateGrabY_ = resizeGrabPos_.y;
+                    verticalRayY(x, y, resizeGrabPos_, elevateGrabY_);
+                    if (sel_.kind == EdSelKind::Brush) {
+                        moveOrig_ = level_.brushes[sel_.index];
+                        resizeBrush_ = moveOrig_;
+                        moveGroup_.clear();
+                        moveGroupOrig_.clear();
+                        if (shift && moveOrig_.group > 0) {
+                            for (int i = 0; i < static_cast<int>(level_.brushes.size()); ++i) {
+                                if (level_.brushes[i].group == moveOrig_.group) {
+                                    moveGroup_.push_back(i);
+                                    moveGroupOrig_.push_back(level_.brushes[i]);
+                                }
+                            }
+                        }
+                        moveDelta_ = {};
+                    } else if (sel_.kind == EdSelKind::Prop) {
+                        resizePropOrig_ = level_.props[sel_.index];
+                        moveProp_ = resizePropOrig_;
+                        moveStarted_ = true;
+                    } else {
+                        movePointPos_ = pointOf(sel_);
+                    }
+                    drag_ = Drag::Elevate;
+                    return;
+                }
+                if (sel_.kind == EdSelKind::Brush) {
+                    moveOrig_ = level_.brushes[sel_.index];
+                    resizeBrush_ = moveOrig_;
+                    drag_ = Drag::ResizeBrush;
+                    return;
+                }
+                if (sel_.kind == EdSelKind::Prop) {
+                    resizePropOrig_ = level_.props[sel_.index];
+                    moveProp_ = resizePropOrig_;
+                    moveStarted_ = true;
+                    drag_ = Drag::ResizeProp;
+                    return;
+                }
+                if (sel_.kind == EdSelKind::Site) {
+                    resizeSiteOrigR_ = level_.sites[sel_.index].radius;
+                    resizeSiteCurR_ = resizeSiteOrigR_;
+                    movePointPos_ = pointOf(sel_);
+                    drag_ = Drag::ResizeSite;
+                    return;
+                }
+            }
+        }
         Vec3 o, d, n;
         float t;
         screenRay(x, y, o, d);
         EdSel s = pick(o, d, t, n);
         sel_ = s;
+        activeHandle_ = EdHandle::None;
         if (!s.valid()) return;
         if (s.kind == EdSelKind::Prop) {
             moveProp_ = level_.props[s.index];
@@ -1424,6 +1643,90 @@ void LevelEditor::mouseMove(float x, float y) {
             if (propAt(x, y, level_.props[sel_.index], sel_.index, q)) moveProp_ = q;
         }
         break;
+    case Drag::ResizeBrush: {
+        int bits = static_cast<int>(activeHandle_) - static_cast<int>(EdHandle::Corner000);
+        if (bits < 0 || bits > 7) break;
+        const bool maxX = (bits & 1) != 0, maxY = (bits & 2) != 0, maxZ = (bits & 4) != 0;
+        Vec3 hit;
+        if (!cornerRayTarget(x, y, maxY, resizeGrabPos_, resizeOrigMn_.y, hit)) break;
+        const float kMin = 0.2f;
+        Brush b = moveOrig_;
+        if (maxX) b.mx.x = std::max(resizeOrigMn_.x + kMin, snap(hit.x));
+        else b.mn.x = std::min(resizeOrigMx_.x - kMin, snap(hit.x));
+        if (maxZ) b.mx.z = std::max(resizeOrigMn_.z + kMin, snap(hit.z));
+        else b.mn.z = std::min(resizeOrigMx_.z - kMin, snap(hit.z));
+        if (maxY) b.mx.y = std::max(resizeOrigMn_.y + kMin, snap(hit.y));
+        resizeBrush_ = b;
+        break;
+    }
+    case Drag::ResizeProp: {
+        int bits = static_cast<int>(activeHandle_) - static_cast<int>(EdHandle::Corner000);
+        if (bits < 0 || bits > 7) break;
+        const bool maxX = (bits & 1) != 0, maxY = (bits & 2) != 0, maxZ = (bits & 4) != 0;
+        Vec3 hit;
+        if (!cornerRayTarget(x, y, maxY, resizeGrabPos_, resizeOrigMn_.y, hit)) break;
+        const float kMin = 0.2f;
+        Vec3 nmn = resizeOrigMn_, nmx = resizeOrigMx_;
+        if (maxX) nmx.x = std::max(resizeOrigMn_.x + kMin, snap(hit.x));
+        else nmn.x = std::min(resizeOrigMx_.x - kMin, snap(hit.x));
+        if (maxZ) nmx.z = std::max(resizeOrigMn_.z + kMin, snap(hit.z));
+        else nmn.z = std::min(resizeOrigMx_.z - kMin, snap(hit.z));
+        if (maxY) nmx.y = std::max(resizeOrigMn_.y + kMin, snap(hit.y));
+        const float origW = std::max(0.1f, resizeOrigMx_.x - resizeOrigMn_.x);
+        const float origH = std::max(0.1f, resizeOrigMx_.y - resizeOrigMn_.y);
+        const float origD = std::max(0.1f, resizeOrigMx_.z - resizeOrigMn_.z);
+        const float rx = (nmx.x - nmn.x) / origW;
+        const float ry = (nmx.y - nmn.y) / origH;
+        const float rz = (nmx.z - nmn.z) / origD;
+        const bool side = std::fabs(std::sin(resizePropOrig_.yaw)) > 0.70710678f;
+        const float localRx = side ? rz : rx;
+        const float localRz = side ? rx : rz;
+        MapProp pr = resizePropOrig_;
+        const PropModelDef* md = propModelOf(pr);
+        if (pr.type == PropType::Drum || (md && md->pole)) {
+            float rRatio = std::sqrt(std::max(0.01f, localRx * localRz));
+            pr.scaleX = pr.scaleZ = clampf(resizePropOrig_.scaleX * rRatio, 0.25f, 8.0f);
+            if (maxY) pr.scaleY = clampf(resizePropOrig_.scaleY * ry, 0.25f, 8.0f);
+        } else {
+            pr.scaleX = clampf(resizePropOrig_.scaleX * localRx, 0.25f, 8.0f);
+            pr.scaleZ = clampf(resizePropOrig_.scaleZ * localRz, 0.25f, 8.0f);
+            if (maxY) pr.scaleY = clampf(resizePropOrig_.scaleY * ry, 0.25f, 8.0f);
+        }
+        clampProp(pr);
+        MapBox curB = propCollider(pr);
+        pr.x += maxX ? (resizeOrigMn_.x - curB.minX) : (resizeOrigMx_.x - curB.maxX);
+        pr.z += maxZ ? (resizeOrigMn_.z - curB.minZ) : (resizeOrigMx_.z - curB.maxZ);
+        moveProp_ = pr;
+        break;
+    }
+    case Drag::ResizeSite: {
+        Vec3 hit;
+        if (!cornerRayTarget(x, y, false, resizeGrabPos_, resizeOrigMn_.y, hit)) break;
+        Vec3 c = pointOf(sel_);
+        float r = std::max(std::fabs(hit.x - c.x), std::fabs(hit.z - c.z));
+        resizeSiteCurR_ = clampf(snap(r), 2.0f, 12.0f);
+        break;
+    }
+    case Drag::Elevate: {
+        float curY = elevateGrabY_;
+        if (!verticalRayY(x, y, resizeGrabPos_, curY)) break;
+        float dy = snap(curY - elevateGrabY_);
+        if (sel_.kind == EdSelKind::Brush) {
+            dy = std::max(dy, -resizeOrigMn_.y);
+            moveDelta_ = {0.0f, dy, 0.0f};
+            resizeBrush_ = moveOrig_;
+            resizeBrush_.mn.y += dy;
+            resizeBrush_.mx.y += dy;
+        } else if (sel_.kind == EdSelKind::Prop) {
+            moveProp_ = resizePropOrig_;
+            moveProp_.y = std::max(0.0f, resizePropOrig_.y + dy);
+        } else {
+            Vec3 orig = pointOf(sel_);
+            float minY = (sel_.kind == EdSelKind::Light || sel_.kind == EdSelKind::Sound) ? 0.1f : 0.0f;
+            movePointPos_ = {orig.x, std::max(minY, orig.y + dy), orig.z};
+        }
+        break;
+    }
     default: break;
     }
 }
@@ -1431,6 +1734,7 @@ void LevelEditor::mouseMove(float x, float y) {
 void LevelEditor::mouseUp(float, float) {
     Drag d = drag_;
     drag_ = Drag::None;
+    activeHandle_ = EdHandle::None;
     if (d == Drag::Place) {
         std::vector<Brush> add = brushesFromDrag(dragA_, dragB_);
         if (add.empty()) return;
@@ -1509,6 +1813,54 @@ void LevelEditor::mouseUp(float, float) {
         pushUndo();
         level_.props[sel_.index] = moveProp_;
         modified();
+    } else if (d == Drag::ResizeBrush) {
+        if (sel_.kind != EdSelKind::Brush || sel_.index >= static_cast<int>(level_.brushes.size())) return;
+        if (length(resizeBrush_.mn - moveOrig_.mn) + length(resizeBrush_.mx - moveOrig_.mx) < 1e-4f) return;
+        pushUndo();
+        level_.brushes[sel_.index] = resizeBrush_;
+        modified();
+    } else if (d == Drag::ResizeProp) {
+        if (sel_.kind != EdSelKind::Prop || sel_.index >= static_cast<int>(level_.props.size())) return;
+        const MapProp& cur = level_.props[sel_.index];
+        if (std::fabs(cur.x - moveProp_.x) + std::fabs(cur.y - moveProp_.y) + std::fabs(cur.z - moveProp_.z) +
+                std::fabs(cur.scaleX - moveProp_.scaleX) + std::fabs(cur.scaleY - moveProp_.scaleY) + std::fabs(cur.scaleZ - moveProp_.scaleZ) <
+            1e-4f)
+            return;
+        pushUndo();
+        level_.props[sel_.index] = moveProp_;
+        modified();
+    } else if (d == Drag::ResizeSite) {
+        if (sel_.kind != EdSelKind::Site || sel_.index < 0 || sel_.index > 1) return;
+        if (std::fabs(resizeSiteCurR_ - resizeSiteOrigR_) < 1e-4f) return;
+        pushUndo();
+        level_.sites[sel_.index].radius = resizeSiteCurR_;
+        modified();
+    } else if (d == Drag::Elevate) {
+        if (sel_.kind == EdSelKind::Brush && sel_.index < static_cast<int>(level_.brushes.size())) {
+            if (std::fabs(moveDelta_.y) < 1e-4f) return;
+            pushUndo();
+            if (moveGroup_.empty()) {
+                Brush& b = level_.brushes[sel_.index];
+                b.mn = moveOrig_.mn + moveDelta_;
+                b.mx = moveOrig_.mx + moveDelta_;
+            } else {
+                for (size_t i = 0; i < moveGroup_.size(); ++i) {
+                    level_.brushes[moveGroup_[i]].mn = moveGroupOrig_[i].mn + moveDelta_;
+                    level_.brushes[moveGroup_[i]].mx = moveGroupOrig_[i].mx + moveDelta_;
+                }
+            }
+            modified();
+        } else if (sel_.kind == EdSelKind::Prop && sel_.index < static_cast<int>(level_.props.size())) {
+            if (std::fabs(moveProp_.y - resizePropOrig_.y) < 1e-4f) return;
+            pushUndo();
+            level_.props[sel_.index].y = moveProp_.y;
+            modified();
+        } else if (sel_.valid()) {
+            if (std::fabs(movePointPos_.y - pointOf(sel_).y) < 1e-4f) return;
+            pushUndo();
+            setPointOf(sel_, movePointPos_);
+            modified();
+        }
     }
 }
 
@@ -1519,6 +1871,7 @@ void LevelEditor::mouseUp(float, float) {
 void LevelEditor::setTool(EdTool t) {
     tool_ = t;
     drag_ = Drag::None;
+    hoverHandle_ = activeHandle_ = EdHandle::None;
     if (t != EdTool::Select) sel_ = EdSel{};
 }
 
@@ -1549,11 +1902,25 @@ void LevelEditor::adjust(EdProp p, int sign) {
                                                  : prop::kPalletWeathers;
             pr.variant = ((pr.variant + (sign > 0 ? 1 : -1)) % n + n) % n;
         }
-        if (p == EdProp::PropCount || p == EdProp::SizeY) pr.count += sign > 0 ? 1 : -1;
-        if (p == EdProp::PropLength || ((p == EdProp::SizeX || p == EdProp::SizeZ) && pr.type == PropType::Sandbags)) pr.length += 0.2f * s;
+        if (p == EdProp::PropScale) {
+            const float step = 0.15f * s;
+            pr.scaleX += step;
+            pr.scaleY += step;
+            pr.scaleZ += step;
+        }
+        if (p == EdProp::PropCount || (p == EdProp::SizeY && (pr.type == PropType::PalletStack || pr.type == PropType::Sandbags)))
+            pr.count += sign > 0 ? 1 : -1;
+        else if (p == EdProp::SizeY)
+            pr.scaleY += 0.15f * s;
+        if (p == EdProp::PropLength || ((p == EdProp::SizeX || p == EdProp::SizeZ) && pr.type == PropType::Sandbags))
+            pr.length += 0.2f * s;
+        else if (p == EdProp::SizeX)
+            pr.scaleX += 0.15f * s;
+        else if (p == EdProp::SizeZ)
+            pr.scaleZ += 0.15f * s;
         clampProp(pr);
     };
-    bool propOnly = p == EdProp::PropVariant || p == EdProp::PropCount || p == EdProp::PropLength;
+    bool propOnly = p == EdProp::PropVariant || p == EdProp::PropCount || p == EdProp::PropLength || p == EdProp::PropScale;
     if (propOnly && sel_.kind != EdSelKind::Prop) {
         propSetting(propTpl_[static_cast<int>(propType_)]);
         return;
@@ -1879,9 +2246,17 @@ bool LevelEditor::keyPress(int vk, bool ctrl, bool shift) {
         else stepWorkFloor(-1);
         return true;
     case VK_ESCAPE:
-        if (drag_ != Drag::None) drag_ = Drag::None;
-        else if (sel_.valid()) sel_ = EdSel{};
-        else setTool(EdTool::Select);
+        if (drag_ != Drag::None) {
+            drag_ = Drag::None;
+            activeHandle_ = EdHandle::None;
+        } else if (tool_ != EdTool::Select) {
+            tool_ = EdTool::Select;
+            hoverHandle_ = EdHandle::None;
+            flash(sel_.valid() ? "Select tool  -  drag corners to resize/raise, green handle to elevate, or body to move" : "Select tool");
+        } else if (sel_.valid()) {
+            sel_ = EdSel{};
+            hoverHandle_ = EdHandle::None;
+        }
         return true;
     default: return false;
     }

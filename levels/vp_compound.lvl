@@ -1,0 +1,153 @@
+vectorpoint-level 1
+name vp_compound
+size 76.000 80.000
+ground concrete
+# Built in Blender 5.3 (CS2 Dust2/Nuke + Bodycam industrial compound): exact PBR glTF + synchronized colliders.
+model maps\compound\game\compound.gltf
+station 10.000 0.000 45.000 0.0
+station 18.000 0.000 62.000 180.0
+station 34.000 0.000 47.000 90.0
+station 42.000 0.000 44.000 -90.0
+station 58.000 0.000 58.000 180.0
+station 70.000 0.000 48.000 -90.0
+station 61.000 0.000 26.000 0.0
+station 10.000 0.000 23.000 0.0
+flag 57.000 0.000 54.000
+extract 38.000 0.000 8.000 3.50
+brush box wall sandstone 0.000 0.000 0.000 76.000 6.200 1.500 +z 0 model
+brush box wall concrete 0.000 0.000 78.500 76.000 6.400 80.000 +z 0 model
+brush box wall sandstone 0.000 0.000 1.500 1.500 6.600 78.500 +z 0 model
+brush box wall concrete 74.500 0.000 1.500 76.000 6.200 42.000 +z 0 model
+brush box wall concrete 74.500 0.000 42.000 76.000 8.600 67.000 +z 0 model
+brush box wall concrete 74.500 0.000 67.000 76.000 6.200 78.500 +z 0 model
+brush box wall sandstone 1.500 0.000 16.900 6.000 7.350 18.100 +z 0 model
+brush box wall sandstone 13.000 0.000 16.900 18.000 7.350 18.100 +z 0 model
+brush box wall sandstone 6.000 5.870 16.900 13.000 7.350 18.100 +z 0 model
+brush box wall sandstone 18.000 0.000 16.500 28.500 5.400 19.500 +z 0 model
+brush box wall sandstone 28.500 0.000 17.400 34.000 8.050 18.600 +z 0 model
+brush box wall sandstone 42.000 0.000 17.400 47.500 8.050 18.600 +z 0 model
+brush box wall sandstone 34.000 6.480 17.400 42.000 8.050 18.600 +z 0 model
+brush box wall concrete 47.500 0.000 16.500 55.500 5.400 19.500 +z 0 model
+brush box wall concrete 68.500 0.000 16.500 74.500 5.200 19.500 +z 0 model
+brush box crate metal 56.070 0.000 17.870 56.330 1.050 18.130 +z 0 model
+brush box crate metal 67.670 0.000 17.870 67.930 1.050 18.130 +z 0 model
+brush box crate concrete 22.000 0.000 13.800 25.000 1.150 15.000 +z 0 model
+brush box crate concrete 50.500 0.000 13.160 53.500 1.050 13.840 +z 0 model
+brush box wall sandstone 19.500 0.000 19.500 22.000 5.600 33.500 +z 0 model
+brush box wall sandstone 25.500 0.000 45.500 27.500 5.600 50.000 +z 0 model
+brush box wall sandstone 25.800 0.000 50.000 27.200 6.850 50.500 +z 0 model
+brush box wall sandstone 25.800 0.000 56.500 27.200 6.850 66.500 +z 0 model
+brush box wall sandstone 25.800 5.460 50.500 27.200 6.850 56.500 +z 0 model
+brush box wall sandstone 1.500 0.000 27.900 6.500 7.950 29.100 +z 0 model
+brush box wall sandstone 14.500 0.000 27.900 19.500 7.950 29.100 +z 0 model
+brush box wall sandstone 6.500 6.380 27.900 14.500 7.950 29.100 +z 0 model
+brush box crate concrete 14.860 0.000 21.600 15.540 1.050 24.400 +z 0 model
+brush box crate crate 4.480 0.000 35.780 5.920 1.260 37.220 +z 0 model
+brush box crate wood 13.000 0.000 41.360 16.000 1.850 41.640 +z 0 model
+brush box wall sandstone 1.500 0.000 65.300 12.000 7.800 66.700 +z 0 model
+brush box wall sandstone 19.500 0.000 65.300 26.500 7.800 66.700 +z 0 model
+brush box wall sandstone 12.000 6.275 65.300 19.500 7.800 66.700 +z 0 model
+brush box crate crate 11.450 0.000 53.250 12.950 1.280 54.750 +z 0 model
+brush box crate crate 13.120 0.000 53.720 14.480 1.220 55.080 +z 0 model
+brush box crate crate 12.440 1.260 53.640 13.560 2.280 54.760 +z 0 model
+brush box crate metal 19.700 0.000 59.400 23.500 2.450 61.600 +z 0 model
+brush box crate metal 2.325 0.000 54.400 3.675 0.150 57.600 +z 0 model
+brush box platform wood 2.325 2.250 54.400 3.675 2.350 57.600 +z 0 model
+brush box crate sandstone 7.200 0.000 46.800 10.600 1.220 48.200 +z 0 model
+brush box crate concrete 17.100 0.000 48.660 19.900 1.050 49.340 +z 0 model
+brush box wall brick 26.500 0.000 36.500 28.500 3.150 41.500 +z 0 model
+brush box wall brick 45.500 0.000 36.500 47.500 3.150 41.500 +z 0 model
+brush box platform concrete 26.500 2.800 36.500 47.500 3.150 41.500 +z 0 model
+brush box wall brick 28.500 3.150 36.390 45.500 4.180 36.710 +z 0 model
+brush box wall brick 28.500 3.150 41.290 45.500 4.180 41.610 +z 0 model
+brush ramp platform concrete 18.500 0.000 36.800 26.500 3.150 41.200 +x 0 model
+brush box platform concrete 45.500 0.000 36.500 49.000 3.150 41.500 +z 0 model
+brush ramp platform concrete 45.800 0.000 28.000 49.000 3.150 36.500 +z 0 model
+brush box crate wood 31.400 0.000 27.360 34.600 2.050 27.640 +z 0 model
+brush box crate concrete 40.100 0.000 30.160 42.900 1.050 30.840 +z 0 model
+brush box wall metal 28.380 0.000 23.000 28.620 2.350 31.500 +z 0 model
+brush box wall metal 45.380 0.000 46.000 45.620 2.350 53.500 +z 0 model
+brush box crate metal 35.950 0.000 50.350 38.050 1.380 51.650 +z 0 model
+brush box crate crate 31.780 0.000 56.780 33.220 1.260 58.220 +z 0 model
+brush box crate concrete 40.100 0.000 57.660 42.900 1.050 58.340 +z 0 model
+brush box wall concrete 26.500 0.000 65.300 34.000 7.550 66.700 +z 0 model
+brush box wall concrete 41.000 0.000 65.300 48.000 7.550 66.700 +z 0 model
+brush box wall concrete 34.000 6.070 65.300 41.000 7.550 66.700 +z 0 model
+brush box wall concrete 47.500 0.000 19.500 49.500 5.400 27.500 +z 0 model
+brush box crate metal 66.100 0.000 25.500 68.300 2.450 29.500 +z 0 model
+brush box crate metal 73.250 0.000 33.450 73.950 3.800 35.550 +z 0 model
+brush box crate concrete 54.600 0.000 29.160 57.400 1.050 29.840 +z 0 model
+brush box crate crate 59.780 0.000 34.280 61.220 1.260 35.720 +z 0 model
+brush box wall concrete 48.000 0.000 41.500 56.000 8.400 42.700 +z 0 model
+brush box wall concrete 63.500 0.000 41.500 74.500 8.400 42.700 +z 0 model
+brush box wall metal 56.000 4.000 41.500 63.500 8.400 42.700 +z 0 model
+brush box crate metal 55.270 0.000 40.470 55.530 1.050 40.730 +z 0 model
+brush box crate metal 63.970 0.000 40.470 64.230 1.050 40.730 +z 0 model
+brush box wall concrete 47.400 0.000 42.700 48.600 8.400 53.500 +z 0 model
+brush box wall concrete 47.400 0.000 60.000 48.600 8.400 66.500 +z 0 model
+brush box wall metal 47.400 3.600 53.500 48.600 8.400 60.000 +z 0 model
+brush box wall concrete 48.000 0.000 65.400 56.500 8.400 66.600 +z 0 model
+brush box wall concrete 64.000 0.000 65.400 74.500 8.400 66.600 +z 0 model
+brush box wall metal 56.500 3.800 65.400 64.000 8.400 66.600 +z 0 model
+brush box wall metal 47.400 8.150 41.800 75.500 8.600 47.500 +z 0 model
+brush box wall metal 47.400 8.150 51.000 75.500 8.600 57.500 +z 0 model
+brush box wall metal 47.400 8.150 61.000 75.500 8.600 66.800 +z 0 model
+brush box wall metal 62.250 0.000 53.250 64.750 5.800 55.750 +z 0 model
+brush box crate metal 51.400 0.000 46.900 55.000 2.450 49.100 +z 0 model
+brush box crate metal 66.400 0.000 59.400 70.000 2.450 61.600 +z 0 model
+brush box crate metal 73.350 0.000 51.450 74.050 3.800 53.550 +z 0 model
+brush box crate metal 50.950 0.000 61.550 53.050 1.380 62.850 +z 0 model
+brush box crate crate 57.800 0.000 46.100 59.200 1.240 47.500 +z 0 model
+brush box crate concrete 25.000 0.000 71.160 28.000 1.050 71.840 +z 0 model
+brush box crate concrete 48.000 0.000 71.160 51.000 1.050 71.840 +z 0 model
+brush box crate metal 55.470 0.000 67.270 55.730 1.050 67.530 +z 0 model
+brush box crate metal 64.670 0.000 67.270 64.930 1.050 67.530 +z 0 model
+spawn T 26.000 0.000 6.500 0.0
+spawn T 30.000 0.000 6.500 0.0
+spawn T 34.000 0.000 6.500 0.0
+spawn T 38.000 0.000 6.500 0.0
+spawn T 42.000 0.000 6.500 0.0
+spawn T 46.000 0.000 6.500 0.0
+spawn T 28.000 0.000 10.000 0.0
+spawn T 32.000 0.000 10.000 0.0
+spawn T 36.000 0.000 10.000 0.0
+spawn T 40.000 0.000 10.000 0.0
+spawn T 44.000 0.000 10.000 0.0
+spawn T 50.000 0.000 8.500 0.0
+spawn CT 26.000 0.000 75.000 180.0
+spawn CT 30.000 0.000 75.000 180.0
+spawn CT 34.000 0.000 75.000 180.0
+spawn CT 38.000 0.000 75.000 180.0
+spawn CT 42.000 0.000 75.000 180.0
+spawn CT 46.000 0.000 75.000 180.0
+spawn CT 22.000 0.000 74.500 180.0
+spawn CT 32.000 0.000 72.000 180.0
+spawn CT 36.000 0.000 72.000 180.0
+spawn CT 40.000 0.000 72.000 180.0
+spawn CT 44.000 0.000 72.000 180.0
+spawn CT 54.000 0.000 74.500 180.0
+site A 16.000 0.000 57.500 4.000
+site B 57.500 0.000 54.000 4.000
+callout 1.500 1.500 74.500 17.500 T Courtyard
+callout 1.500 17.500 22.000 44.000 A Long
+callout 1.500 44.000 26.500 66.000 Site A Courtyard
+callout 26.500 35.000 49.000 43.000 Mid Overpass
+callout 26.500 18.000 48.000 66.000 Mid Courtyard
+callout 48.000 18.000 74.500 42.000 Bay 51 Yard
+callout 48.000 42.000 74.500 66.000 Site B Reactor Hall
+callout 1.500 66.000 74.500 78.500 CT Staging
+light 10.500 4.200 28.500 1.000 0.880 0.680 9.000 12.000
+light 37.000 2.550 39.000 1.000 0.850 0.600 10.000 12.000
+light 54.000 5.900 47.500 1.000 0.940 0.800 15.000 17.000
+light 54.000 5.900 59.500 1.000 0.940 0.800 15.000 17.000
+light 62.000 5.900 47.500 1.000 0.940 0.800 15.000 17.000
+light 62.000 5.900 59.500 1.000 0.940 0.800 15.000 17.000
+light 69.500 5.900 47.500 1.000 0.940 0.800 15.000 17.000
+light 69.500 5.900 59.500 1.000 0.940 0.800 15.000 17.000
+light 65.100 2.800 54.500 0.250 0.780 1.000 11.000 12.000
+light 61.900 2.800 54.500 0.250 0.780 1.000 11.000 12.000
+light 63.500 2.800 56.100 0.250 0.780 1.000 11.000 12.000
+light 63.500 2.800 52.900 0.250 0.780 1.000 11.000 12.000
+light 16.000 5.200 72.000 0.950 0.960 1.000 10.000 16.000
+light 38.000 5.200 72.000 0.950 0.960 1.000 10.000 16.000
+light 60.000 5.200 72.000 0.950 0.960 1.000 10.000 16.000

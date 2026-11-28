@@ -1,0 +1,540 @@
+{
+ "base": {
+  "jaket": {
+   "albedo": "jaket_albedo.png",
+   "normal": "jaket_normal.png",
+   "orm": "jaket_orm.png"
+  },
+  "pants": {
+   "albedo": "pants_albedo.png",
+   "normal": "pants_normal.png",
+   "orm": "pants_orm.png"
+  },
+  "armor": {
+   "albedo": "armor_albedo.png",
+   "normal": "armor_normal.png",
+   "orm": "armor_orm.png"
+  },
+  "neck": {
+   "albedo": "neck_albedo.png",
+   "normal": "neck_normal.png",
+   "orm": "neck_orm.png"
+  },
+  "shoulder": {
+   "albedo": "shoulder_albedo.png",
+   "normal": "shoulder_normal.png",
+   "orm": "shoulder_orm.png"
+  },
+  "helmet": {
+   "albedo": "helmet_albedo.png",
+   "normal": "helmet_normal.png",
+   "orm": "helmet_orm.png"
+  },
+  "helmbelt": {
+   "albedo": "helmbelt_albedo.png",
+   "normal": "helmbelt_normal.png",
+   "orm": "helmbelt_orm.png"
+  },
+  "cap": {
+   "albedo": "cap_albedo.png",
+   "normal": "cap_normal.png",
+   "orm": "cap_orm.png"
+  },
+  "boonie": {
+   "albedo": "boonie_albedo.png",
+   "normal": "boonie_normal.png",
+   "orm": "boonie_orm.png"
+  },
+  "hat": {
+   "albedo": "hat_albedo.png",
+   "normal": "hat_normal.png",
+   "orm": "hat_orm.png"
+  },
+  "backpack": {
+   "albedo": "backpack_albedo.png",
+   "normal": "backpack_normal.png",
+   "orm": "backpack_orm.png"
+  },
+  "backpack2": {
+   "albedo": "backpack2_albedo.png",
+   "normal": "backpack2_normal.png",
+   "orm": "backpack2_orm.png"
+  },
+  "balaclava": {
+   "albedo": "balaclava_albedo.png",
+   "normal": "balaclava_normal.png",
+   "orm": "balaclava_orm.png"
+  },
+  "baf": {
+   "albedo": "baf_albedo.png",
+   "normal": "baf_normal.png",
+   "orm": "baf_orm.png"
+  },
+  "mask": {
+   "albedo": "mask_albedo.png",
+   "normal": "mask_normal.png",
+   "orm": "mask_orm.png"
+  },
+  "gasmask": {
+   "albedo": "gasmask_albedo.png",
+   "normal": "gasmask_normal.png",
+   "orm": "gasmask_orm.png"
+  },
+  "gascyl": {
+   "albedo": "gascyl_albedo.png",
+   "normal": "gascyl_normal.png",
+   "orm": "gascyl_orm.png"
+  },
+  "belt": {
+   "albedo": "belt_albedo.png",
+   "normal": "belt_normal.png",
+   "orm": "belt_orm.png"
+  },
+  "gloves": {
+   "albedo": "gloves_albedo.png",
+   "normal": "gloves_normal.png",
+   "orm": "gloves_orm.png"
+  },
+  "boots": {
+   "albedo": "boots_albedo.png",
+   "normal": "boots_normal.png",
+   "orm": "boots_orm.png"
+  },
+  "head": {
+   "albedo": "head_albedo.png",
+   "normal": "head_normal.png",
+   "orm": "head_orm.png"
+  },
+  "eyes": {
+   "albedo": "eyes_albedo.png",
+   "normal": "eyes_normal.png",
+   "orm": "eyes_orm.png"
+  },
+  "beard": {
+   "albedo": "beard_albedo.png",
+   "normal": null,
+   "orm": null
+  },
+  "nvg": {
+   "albedo": "nvg_albedo.png",
+   "normal": "nvg_normal.png",
+   "orm": "nvg_orm.png"
+  },
+  "nvg2": {
+   "albedo": "nvg2_albedo.png",
+   "normal": "nvg2_normal.png",
+   "orm": "nvg2_orm.png"
+  },
+  "nvgmount": {
+   "albedo": "nvgmount_albedo.png",
+   "normal": "nvgmount_normal.png",
+   "orm": "nvgmount_orm.png"
+  },
+  "goggles": {
+   "albedo": "goggles_albedo.png",
+   "normal": "goggles_normal.png",
+   "orm": "goggles_orm.png"
+  },
+  "glassframe": {
+   "albedo": "glassframe_albedo.png",
+   "normal": "glassframe_normal.png",
+   "orm": "glassframe_orm.png"
+  },
+  "headphone": {
+   "albedo": "headphone_albedo.png",
+   "normal": "headphone_normal.png",
+   "orm": "headphone_orm.png"
+  },
+  "helmphone": {
+   "albedo": "helmphone_albedo.png",
+   "normal": "helmphone_normal.png",
+   "orm": "helmphone_orm.png"
+  },
+  "ptt": {
+   "albedo": "ptt_albedo.png",
+   "normal": "ptt_normal.png",
+   "orm": "ptt_orm.png"
+  },
+  "cord": {
+   "albedo": "cord_albedo.png",
+   "normal": "cord_normal.png",
+   "orm": "cord_orm.png"
+  },
+  "radio": {
+   "albedo": "radio_albedo.png",
+   "normal": "radio_normal.png",
+   "orm": "radio_orm.png"
+  },
+  "bagradio": {
+   "albedo": "bagradio_albedo.png",
+   "normal": "bagradio_normal.png",
+   "orm": "bagradio_orm.png"
+  },
+  "antenna": {
+   "albedo": "antenna_albedo.png",
+   "normal": "antenna_normal.png",
+   "orm": "antenna_orm.png"
+  },
+  "phone": {
+   "albedo": "phone_albedo.png",
+   "normal": "phone_normal.png",
+   "orm": "phone_orm.png"
+  },
+  "bagphone": {
+   "albedo": "bagphone_albedo.png",
+   "normal": "bagphone_normal.png",
+   "orm": "bagphone_orm.png"
+  },
+  "bag1": {
+   "albedo": "bag1_albedo.png",
+   "normal": "bag1_normal.png",
+   "orm": "bag1_orm.png"
+  },
+  "bag2": {
+   "albedo": "bag2_albedo.png",
+   "normal": "bag2_normal.png",
+   "orm": "bag2_orm.png"
+  },
+  "bagmag": {
+   "albedo": "bagmag_albedo.png",
+   "normal": "bagmag_normal.png",
+   "orm": "bagmag_orm.png"
+  },
+  "mag": {
+   "albedo": "mag_albedo.png",
+   "normal": "mag_normal.png",
+   "orm": "mag_orm.png"
+  },
+  "tourniquet": {
+   "albedo": "tourniquet_albedo.png",
+   "normal": "tourniquet_normal.png",
+   "orm": "tourniquet_orm.png"
+  },
+  "m18": {
+   "albedo": "m18_albedo.png",
+   "normal": "m18_normal.png",
+   "orm": "m18_orm.png"
+  },
+  "scissors": {
+   "albedo": "scissors_albedo.png",
+   "normal": "scissors_normal.png",
+   "orm": "scissors_orm.png"
+  },
+  "holster": {
+   "albedo": "holster_albedo.png",
+   "normal": "holster_normal.png",
+   "orm": "holster_orm.png"
+  },
+  "gun": {
+   "albedo": "gun_albedo.png",
+   "normal": "gun_normal.png",
+   "orm": "gun_orm.png"
+  },
+  "kneeholster": {
+   "albedo": "kneeholster_albedo.png",
+   "normal": "kneeholster_normal.png",
+   "orm": "kneeholster_orm.png"
+  },
+  "kneepad": {
+   "albedo": "kneepad_albedo.png",
+   "normal": "kneepad_normal.png",
+   "orm": "kneepad_orm.png"
+  },
+  "dumppouch": {
+   "albedo": "dumppouch_albedo.png",
+   "normal": "dumppouch_normal.png",
+   "orm": "dumppouch_orm.png"
+  },
+  "watch": {
+   "albedo": "watch_albedo.png",
+   "normal": "watch_normal.png",
+   "orm": "watch_orm.png"
+  },
+  "flag": {
+   "albedo": "flag_albedo.png",
+   "normal": "flag_normal.png",
+   "orm": "flag_orm.png"
+  },
+  "akum": {
+   "albedo": "akum_albedo.png",
+   "normal": "akum_normal.png",
+   "orm": "akum_orm.png"
+  },
+  "bag223": {
+   "albedo": "bag223_albedo.png",
+   "normal": "bag223_normal.png",
+   "orm": "bag223_orm.png"
+  },
+  "camera": {
+   "albedo": "camera_albedo.png",
+   "normal": "camera_normal.png",
+   "orm": "camera_orm.png"
+  }
+ },
+ "camos": [
+  {
+   "name": "Multicam",
+   "textures": {
+    "jaket": "camo0_jaket.png",
+    "pants": "camo0_pants.png",
+    "armor": "camo0_armor.png",
+    "neck": "camo0_neck.png",
+    "shoulder": "camo0_shoulder.png",
+    "helmet": "camo0_helmet.png",
+    "cap": "camo0_cap.png",
+    "boonie": "camo0_boonie.png",
+    "backpack": "camo0_backpack.png",
+    "balaclava": "camo0_balaclava.png",
+    "belt": "camo0_belt.png",
+    "bag1": "camo0_bag1.png",
+    "bag2": "camo0_bag2.png",
+    "bagmag": "camo0_bagmag.png",
+    "dumppouch": "camo0_dumppouch.png",
+    "gloves": "camo0_gloves.png",
+    "boots": "camo0_boots.png"
+   }
+  },
+  {
+   "name": "Black Ops",
+   "textures": {
+    "jaket": "camo1_jaket.png",
+    "pants": "camo1_pants.png",
+    "armor": "camo1_armor.png",
+    "neck": "camo1_neck.png",
+    "shoulder": "camo1_shoulder.png",
+    "helmet": "camo1_helmet.png",
+    "cap": "camo1_cap.png",
+    "boonie": "camo1_boonie.png",
+    "backpack": "camo1_backpack.png",
+    "balaclava": "camo1_balaclava.png",
+    "belt": "camo1_belt.png",
+    "bag1": "camo1_bag1.png",
+    "bag2": "camo1_bag2.png",
+    "bagmag": "camo1_bagmag.png",
+    "dumppouch": "camo1_dumppouch.png",
+    "gloves": "camo1_gloves.png",
+    "boots": "camo1_boots.png"
+   }
+  },
+  {
+   "name": "Night Multicam",
+   "textures": {
+    "jaket": "camo2_jaket.png",
+    "pants": "camo2_pants.png",
+    "armor": "camo2_armor.png",
+    "neck": "camo2_neck.png",
+    "shoulder": "camo2_shoulder.png",
+    "helmet": "camo2_helmet.png",
+    "cap": "camo2_cap.png",
+    "boonie": "camo2_boonie.png",
+    "backpack": "camo2_backpack.png",
+    "balaclava": "camo2_balaclava.png",
+    "belt": "camo2_belt.png",
+    "bag1": "bag1_albedo.png",
+    "bag2": "camo2_bag2.png",
+    "bagmag": "camo2_bagmag.png",
+    "dumppouch": "camo2_dumppouch.png",
+    "gloves": "camo2_gloves.png",
+    "boots": "camo2_boots.png"
+   }
+  },
+  {
+   "name": "Desert Digital",
+   "textures": {
+    "jaket": "camo3_jaket.png",
+    "pants": "camo3_pants.png",
+    "armor": "camo3_armor.png",
+    "neck": "camo3_neck.png",
+    "shoulder": "camo3_shoulder.png",
+    "helmet": "camo3_helmet.png",
+    "cap": "camo3_cap.png",
+    "boonie": "camo3_boonie.png",
+    "backpack": "camo3_backpack.png",
+    "balaclava": "camo3_balaclava.png",
+    "belt": "camo3_belt.png",
+    "bag1": "camo3_bag1.png",
+    "bag2": "camo3_bag2.png",
+    "bagmag": "camo3_bagmag.png",
+    "dumppouch": "camo3_dumppouch.png",
+    "gloves": "camo3_gloves.png",
+    "boots": "camo3_boots.png"
+   }
+  },
+  {
+   "name": "Arid Multicam",
+   "textures": {
+    "jaket": "camo4_jaket.png",
+    "pants": "camo4_pants.png",
+    "armor": "camo4_armor.png",
+    "neck": "camo4_neck.png",
+    "shoulder": "camo4_shoulder.png",
+    "helmet": "camo4_helmet.png",
+    "cap": "camo4_cap.png",
+    "boonie": "camo4_boonie.png",
+    "backpack": "camo4_backpack.png",
+    "balaclava": "camo4_balaclava.png",
+    "belt": "camo4_belt.png",
+    "bag1": "camo4_bag1.png",
+    "bag2": "camo4_bag2.png",
+    "bagmag": "camo4_bagmag.png",
+    "dumppouch": "camo4_dumppouch.png",
+    "gloves": "camo4_gloves.png",
+    "boots": "camo4_boots.png"
+   }
+  },
+  {
+   "name": "Sandstorm",
+   "textures": {
+    "jaket": "camo5_jaket.png",
+    "pants": "camo5_pants.png",
+    "armor": "camo5_armor.png",
+    "neck": "camo5_neck.png",
+    "shoulder": "camo5_shoulder.png",
+    "helmet": "camo5_helmet.png",
+    "cap": "camo5_cap.png",
+    "boonie": "camo5_boonie.png",
+    "backpack": "camo5_backpack.png",
+    "balaclava": "camo5_balaclava.png",
+    "belt": "camo5_belt.png",
+    "bag1": "camo5_bag1.png",
+    "bag2": "camo5_bag2.png",
+    "bagmag": "camo5_bagmag.png",
+    "dumppouch": "camo5_dumppouch.png",
+    "gloves": "camo5_gloves.png",
+    "boots": "camo5_boots.png"
+   }
+  },
+  {
+   "name": "Woodland",
+   "textures": {
+    "jaket": "camo6_jaket.png",
+    "pants": "camo6_pants.png",
+    "armor": "camo6_armor.png",
+    "neck": "camo6_neck.png",
+    "shoulder": "camo6_shoulder.png",
+    "helmet": "camo6_helmet.png",
+    "cap": "camo6_cap.png",
+    "boonie": "camo6_boonie.png",
+    "backpack": "camo6_backpack.png",
+    "balaclava": "camo6_balaclava.png",
+    "belt": "camo6_belt.png",
+    "bag1": "camo6_bag1.png",
+    "bag2": "camo6_bag2.png",
+    "bagmag": "camo6_bagmag.png",
+    "dumppouch": "camo6_dumppouch.png",
+    "gloves": "camo6_gloves.png",
+    "boots": "camo6_boots.png"
+   }
+  },
+  {
+   "name": "Flecktarn",
+   "textures": {
+    "jaket": "camo7_jaket.png",
+    "pants": "camo7_pants.png",
+    "armor": "camo7_armor.png",
+    "neck": "camo7_neck.png",
+    "shoulder": "camo7_shoulder.png",
+    "helmet": "camo7_helmet.png",
+    "cap": "camo7_cap.png",
+    "boonie": "camo7_boonie.png",
+    "backpack": "camo7_backpack.png",
+    "balaclava": "camo7_balaclava.png",
+    "belt": "camo7_belt.png",
+    "bag1": "camo7_bag1.png",
+    "bag2": "camo7_bag2.png",
+    "bagmag": "camo7_bagmag.png",
+    "dumppouch": "camo7_dumppouch.png",
+    "gloves": "camo7_gloves.png",
+    "boots": "camo7_boots.png"
+   }
+  },
+  {
+   "name": "Forest EMR",
+   "textures": {
+    "jaket": "camo8_jaket.png",
+    "pants": "camo8_pants.png",
+    "armor": "camo8_armor.png",
+    "neck": "camo8_neck.png",
+    "shoulder": "camo8_shoulder.png",
+    "helmet": "camo8_helmet.png",
+    "cap": "camo8_cap.png",
+    "boonie": "camo8_boonie.png",
+    "backpack": "camo8_backpack.png",
+    "balaclava": "camo8_balaclava.png",
+    "belt": "camo8_belt.png",
+    "bag1": "camo8_bag1.png",
+    "bag2": "camo8_bag2.png",
+    "bagmag": "camo8_bagmag.png",
+    "dumppouch": "camo8_dumppouch.png",
+    "gloves": "camo8_gloves.png",
+    "boots": "camo8_boots.png"
+   }
+  },
+  {
+   "name": "Arctic Snow",
+   "textures": {
+    "jaket": "camo9_jaket.png",
+    "pants": "camo9_pants.png",
+    "armor": "camo9_armor.png",
+    "neck": "camo9_neck.png",
+    "shoulder": "camo9_shoulder.png",
+    "helmet": "camo9_helmet.png",
+    "cap": "camo9_cap.png",
+    "boonie": "camo9_boonie.png",
+    "backpack": "camo9_backpack.png",
+    "balaclava": "camo9_balaclava.png",
+    "belt": "camo9_belt.png",
+    "bag1": "bag1_albedo.png",
+    "bag2": "camo9_bag2.png",
+    "bagmag": "camo9_bagmag.png",
+    "dumppouch": "camo9_dumppouch.png",
+    "gloves": "camo9_gloves.png",
+    "boots": "camo9_boots.png"
+   }
+  },
+  {
+   "name": "Urban Digital",
+   "textures": {
+    "jaket": "camo10_jaket.png",
+    "pants": "camo10_pants.png",
+    "armor": "camo10_armor.png",
+    "neck": "camo10_neck.png",
+    "shoulder": "camo10_shoulder.png",
+    "helmet": "camo10_helmet.png",
+    "cap": "camo10_cap.png",
+    "boonie": "camo10_boonie.png",
+    "backpack": "camo10_backpack.png",
+    "balaclava": "camo10_balaclava.png",
+    "belt": "camo10_belt.png",
+    "bag1": "camo10_bag1.png",
+    "bag2": "camo10_bag2.png",
+    "bagmag": "camo10_bagmag.png",
+    "dumppouch": "camo10_dumppouch.png",
+    "gloves": "camo10_gloves.png",
+    "boots": "camo10_boots.png"
+   }
+  },
+  {
+   "name": "Ranger Green",
+   "textures": {
+    "jaket": "camo11_jaket.png",
+    "pants": "camo11_pants.png",
+    "armor": "camo11_armor.png",
+    "neck": "camo11_neck.png",
+    "shoulder": "camo11_shoulder.png",
+    "helmet": "camo11_helmet.png",
+    "cap": "camo11_cap.png",
+    "boonie": "camo11_boonie.png",
+    "backpack": "camo11_backpack.png",
+    "balaclava": "camo11_balaclava.png",
+    "belt": "camo11_belt.png",
+    "bag1": "camo11_bag1.png",
+    "bag2": "camo11_bag2.png",
+    "bagmag": "camo11_bagmag.png",
+    "dumppouch": "camo11_dumppouch.png",
+    "gloves": "camo11_gloves.png",
+    "boots": "camo11_boots.png"
+   }
+  }
+ ]
+}

@@ -7,6 +7,8 @@
 #include <wincodec.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -155,7 +157,10 @@ struct ModelLibrary::CharacterAsset {
     int eyeL = -1, eyeR = -1;
     float trueHeight = 0.0f; // metres, before the scale that fits it to the game's hull
     float modelHeight = 0.0f; // feet to crown in model units
-    bool ownViewArms = false; // first person shows this character's own arms (a robot), not the gloved view arms
+    bool ownViewArms = false; // first person shows this character's own arms (robot or modular elite)
+    bool mechanical = false;  // stiff mechanical ragdoll (robots only)
+    bool modular = false;     // supports modular parts & camo swapping
+    std::vector<std::vector<ID3D11ShaderResourceView*>> camoAlbedos; // [camoIndex][camoGroup]
     int count = 0;
     float scale = 1.0f;
     float foot = 0.0f;
@@ -840,7 +845,52 @@ static ID3D11ShaderResourceView* uploadImage(ID3D11Device* device, const Decoded
     return srv;
 }
 
-bool loadImageFileImpl(ID3D11Device* device, const std::string& path, unsigned maxDim, unsigned thumbMax, LoadedImage& out) {
+static void boxBlurRgba(std::vector<uint8_t>& px, int w, int h, int radius) {
+    if (radius <= 0 || w <= 1 || h <= 1 || px.size() < static_cast<size_t>(w) * h * 4) return;
+    std::vector<uint8_t> tmp(px.size());
+    const int rad = std::min(radius, std::max(1, std::min(w, h) / 4));
+    const int span = rad * 2 + 1;
+    // 3-pass separable sliding-window box blur approximates a true Gaussian cleanly in O(W*H).
+    for (int pass = 0; pass < 3; ++pass) {
+        // Horizontal
+        for (int y = 0; y < h; ++y) {
+            const uint8_t* src = &px[static_cast<size_t>(y) * w * 4];
+            uint8_t* dst = &tmp[static_cast<size_t>(y) * w * 4];
+            int acc[4] = {0, 0, 0, 0};
+            for (int dx = -rad; dx <= rad; ++dx) {
+                int sx = std::clamp(dx, 0, w - 1) * 4;
+                for (int c = 0; c < 4; ++c) acc[c] += src[sx + c];
+            }
+            for (int x = 0; x < w; ++x) {
+                for (int c = 0; c < 4; ++c) dst[x * 4 + c] = static_cast<uint8_t>(acc[c] / span);
+                int remX = std::clamp(x - rad, 0, w - 1) * 4;
+                int addX = std::clamp(x + rad + 1, 0, w - 1) * 4;
+                for (int c = 0; c < 4; ++c) acc[c] += src[addX + c] - src[remX + c];
+            }
+        }
+        // Vertical
+        for (int x = 0; x < w; ++x) {
+            int acc[4] = {0, 0, 0, 0};
+            for (int dy = -rad; dy <= rad; ++dy) {
+                int sy = std::clamp(dy, 0, h - 1);
+                const uint8_t* p = &tmp[(static_cast<size_t>(sy) * w + x) * 4];
+                for (int c = 0; c < 4; ++c) acc[c] += p[c];
+            }
+            for (int y = 0; y < h; ++y) {
+                uint8_t* d = &px[(static_cast<size_t>(y) * w + x) * 4];
+                for (int c = 0; c < 4; ++c) d[c] = static_cast<uint8_t>(acc[c] / span);
+                int remY = std::clamp(y - rad, 0, h - 1);
+                int addY = std::clamp(y + rad + 1, 0, h - 1);
+                const uint8_t* pr = &tmp[(static_cast<size_t>(remY) * w + x) * 4];
+                const uint8_t* pa = &tmp[(static_cast<size_t>(addY) * w + x) * 4];
+                for (int c = 0; c < 4; ++c) acc[c] += pa[c] - pr[c];
+            }
+        }
+    }
+}
+
+bool loadImageFileImpl(ID3D11Device* device, const std::string& path, unsigned maxDim, unsigned thumbMax, LoadedImage& out,
+                       int blurRadius = 0) {
     out = LoadedImage{};
     // COM for WIC on this thread (the model loader releases its own when it finishes).
     const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -853,6 +903,7 @@ bool loadImageFileImpl(ID3D11Device* device, const std::string& path, unsigned m
     if (wic) wic->Release();
     if (SUCCEEDED(co)) CoUninitialize();
     if (!ok || img.w == 0) return false;
+    if (blurRadius > 0) boxBlurRgba(img.px, static_cast<int>(img.w), static_cast<int>(img.h), blurRadius);
     for (size_t i = 3; i < img.px.size(); i += 4)
         if (img.px[i] < 250) {
             out.alpha = true;
@@ -951,7 +1002,7 @@ struct Gpu {
     }
 
     // Decodes images on all cores (each worker with its own WIC factory); loadTexture then only uploads.
-    void prefetch(std::vector<std::string> paths) {
+    void prefetch(std::vector<std::string> paths, const LoadProgressFn& progress = {}) {
         // Compressed (DDS) files are uploaded as they are; so are textures a shared cache already holds.
         paths.erase(std::remove_if(paths.begin(), paths.end(), [&](const std::string& p) { return isDds(p) || (shared && shared->count(p)); }),
                     paths.end());
@@ -959,6 +1010,7 @@ struct Gpu {
         std::vector<DecodedImage> results(paths.size());
         std::vector<char> ok(paths.size(), 0);
         std::atomic<size_t> next{0};
+        std::atomic<size_t> done{0};
         unsigned workers = std::max(1u, std::min(8u, std::thread::hardware_concurrency()));
         std::vector<std::thread> pool;
         for (unsigned t = 0; t < workers; ++t) {
@@ -969,10 +1021,21 @@ struct Gpu {
                 for (size_t i = next++; i < paths.size(); i = next++) {
                     ok[i] = decodeImage(f, paths[i], results[i], maxDim) ? 1 : 0;
                     if (ok[i]) buildMips(results[i]);
+                    done.fetch_add(1, std::memory_order_relaxed);
                 }
                 if (f) f->Release();
                 if (SUCCEEDED(co)) CoUninitialize();
             });
+        }
+        if (progress) {
+            while (true) {
+                const size_t d = done.load(std::memory_order_relaxed);
+                char buf[96];
+                std::snprintf(buf, sizeof(buf), "Decoding map textures (%zu / %zu)...", d, paths.size());
+                progress(static_cast<float>(d) / static_cast<float>(paths.size()), buf);
+                if (d >= paths.size()) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(16));
+            }
         }
         for (std::thread& th : pool) th.join();
         for (size_t i = 0; i < paths.size(); ++i)
@@ -1214,6 +1277,21 @@ static void albedoPaths(const std::string& gltfPath, std::vector<std::string>& o
             add(materialOrmTex(root, static_cast<int>(m)));
         }
     }
+    if (allMaps) {
+        if (const J* ax = root.key("asset").find("extras")) {
+            if (const J* camos = ax->find("camos"); camos && camos->type == J::ARR) {
+                for (const J& cm : camos->a) {
+                    if (const J* tx = cm.find("textures"); tx && tx->type == J::OBJ) {
+                        for (const auto& [gk, gv] : tx->o) {
+                            if (gv.type != J::STR || gv.s.empty()) continue;
+                            std::string path = joinPath(dir, gv.s);
+                            if (std::find(out.begin(), out.end(), path) == out.end()) out.push_back(path);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // A texture by glTF index for a map slot: null when the material has none or the image will not load.
@@ -1261,12 +1339,14 @@ static void characterSurface(Gpu& gpu, const GltfBin& bin, int mat, ModelPart& p
         part.shade = ModelPart::Eye;
         part.rough = 0.08f;
     } else if (flag("F_CLOTH_SHADING") ||
-               (!isRobot && !has("exo") && !has("support") && !has("metal") && !has("visor") && !has("goggle") &&
+               (!isRobot && !has("exo") && !has("metal") && !has("visor") && !has("goggle") && !has("stormtrooper") &&
                 (has("cloth") || has("uniform") || has("fabric") || has("desert") || has("engineer") || has("medic") ||
-                 has("rifleman") || has("sniper") || has("ghillie") || has("nightops") || has("armor") || has("arctic")))) {
+                 has("rifleman") || has("sniper") || has("ghillie") || has("nightops") || has("armor") || has("arctic") ||
+                 has("support")))) {
         part.shade = ModelPart::Cloth;
-        part.rough = 0.82f;
-        part.sheen = 0.50f;
+        part.rough = 0.86f;
+        part.sheen = 0.56f;
+        part.normalStrength = 0.62f;
     } else {
         part.shade = ModelPart::Hard;
         if (!m.find("pbrMetallicRoughness") || !m.find("pbrMetallicRoughness")->find("roughnessFactor")) part.rough = 0.48f;
@@ -1920,9 +2000,49 @@ static int findJoint(const std::vector<std::string>& names, const char* want) {
 static bool loadCharacterFile(Gpu& gpu, const std::string& path, ModelLibrary::CharacterAsset& out) {
     GltfBin bin;
     if (!openGltf(path, bin)) return false;
-    // tools/charbuild.cpp marks characters whose own arms belong in first person (asset.extras.viewArms = "own").
-    if (const J* ax = bin.root.key("asset").find("extras"))
-        if (const J* va = ax->find("viewArms")) out.ownViewArms = va->type == J::STR && va->s == "own";
+    // tools/charbuild.cpp marks characters whose own arms belong in first person (asset.extras.viewArms = "own" for
+    // robots, or "human" for high-detail human operators with articulated sleeves & gloves).
+    std::unordered_map<std::string, int> camoGroupIndex;
+    if (const J* ax = bin.root.key("asset").find("extras")) {
+        if (const J* va = ax->find("viewArms"); va && va->type == J::STR) {
+            if (va->s == "own") {
+                out.ownViewArms = true;
+                out.mechanical = true;
+            } else if (va->s == "human") {
+                out.ownViewArms = true;
+                out.mechanical = false;
+            }
+        }
+        if (const J* md = ax->find("modular"); md && md->type == J::BOOL) out.modular = md->b;
+        if (const J* camos = ax->find("camos"); camos && camos->type == J::ARR && !camos->a.empty()) {
+            // Collect stable group names across all camo presets.
+            std::vector<std::string> groupNames;
+            for (const J& cm : camos->a) {
+                if (const J* tx = cm.find("textures"); tx && tx->type == J::OBJ) {
+                    for (const auto& [gk, gv] : tx->o) {
+                        if (camoGroupIndex.find(gk) == camoGroupIndex.end()) {
+                            camoGroupIndex[gk] = static_cast<int>(groupNames.size());
+                            groupNames.push_back(gk);
+                        }
+                    }
+                }
+            }
+            out.camoAlbedos.assign(camos->a.size(), std::vector<ID3D11ShaderResourceView*>(groupNames.size(), nullptr));
+            for (size_t ci = 0; ci < camos->a.size(); ++ci) {
+                const J* tx = camos->a[ci].find("textures");
+                if (!tx || tx->type != J::OBJ) continue;
+                for (const auto& [gk, gv] : tx->o) {
+                    if (gv.type != J::STR || gv.s.empty()) continue;
+                    int gi = camoGroupIndex[gk];
+                    ID3D11ShaderResourceView* srv = gpu.texture(joinPath(bin.dir, gv.s));
+                    if (srv && srv != gpu.white) {
+                        srv->AddRef();
+                        out.camoAlbedos[ci][gi] = srv;
+                    }
+                }
+            }
+        }
+    }
     const J& skins = bin.root.key("skins");
     const J& nodes = bin.root.key("nodes");
     const J& meshes = bin.root.key("meshes");
@@ -2068,9 +2188,22 @@ static bool loadCharacterFile(Gpu& gpu, const std::string& path, ModelLibrary::C
             int mat = prim.inum("material", -1);
             part.albedo = albedoFor(gpu, bin, materialBaseTex(bin.root, mat));
             if (part.albedo) part.albedo->AddRef();
-            part.alpha = materialAlpha(bin.root, mat);
+            const std::string amode = materialAlphaMode(bin.root, mat);
+            part.cutout = amode == "MASK";
+            part.alpha = amode == "BLEND";
             materialTint(bin.root, mat, part.tint);
             characterSurface(gpu, bin, mat, part);
+            // Modular metadata on material extras (modSlot, modMask, notArms, camoGroup).
+            if (mat >= 0 && mat < static_cast<int>(bin.root.key("materials").a.size())) {
+                if (const J* mx = bin.root.key("materials").a[mat].find("extras"); mx && mx->type == J::OBJ) {
+                    part.modSlot = static_cast<int8_t>(mx->inum("modSlot", -1));
+                    part.modMask = static_cast<uint16_t>(mx->inum("modMask", 0));
+                    if (const J* na = mx->find("notArms"); na && na->type == J::BOOL) part.notArms = na->b;
+                    const std::string cg = mx->str("camoGroup");
+                    auto it = camoGroupIndex.find(cg);
+                    if (it != camoGroupIndex.end()) part.modCamoGroup = static_cast<int8_t>(it->second);
+                }
+            }
             (third ? out.parts : out.fpParts).push_back(part);
         }
     }
@@ -2245,6 +2378,13 @@ struct ModelBuilder {
         if (!c) return;
         releaseParts(c->parts);
         releaseParts(c->fpParts);
+        for (auto& row : c->camoAlbedos)
+            for (ID3D11ShaderResourceView*& srv : row)
+                if (srv) {
+                    srv->Release();
+                    srv = nullptr;
+                }
+        c->camoAlbedos.clear();
         delete c;
         c = nullptr;
     }
@@ -2424,10 +2564,12 @@ bool ModelLibrary::hasCharacter(int slot) const {
     return c && c->ok;
 }
 
-bool ModelLibrary::loadLevelModel(const std::string& relPath, std::vector<ModelPart>& out, bool sharedTextures) {
+bool ModelLibrary::loadLevelModel(const std::string& relPath, std::vector<ModelPart>& out, bool sharedTextures,
+                                  LoadProgressFn progress) {
     releaseLevelModel(out);
     if (!device_ || relPath.empty()) return false;
     const std::string path = modelsRoot() + relPath;
+    if (progress) progress(0.02f, "Reading map geometry archive...");
     GltfBin bin;
     if (!openGltf(path, bin)) return false;
     HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -2441,7 +2583,11 @@ bool ModelLibrary::loadLevelModel(const std::string& relPath, std::vector<ModelP
     CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&gpu.wic));
     std::vector<std::string> images;
     albedoPaths(path, images, true);
-    gpu.prefetch(images);
+    LoadProgressFn texProg;
+    if (progress) {
+        texProg = [&](float f, const char* s) { progress(0.05f + 0.60f * clampf(f, 0.0f, 1.0f), s); };
+    }
+    gpu.prefetch(images, texProg);
     // Lamps, light diffusers and signs glow above their baked colour (they bloom like the light panels).
     auto glow = [](const std::string& n) {
         if (contains(n, "Ceiling_Lamp") || n == "Traslucent") return 2.5f;
@@ -2449,8 +2595,18 @@ bool ModelLibrary::loadLevelModel(const std::string& relPath, std::vector<ModelP
         if (contains(n, "Exit_Sign") || contains(n, "Exit_Traslucent")) return 2.5f;
         return 0.0f;
     };
+    const bool isLit = bin.root.key("asset").key("extras").find("lit") != nullptr &&
+                       bin.root.key("asset").key("extras").key("lit").b;
+    size_t totalPrims = 0, donePrims = 0;
+    for (const J& mesh : bin.root.key("meshes").a) totalPrims += mesh.key("primitives").a.size();
     for (const J& mesh : bin.root.key("meshes").a) {
         for (const J& prim : mesh.key("primitives").a) {
+            ++donePrims;
+            if (progress && totalPrims > 0 && (donePrims == 1 || donePrims % 6 == 0 || donePrims == totalPrims)) {
+                char buf[96];
+                std::snprintf(buf, sizeof(buf), "Uploading map meshes (%zu / %zu)...", donePrims, totalPrims);
+                progress(0.65f + 0.34f * static_cast<float>(donePrims) / static_cast<float>(totalPrims), buf);
+            }
             if (prim.inum("mode", 4) != 4) continue;
             const J& at = prim.key("attributes");
             std::vector<float> pos, nrm, uv;
@@ -2491,7 +2647,8 @@ bool ModelLibrary::loadLevelModel(const std::string& relPath, std::vector<ModelP
             part.alpha = materialAlpha(bin.root, mat);
             part.cutout = materialAlphaMode(bin.root, mat) == "MASK";
             part.emissive = glow(materialName(bin.root, mat));
-            materialTint(bin.root, mat, part.tint); // (props without a texture; the level draw ignores it)
+            part.lit = isLit;
+            materialTint(bin.root, mat, part.tint); // (props without a texture; lit level models also use tint)
             out.push_back(part);
         }
     }
@@ -2574,6 +2731,24 @@ bool ModelLibrary::characterOwnViewArms(int slot) const {
     return c && c->ok && c->ownViewArms;
 }
 
+bool ModelLibrary::characterMechanical(int slot) const {
+    const CharacterAsset* c = character(slot);
+    return c && c->ok && c->mechanical;
+}
+
+bool ModelLibrary::characterModular(int slot) const {
+    const CharacterAsset* c = character(slot);
+    return c && c->ok && c->modular;
+}
+
+ID3D11ShaderResourceView* ModelLibrary::characterCamoAlbedo(int slot, int camoIndex, int camoGroup) const {
+    const CharacterAsset* c = character(slot);
+    if (!c || !c->ok || camoIndex < 0 || camoIndex >= static_cast<int>(c->camoAlbedos.size())) return nullptr;
+    const auto& row = c->camoAlbedos[camoIndex];
+    if (camoGroup < 0 || camoGroup >= static_cast<int>(row.size())) return nullptr;
+    return row[camoGroup];
+}
+
 const ModelLibrary::CharacterAsset* ModelLibrary::character(int slot) const {
     if (slot < 0 || slot >= static_cast<int>(chars_.size())) return nullptr;
     return chars_[slot];
@@ -2638,7 +2813,7 @@ static Mat4 transl(const Vec3& t) { return Mat4::translation(t.x, t.y, t.z); }
 static Vec3 lerpv3(const Vec3& a, const Vec3& b, float t) { return a + (b - a) * t; }
 
 WeaponHold computeWeaponHold(const wm::Rig& rig, WeaponCategory cat, const CharacterMotion& mo, float pitch, float aim,
-                             float kick, float gait, float gaitPhase, float sprint) {
+                             float kick, float gait, float gaitPhase, float sprint, float tacSprint, float slide) {
     WeaponHold h;
     // Character landmarks (pre-scale, engine axes): right shoulder joint ~(0.18, 1.57, -0.09), eyes ~1.84.
     const Vec3 shoulderR{0.16f, 1.54f, -0.07f};
@@ -2696,29 +2871,35 @@ WeaponHold computeWeaponHold(const wm::Rig& rig, WeaponCategory cat, const Chara
         h.ikLeft = true;
     }
 
-    // Sprinting: the gun comes out of the shoulder and is carried low across the chest, muzzle down and toward the left,
-    // pumping rhythmically with the stride and SLIP vertical bounce (a pistol drops to the chest, muzzle down).
+    // Sprinting & Tactical Sprint: regular sprint carries the gun low across the chest; Tactical Sprint lifts the rifle
+    // into an athletic high-ready muzzle-up carry with faster stride pumping.
     const float sp = clampf(sprint, 0.0f, 1.0f) * (1.0f - aim);
+    const float ts = clampf(tacSprint, 0.0f, 1.0f) * sp;
+    const float sl = clampf(slide, 0.0f, 1.0f);
     if (sp > 0.0f) {
         if (shouldered) {
-            anchorC = anchorC + Vec3{-0.05f, -0.10f, 0.10f} * sp;
-            rest += 0.55f * sp;
-            yawIn -= 0.55f * sp;
+            anchorC = anchorC + lerpv3(Vec3{-0.05f, -0.10f, 0.10f}, Vec3{-0.02f, 0.06f, 0.09f}, ts) * sp;
+            rest += lerpf(0.55f, -0.76f, ts) * sp;
+            yawIn += lerpf(-0.55f, -0.40f, ts) * sp;
         } else if (cat == WeaponCategory::Pistol || compact) {
             anchorC = anchorC + Vec3{0.0f, -0.18f, -0.14f} * sp;
-            rest += 0.70f * sp;
+            rest += lerpf(0.70f, -0.45f, ts) * sp;
         }
-        const float pump = sp * clampf(gait, 0.0f, 1.0f);
+        const float pump = sp * clampf(gait, 0.0f, 1.0f) * (1.0f + 0.35f * ts);
         anchorC = anchorC + Vec3{0.032f * std::sin(gaitPhase), -0.022f * std::cos(gaitPhase * 2.0f),
                                  0.028f * std::cos(gaitPhase)} * pump;
         rest += 0.065f * std::cos(gaitPhase * 2.0f) * pump;
         yawIn += 0.08f * std::sin(gaitPhase) * pump;
         pitchK = lerpf(pitchK, 0.25f, sp);
     }
+    if (sl > 0.0f) {
+        // Tactical Slide: keep weapon combat-ready, lowered and canted along the torso.
+        anchorC = anchorC + Vec3{-0.03f, -0.05f, 0.06f} * sl;
+    }
 
     Vec3 kickOff{0.0f, 0.01f * kick, -0.035f * kick};
     float roll = -0.6f * mo.leanSide + (0.03f + 0.05f * sp) * gait * std::sin(gaitPhase) * (1.0f - aim) +
-                 0.45f * sp * (shouldered ? 1.0f : 0.0f);
+                 lerpf(0.45f, 0.28f, ts) * sp * (shouldered ? 1.0f : 0.0f) - 0.42f * sl * (1.0f - 0.5f * aim);
     // poseCharacter bends spine_1 by 22% of the look pitch; carry the hold through the same bend so the
     // shoulders and weapon stay together, and leave the rest of the pitch to the weapon itself.
     const float spineK = 0.22f;
@@ -2767,19 +2948,23 @@ static MocapExtras mocapExtras(const CharacterAnim& a, float run) {
     // Explosive jump launch lifts hips slightly; landing compresses deeply proportional to impact velocity.
     float jumpLift = 0.055f * clampf(a.vertVel / 6.5f, 0.0f, 1.0f) * air;
     float tactLean = clampf(a.lean, -1.0f, 1.0f) * (1.0f - air);
+    float tacSp = clampf(a.tacSprint, 0.0f, 1.0f) * (1.0f - air);
+    float sl = clampf(a.slide, 0.0f, 1.0f) * (1.0f - air);
+    const float duckDrop = (0.38f - 0.04f * gait) * duck * (1.0f - sl) + 0.52f * sl;
     e.pelvis = {idleShiftX + 0.07f * tactLean,
-                -(0.38f - 0.04f * gait) * duck - 0.20f * land - 0.055f * brake + jumpLift + idleBreathY - 0.025f * std::fabs(tactLean),
-                -0.03f * duck - 0.05f * land};
+                -duckDrop - 0.20f * land - 0.055f * brake + jumpLift + idleBreathY - 0.025f * std::fabs(tactLean),
+                -0.03f * duck * (1.0f - sl) - 0.14f * sl - 0.05f * land};
     // Upright human posture: capture already provides natural ~2..6 deg walk/run pitch and ~12 deg crouch pitch.
-    // Add only subtle athletic sprint drive (~2 deg), gentle launch/brake inertia, landing absorption, and air curl.
+    // Add subtle athletic sprint drive, stronger Tactical Sprint drive, Tactical Slide lean-back, and landing absorption.
     float accelLean = clampf(a.accel.z * 0.008f, -0.05f, 0.06f) * (1.0f - air);
-    float crouchLean = 0.025f * duck * (0.45f + 0.55f * gait) * (1.0f - air);
+    float crouchLean = 0.025f * duck * (0.45f + 0.55f * gait) * (1.0f - air) * (1.0f - sl);
     float airPitch = (lerpf(0.06f, -0.04f, clampf(a.vertVel / 7.0f, 0.0f, 1.0f)) + 0.14f * duck) * air;
-    e.leanFwd = 0.035f * run * (1.0f - 0.6f * duck) + accelLean + crouchLean + 0.10f * land - 0.05f * a.kick + airPitch;
+    e.leanFwd = (0.035f * run + 0.085f * tacSp) * (1.0f - 0.6f * duck) * (1.0f - sl) - 0.30f * sl +
+                accelLean * (1.0f - sl) + crouchLean + 0.10f * land - 0.05f * a.kick + airPitch;
     // Centripetal turn banking (proportional to v * yawRate) + lateral acceleration lean + tactical corner lean (~20 deg).
     float bank = clampf(a.speed * a.turn * 0.016f + a.turn * 0.018f, -0.18f, 0.18f);
     float latInert = clampf(a.accel.x * 0.014f, -0.09f, 0.09f);
-    e.leanSide = (bank * gait + latInert) * (1.0f - air) + 0.35f * tactLean;
+    e.leanSide = (bank * gait + latInert) * (1.0f - air) + 0.35f * tactLean - 0.14f * sl;
     return e;
 }
 
@@ -3176,7 +3361,7 @@ static void solvePoseMocap(const ModelLibrary::CharacterAsset* ch, const Charact
             t = c + yawG(t - c, anim.hipTurn);
         }
         // World-space foot pinning: eliminate micro-skating during starts, stops, and turns while grounded.
-        float lockW = clampf(anim.footLockW[s], 0.0f, 1.0f) * (1.0f - air);
+        float lockW = clampf(anim.footLockW[s], 0.0f, 1.0f) * (1.0f - air) * (1.0f - clampf(anim.slide, 0.0f, 1.0f));
         if (lockW > 1e-3f) {
             Vec3 off = toGltf(anim.footWorldOff[s]) * invSc;
             off.y = 0.0f;
@@ -3184,6 +3369,13 @@ static void solvePoseMocap(const ModelLibrary::CharacterAsset* ch, const Charact
             float ol = length(off);
             if (ol > maxOff) off = off * (maxOff / ol);
             t = t + off * lockW;
+        }
+        // Tactical Slide leg pose: lead left leg extended forward heel-first, trailing right knee tucked beneath hip.
+        const float sl = clampf(anim.slide, 0.0f, 1.0f) * (1.0f - air);
+        if (sl > 1e-3f) {
+            const Vec3 slideAnkle = left ? Vec3{hipHalf * 0.85f, bindA.y + 0.06f * k + footGy[s], hipMidZ + 0.58f * k}
+                                         : Vec3{-hipHalf * 1.45f, bindA.y + 0.05f * k + footGy[s], hipMidZ - 0.26f * k};
+            t = t + (slideAnkle - t) * sl;
         }
         target[s] = t;
     }
@@ -3737,8 +3929,9 @@ static void humanSurface(Gpu& gpu, const std::string& folder, const HumanBuild::
         part.rough = 0.62f;
     } else {
         part.shade = ModelPart::Cloth;
-        part.rough = 0.85f;
-        part.sheen = starts(n, "gear/") ? 0.35f : 0.5f;
+        part.rough = 0.86f;
+        part.sheen = starts(n, "gear/") ? 0.38f : 0.56f;
+        part.normalStrength = 0.68f;
     }
     // First-person arms show the skin, the clothes' sleeves and the gloves; nothing that only sits near the shoulders.
     part.notArms = !(n == "body" || (starts(n, "clothes/") && !contains(n, "shoes")) || starts(d, "@glove"));
@@ -4458,8 +4651,9 @@ bool ModelLibrary::poseViewArms(int slot, const ViewArmsInput& in, ViewArmsPose&
 }
 
 
-bool loadImageFile(ID3D11Device* device, const std::string& path, unsigned maxDim, unsigned thumbMax, LoadedImage& out) {
-    return loadImageFileImpl(device, path, maxDim, thumbMax, out);
+bool loadImageFile(ID3D11Device* device, const std::string& path, unsigned maxDim, unsigned thumbMax, LoadedImage& out,
+                   int blurRadius) {
+    return loadImageFileImpl(device, path, maxDim, thumbMax, out, blurRadius);
 }
 
 } // namespace us

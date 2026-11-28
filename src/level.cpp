@@ -234,7 +234,7 @@ bool saveLevelFile(const std::string& path, const LevelData& L, std::string* err
                       l.color.y, l.color.z, l.intensity, l.range);
         f << buf;
     }
-    f << "# prop <drum|pallets|sandbags> x y z yawDeg length count variant seed\n";
+    f << "# prop <drum|pallets|sandbags|model|door> x y z yawDeg length count variant seed [key] [s sx sy sz]\n";
     for (const MapProp& p : L.props) {
         const PropModelDef* d = propModelOf(p);
         if (p.type == PropType::Model && !d) continue;
@@ -242,6 +242,11 @@ bool saveLevelFile(const std::string& path, const LevelData& L, std::string* err
                       p.yaw * 180.0f / kPi, p.length, p.count, p.variant, p.seed);
         f << buf;
         if (d) f << " " << d->key; // objects by name: the catalogue's order may change
+        if (std::fabs(p.scaleX - 1.0f) > 1e-3f || std::fabs(p.scaleY - 1.0f) > 1e-3f || std::fabs(p.scaleZ - 1.0f) > 1e-3f) {
+            char sbuf[64];
+            std::snprintf(sbuf, sizeof(sbuf), " s %.3f %.3f %.3f", p.scaleX, p.scaleY, p.scaleZ);
+            f << sbuf;
+        }
         f << "\n";
     }
     if (!f) {
@@ -378,6 +383,16 @@ bool loadLevelFile(const std::string& path, LevelData& out, std::string* error) 
                 in >> key;
                 p.variant = propModelIndex(key);
                 if (p.variant < 0) continue; // an object this copy of the game does not have
+            }
+            std::string scaleTag;
+            in.clear();
+            if (in >> scaleTag && scaleTag == "s") {
+                float sx = 1.0f, sy = 1.0f, sz = 1.0f;
+                if (in >> sx >> sy >> sz) {
+                    p.scaleX = sx;
+                    p.scaleY = sy;
+                    p.scaleZ = sz;
+                }
             }
             p.yaw = yawDeg * kPi / 180.0f;
             clampProp(p);
@@ -604,7 +619,7 @@ LevelData levelFromGameMap(const GameMap& m) {
 
 LevelData makeStarterLevel() {
     LevelData L;
-    L.name = "new_level";
+    L.name = "vp_custom";
     L.width = 48.0f;
     L.depth = 56.0f;
     L.ground = SurfaceMat::DevFloor;
@@ -863,7 +878,7 @@ struct Town {
 
 LevelData makeEmptyLevel(int size) {
     LevelData L;
-    L.name = "new_level";
+    L.name = "vp_custom";
     L.width = L.depth = kTownSizes[std::clamp(size, 0, 2)];
     L.ground = SurfaceMat::Grass;
     const float W = L.width;
@@ -883,7 +898,7 @@ LevelData makeTownLevel(int size, int storeys, uint32_t seed) {
     LevelData L = makeEmptyLevel(size);
     L.spawnsT.clear();
     L.spawnsCT.clear();
-    L.name = "new_town";
+    L.name = "vp_town";
     Town T{L, seed * 2654435761u + 12345u};
     const float W = L.width, lane = 3.5f, walk = 2.5f, edge = 1.0f;
     const int N = size + 1, B = N + 1; // roads per direction, blocks per direction
@@ -1026,7 +1041,7 @@ LevelData makeTownLevel(int size, int storeys, uint32_t seed) {
 
 LevelData makeDowntownLevel() {
     LevelData L;
-    L.name = "downtown";
+    L.name = "vp_downtown";
     // The streets are 128 x 144 m. A 20 m margin round them holds the buildings that close the town off; the edge of
     // play is a wall 3 m into that margin (inside those buildings, so it is only seen in the gaps between them).
     const float O = 20.0f, PW = 128.0f, PD = 144.0f;

@@ -11,11 +11,11 @@ namespace us {
 
 namespace {
 D2D1_COLOR_F rgba(float r, float g, float b, float a = 1.0f) { return D2D1::ColorF(r, g, b, a); }
-const D2D1_COLOR_F kWhite = rgba(1, 1, 1);
-const D2D1_COLOR_F kDim = rgba(0.72f, 0.74f, 0.77f);
-const D2D1_COLOR_F kFaint = rgba(0.55f, 0.57f, 0.60f);
-const D2D1_COLOR_F kAccent = rgba(0.95f, 0.62f, 0.15f);
-const D2D1_COLOR_F kPanelBg = rgba(0.03f, 0.04f, 0.05f, 0.78f);
+const D2D1_COLOR_F kWhite = rgba(0.90f, 0.91f, 0.92f);
+const D2D1_COLOR_F kDim = rgba(0.66f, 0.68f, 0.70f);
+const D2D1_COLOR_F kFaint = rgba(0.48f, 0.50f, 0.52f);
+const D2D1_COLOR_F kAccent = rgba(0.88f, 0.56f, 0.16f);
+const D2D1_COLOR_F kPanelBg = rgba(0.016f, 0.018f, 0.020f, 0.88f);
 const D2D1_COLOR_F kTColor = rgba(0.92f, 0.70f, 0.30f);
 const D2D1_COLOR_F kCTColor = rgba(0.42f, 0.62f, 0.95f);
 
@@ -89,29 +89,30 @@ void Renderer::renderStudio(int slot, float charYaw, float zoom, float freeCentr
     float pitch = std::asin(std::clamp(look.y / std::max(1e-4f, length(look)), -1.0f, 1.0f));
     setCamera(eye, yaw, pitch, fov, 0.05f, 60.0f);
 
-    // Studio light: a warm key from the upper left, soft fill all round, a cooler light from behind.
+    // Matte tactical studio light: low-glare overcast skylight + subtle warm left bounce + soft cool edge rim.
     Vec3 savedSun = sunDir_;
     Vec3 savedAmb[6];
     for (int i = 0; i < 6; ++i) savedAmb[i] = ambCube_[i];
-    sunDir_ = normalize(Vec3{-0.55f, 0.70f, 0.75f});
-    const Vec3 amb[6] = {{0.30f, 0.31f, 0.34f}, {0.30f, 0.31f, 0.34f}, {0.46f, 0.47f, 0.50f},
-                         {0.12f, 0.12f, 0.13f}, {0.36f, 0.36f, 0.38f}, {0.26f, 0.29f, 0.36f}};
+    sunDir_ = normalize(Vec3{-0.45f, 0.72f, 0.62f});
+    const Vec3 amb[6] = {{0.22f, 0.19f, 0.15f}, {0.14f, 0.16f, 0.19f}, {0.26f, 0.27f, 0.29f},
+                         {0.06f, 0.065f, 0.065f}, {0.20f, 0.205f, 0.215f}, {0.12f, 0.14f, 0.17f}};
     for (int i = 0; i < 6; ++i) ambCube_[i] = amb[i];
     useShadowMap_ = false;
     aoUse_ = false;
 
-    float clear[4] = {0.045f, 0.050f, 0.060f, 1.0f};
+    float clear[4] = {0.016f, 0.018f, 0.020f, 1.0f};
     ctx_->ClearRenderTargetView(rtv, clear);
     ctx_->ClearDepthStencilView(dsv_, D3D11_CLEAR_DEPTH, 1.0f, 0);
     ctx_->OMSetRenderTargets(1, &rtv, dsv_);
     ctx_->RSSetViewports(1, &vp);
 
-    // Floor: a dark round platform, with a soft contact shadow under the feet.
-    setMaterial({0.10f, 20.0f, 0.0f, 1.0f});
-    // (cyl_ runs along Z with radius 0.5: stand it up and size it by diameter)
+    // Blurred war-torn tactical map backdrop behind the operator turntable.
+    drawMenuBackdrop(fov, 0.74f);
+
+    // Matte dark charcoal turntable plinth under the operator's boots.
+    setMaterial({0.02f, 6.0f, 0.0f, 0.85f});
     const Mat4 up = Mat4::rotationX(kPi * 0.5f);
-    drawMesh(cyl_, Mat4::scale(3.0f, 3.0f, 0.04f) * up * Mat4::translation(0.0f, -0.02f, 0.0f), {0.17f, 0.17f, 0.19f}, 1.0f, false);
-    drawMesh(cyl_, Mat4::scale(9.0f, 9.0f, 0.02f) * up * Mat4::translation(0.0f, -0.05f, 0.0f), {0.08f, 0.085f, 0.095f}, 1.0f, false);
+    drawMesh(cyl_, Mat4::scale(2.8f, 2.8f, 0.035f) * up * Mat4::translation(0.0f, -0.02f, 0.0f), {0.075f, 0.078f, 0.082f}, 1.0f, false, TexConcrete, 0.30f);
     resetMaterial();
 
     if (slot >= 0 && models_.hasCharacter(slot)) {
@@ -124,18 +125,22 @@ void Renderer::renderStudio(int slot, float charYaw, float zoom, float freeCentr
             float scl = models_.characterScale(slot);
             float lift = -std::min(0.0f, models_.characterFoot(slot));
             Mat4 world = Mat4::translation(0, lift, 0) * Mat4::scale(scl, scl, scl) * Mat4::rotationY(charYaw);
-            setMaterial({0.08f, 12.0f, 0.06f, 1.05f});
-            drawModelParts(models_.characterParts(slot), world, bones, boneCount, 1.0f, team);
+            setMaterial({0.02f, 5.0f, 0.02f, 0.82f});
+            activeMod_ = fp.operators ? fp.modLoadout[sideIndex(fp.operators->side)] : nullptr;
+            activeModSlot_ = slot;
+            drawModelParts(models_.characterParts(slot), world, bones, boneCount, 0.28f, team);
+            activeMod_ = nullptr;
+            activeModSlot_ = -1;
             resetMaterial();
         }
-        queueAlpha(Mat4::scale(0.62f, 0.004f, 0.48f) * Mat4::translation(0.0f, 0.004f, 0.0f), {0, 0, 0}, 0.45f, true, true, {0, 0, 0});
+        queueAlpha(Mat4::scale(0.62f, 0.004f, 0.48f) * Mat4::translation(0.0f, 0.004f, 0.0f), {0, 0, 0}, 0.52f, true, true, {0, 0, 0});
     }
     flushAlpha();
 
     sunDir_ = savedSun;
     for (int i = 0; i < 6; ++i) ambCube_[i] = savedAmb[i];
 
-    fixedExposure_ = 1.0f; // a lit studio: no eye adaptation to the dark backdrop
+    fixedExposure_ = 0.72f;
     postProcess(fp.dt);
     fixedExposure_ = 0.0f;
 }

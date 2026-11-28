@@ -139,3 +139,17 @@ train_boxcar | Boxcar | Rail | props\train_boxcar\train_boxcar.gltf | -1.24 0.00
 train_flatcar | Flatcar | Rail | props\train_flatcar\train_flatcar.gltf | -1.49 0.00 -5.99 1.66 1.73 5.99 | box | - | 1814
 rail_track | Rail track (4.5 m) | Rail | props\rail_track\rail_track.gltf | -1.30 0.00 -2.23 1.30 0.39 2.23 | none | - | 4752
 car_taxi | Taxi | Vehicles | props\car_taxi\car_taxi.gltf | -1.07 0.00 -2.83 1.06 1.83 2.47 | box | - | 20029
+desert_arch_gate | Sandstone Archway | Desert | props\desert\desert_arch_gate.gltf | -2.58 0.00 -0.74 2.58 4.44 0.74 | none | - | 1380
+desert_market_stall | Market Canopy Stall | Desert | props\desert\desert_market_stall.gltf | -1.55 0.00 -0.90 1.55 2.96 0.90 | box | - | 664
+desert_concrete_barrier | Jersey Barrier | Desert | props\desert\desert_concrete_barrier.gltf | -1.20 0.00 -0.35 1.20 0.96 0.35 | box | - | 196
+desert_hesco_bastion | HESCO Bastion | Desert | props\desert\desert_hesco_bastion.gltf | -0.69 0.00 -0.69 0.69 1.42 0.69 | box | - | 216
+desert_ammo_crates | Supply Crate Stack | Desert | props\desert\desert_ammo_crates.gltf | -0.92 0.00 -0.55 0.92 1.34 0.55 | box | - | 204
+desert_ac_unit | HVAC Condenser | Desert | props\desert\desert_ac_unit.gltf | -0.61 0.00 -0.29 0.61 0.93 0.29 | box | - | 412
+desert_water_tank | Solar Water Tank | Desert | props\desert\desert_water_tank.gltf | -0.78 0.00 -0.78 0.78 3.50 0.78 | box | - | 476
+desert_date_palm | Desert Date Palm | Desert | props\desert\desert_date_palm.gltf | -2.27 0.00 -2.32 2.27 6.42 2.32 | pole 0.24 | - | 3072
+desert_terracotta_pots | Terracotta Amphorae | Desert | props\desert\desert_terracotta_pots.gltf | -0.49 0.00 -0.44 0.49 0.97 0.44 | pole 0.45 | - | 660
+desert_generator | Field Generator | Desert | props\desert\desert_generator.gltf | -1.17 0.00 -0.59 1.17 2.10 0.59 | box | - | 384
+desert_security_booth | Checkpoint Booth | Desert | props\desert\desert_security_booth.gltf | -1.24 0.00 -1.26 1.24 2.95 1.26 | box | - | 552
+desert_pickup_wreck | Desert Utility Truck | Desert | props\desert\desert_pickup_wreck.gltf | -1.06 0.00 -2.37 1.06 1.91 2.37 | box | - | 1280
+desert_wall_lantern | Kasbah Lamp Post | Desert | props\desert\desert_wall_lantern.gltf | -0.24 0.00 -0.42 0.24 3.64 0.42 | pole 0.14 | 0.00 3.34 0.40 | 180
+desert_shade_pergola | Shade Pergola | Desert | props\desert\desert_shade_pergola.gltf | -2.68 0.00 -1.82 2.68 3.49 1.82 | none | - | 1260

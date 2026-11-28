@@ -24,6 +24,17 @@ void joinRoads(std::vector<Brush>& brushes, std::vector<Brush>& road);
 
 enum class EdSelKind : uint8_t { None, Brush, SpawnT, SpawnCT, Site, Light, Prop, Sound };
 
+// Interactive 3D handles shown on the selected object in the Select tool.
+// Corner000..Corner111 map to the 8 corners of the selection AABB (bit0=maxX, bit1=maxY, bit2=maxZ).
+// ElevateY sits above top-center to raise or lower the whole object vertically.
+enum class EdHandle : uint8_t {
+    None = 0,
+    Corner000, Corner100, Corner010, Corner110,
+    Corner001, Corner101, Corner011, Corner111,
+    ElevateY,
+    Count
+};
+
 struct EdSel {
     EdSelKind kind = EdSelKind::None;
     int index = -1;
@@ -38,6 +49,7 @@ enum class EdProp : int {
     PropVariant, // drum paint, pallet weathering
     PropCount,   // pallets in the stack, sandbag courses
     PropLength,  // sandbag wall length
+    PropScale,   // uniform scale of a prop
     SoundKind,   // a sound emitter's loop (traffic, birds, wind, train, hum)
     Count
 };
@@ -163,16 +175,28 @@ public:
 
     // Bounds of a selectable thing (brush AABB, or a box around a spawn / site marker).
     bool selectionBounds(const EdSel& s, Vec3& mn, Vec3& mx) const;
+    // Live bounds of the current selection, including any active corner-resize, elevate, or move drag.
+    bool activeBounds(Vec3& mn, Vec3& mx) const;
+    // Interactive corner / elevation handles for the current selection in Select mode.
+    bool selectionHandles(std::vector<std::pair<EdHandle, Vec3>>& out) const;
+    EdHandle hoverHandle() const { return hoverHandle_; }
+    EdHandle activeHandle() const { return activeHandle_; }
+    float previewSiteRadius() const { return drag_ == Drag::ResizeSite ? resizeSiteCurR_ : 0.0f; }
+    // Projects a 3D world point to editor viewport pixels (returns false when behind the camera).
+    bool worldToView(const Vec3& p, float& sx, float& sy) const;
     Vec3 forwardDir() const;
     Vec3 rightDir() const;
     Vec3 upDir() const;
 
 private:
-    enum class Drag { None, Place, Move, MovePoint, MoveProp };
+    enum class Drag { None, Place, Move, MovePoint, MoveProp, ResizeBrush, ResizeProp, ResizeSite, Elevate };
 
     void pushUndo();
     void modified();
     bool screenRay(float x, float y, Vec3& o, Vec3& d) const;
+    EdHandle pickHandle(float x, float y) const;
+    bool cornerRayTarget(float x, float y, bool topCorner, const Vec3& grabPos, float floorY, Vec3& out) const;
+    bool verticalRayY(float x, float y, const Vec3& anchorPos, float& outY) const;
     EdSel pick(const Vec3& o, const Vec3& d, float& t, Vec3& normal, EdSel skip = {}) const;
     // Where a prop goes for the mouse at (x, y): on the floor or a top surface, or flush against the side of a wall,
     // crate or prop (turned to run along it), then pushed clear of anything it would cut into. skip = the prop being
@@ -226,6 +250,15 @@ private:
     std::vector<Brush> moveGroupOrig_;
     Vec3 moveDelta_{};
     Vec3 movePointPos_{};
+    EdHandle hoverHandle_ = EdHandle::None;
+    EdHandle activeHandle_ = EdHandle::None;
+    Vec3 resizeOrigMn_{}, resizeOrigMx_{};
+    Vec3 resizeGrabPos_{};
+    float elevateGrabY_ = 0.0f;
+    Brush resizeBrush_{};
+    MapProp resizePropOrig_{};
+    float resizeSiteOrigR_ = 4.5f;
+    float resizeSiteCurR_ = 4.5f;
 
     bool renaming_ = false;
     std::string renameBuf_;

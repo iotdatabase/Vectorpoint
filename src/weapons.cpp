@@ -107,41 +107,69 @@ bool isGrenadeWeapon(WeaponId id) {
     return getWeaponSpec(id).category == WeaponCategory::Grenade;
 }
 
+float getWeaponRecoveryTime(WeaponId id, bool crouched) {
+    const WeaponSpec& spec = getWeaponSpec(id);
+    float base = 0.34f;
+    if (id == WeaponId::Deagle) base = 0.52f;
+    else if (spec.category == WeaponCategory::Sniper) base = 0.46f;
+    else if (spec.category == WeaponCategory::Rifle) base = (id == WeaponId::Ak47) ? 0.38f : 0.31f;
+    else if (spec.category == WeaponCategory::SMG) base = 0.24f;
+    else if (spec.category == WeaponCategory::Pistol) base = 0.26f;
+    else if (spec.category == WeaponCategory::Shotgun) base = 0.40f;
+    return crouched ? (base * 0.72f) : base;
+}
+
 RecoilOffset getWeaponRecoilStep(WeaponId id, int shotIndex) {
     const WeaponSpec& spec = getWeaponSpec(id);
     if (spec.recoilScale <= 0.0f) return {0.0f, 0.0f};
     if (spec.category == WeaponCategory::Pistol || spec.category == WeaponCategory::Sniper || spec.category == WeaponCategory::Shotgun) {
-        float dir = (shotIndex % 2 == 0) ? 0.002f : -0.002f;
-        return {0.014f * spec.recoilScale, dir * spec.recoilScale};
+        float dir = (shotIndex % 2 == 0) ? 0.0022f : -0.0022f;
+        float up = (id == WeaponId::Deagle) ? 0.017f : 0.013f;
+        return {up * spec.recoilScale, dir * spec.recoilScale};
     }
 
-    // Authentic CS-style T/S-shaped spray pattern:
-    // Shots 0-7: strong upward climb, slight drift
-    // Shots 8-16: swing right then sweep left
-    // Shots 17+: sweep right
-    int i = std::clamp(shotIndex, 0, 29);
-    float up = 0.0f;
-    float side = 0.0f;
-    if (i == 0) {
-        up = 0.004f;
-        side = 0.0f;
-    } else if (i < 5) {
-        up = 0.011f;
-        side = (i % 2 == 0 ? 0.0012f : -0.0010f);
-    } else if (i < 10) {
-        up = 0.009f;
-        side = -0.0045f;
-    } else if (i < 17) {
-        up = 0.0035f;
-        side = 0.0075f;
-    } else if (i < 24) {
-        up = 0.0025f;
-        side = -0.0085f;
-    } else {
-        up = 0.0020f;
-        side = 0.0065f;
-    }
-    return {up * spec.recoilScale, side * spec.recoilScale};
+    // Distinct, learnable 30-shot deterministic spray tables per rifle/SMG family.
+    // Values are per-shot incremental (pitchUp, yawRight) offsets in radians before recoilScale.
+    static constexpr RecoilOffset kAkPattern[30] = {
+        {0.0045f, 0.0000f}, {0.0115f, -0.0008f}, {0.0125f, 0.0010f}, {0.0120f, -0.0014f}, {0.0110f, 0.0018f},
+        {0.0095f, -0.0038f}, {0.0082f, -0.0052f}, {0.0065f, -0.0058f}, {0.0048f, -0.0040f}, {0.0032f, 0.0035f},
+        {0.0026f, 0.0072f}, {0.0022f, 0.0085f}, {0.0020f, 0.0082f}, {0.0018f, 0.0070f}, {0.0022f, 0.0045f},
+        {0.0024f, -0.0035f}, {0.0026f, -0.0078f}, {0.0025f, -0.0092f}, {0.0022f, -0.0090f}, {0.0020f, -0.0082f},
+        {0.0018f, -0.0065f}, {0.0020f, -0.0042f}, {0.0022f, 0.0025f}, {0.0024f, 0.0064f}, {0.0022f, 0.0074f},
+        {0.0020f, 0.0068f}, {0.0018f, 0.0052f}, {0.0016f, -0.0028f}, {0.0018f, -0.0048f}, {0.0018f, -0.0040f}
+    };
+    static constexpr RecoilOffset kM4Pattern[30] = {
+        {0.0036f, 0.0000f}, {0.0092f, 0.0005f}, {0.0100f, -0.0006f}, {0.0102f, 0.0010f}, {0.0096f, 0.0018f},
+        {0.0085f, 0.0028f}, {0.0072f, 0.0040f}, {0.0054f, 0.0046f}, {0.0038f, 0.0032f}, {0.0028f, -0.0030f},
+        {0.0024f, -0.0062f}, {0.0022f, -0.0072f}, {0.0020f, -0.0070f}, {0.0018f, -0.0058f}, {0.0020f, -0.0032f},
+        {0.0022f, 0.0032f}, {0.0024f, 0.0065f}, {0.0022f, 0.0074f}, {0.0020f, 0.0070f}, {0.0018f, 0.0056f},
+        {0.0018f, 0.0036f}, {0.0020f, -0.0024f}, {0.0020f, -0.0052f}, {0.0018f, -0.0060f}, {0.0018f, -0.0052f},
+        {0.0016f, -0.0034f}, {0.0016f, 0.0024f}, {0.0016f, 0.0042f}, {0.0015f, 0.0038f}, {0.0015f, 0.0026f}
+    };
+    static constexpr RecoilOffset kSgPattern[30] = {
+        {0.0040f, 0.0008f}, {0.0098f, 0.0026f}, {0.0104f, 0.0034f}, {0.0102f, 0.0038f}, {0.0096f, 0.0042f},
+        {0.0088f, 0.0046f}, {0.0076f, 0.0048f}, {0.0064f, 0.0046f}, {0.0052f, 0.0040f}, {0.0042f, 0.0028f},
+        {0.0032f, -0.0028f}, {0.0026f, -0.0068f}, {0.0024f, -0.0082f}, {0.0022f, -0.0080f}, {0.0020f, -0.0072f},
+        {0.0020f, -0.0054f}, {0.0022f, -0.0030f}, {0.0022f, 0.0038f}, {0.0022f, 0.0068f}, {0.0020f, 0.0076f},
+        {0.0018f, 0.0068f}, {0.0018f, 0.0050f}, {0.0018f, 0.0024f}, {0.0018f, -0.0034f}, {0.0018f, -0.0058f},
+        {0.0016f, -0.0062f}, {0.0016f, -0.0048f}, {0.0016f, 0.0026f}, {0.0015f, 0.0044f}, {0.0015f, 0.0036f}
+    };
+    static constexpr RecoilOffset kSmgPattern[30] = {
+        {0.0030f, 0.0000f}, {0.0068f, -0.0010f}, {0.0074f, 0.0012f}, {0.0070f, -0.0016f}, {0.0062f, 0.0022f},
+        {0.0054f, 0.0032f}, {0.0045f, 0.0038f}, {0.0036f, 0.0028f}, {0.0028f, -0.0026f}, {0.0024f, -0.0046f},
+        {0.0020f, -0.0052f}, {0.0018f, -0.0044f}, {0.0018f, -0.0026f}, {0.0018f, 0.0028f}, {0.0020f, 0.0048f},
+        {0.0018f, 0.0050f}, {0.0016f, 0.0040f}, {0.0016f, -0.0022f}, {0.0016f, -0.0044f}, {0.0016f, -0.0046f},
+        {0.0015f, -0.0032f}, {0.0015f, 0.0026f}, {0.0015f, 0.0044f}, {0.0015f, 0.0042f}, {0.0014f, 0.0028f},
+        {0.0014f, -0.0024f}, {0.0014f, -0.0040f}, {0.0014f, -0.0036f}, {0.0014f, 0.0024f}, {0.0014f, 0.0032f}
+    };
+
+    const int i = std::clamp(shotIndex, 0, 29);
+    RecoilOffset o{};
+    if (id == WeaponId::Ak47 || id == WeaponId::Galil) o = kAkPattern[i];
+    else if (id == WeaponId::Sg553) o = kSgPattern[i];
+    else if (spec.category == WeaponCategory::SMG) o = kSmgPattern[i];
+    else o = kM4Pattern[i];
+    return {o.pitch * spec.recoilScale, o.yaw * spec.recoilScale};
 }
 
 } // namespace us

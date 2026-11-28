@@ -1,0 +1,270 @@
+{
+ "asset": {
+  "generator": "Vectorpoint Blender Desert Kit",
+  "version": "2.0"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "name": "Scene",
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "mesh": 0,
+   "name": "desert_concrete_barrier"
+  }
+ ],
+ "materials": [
+  {
+   "doubleSided": true,
+   "name": "Mat_Concrete",
+   "normalTexture": {
+    "index": 0,
+    "scale": 0.8500000238418579
+   },
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 1
+    },
+    "metallicRoughnessTexture": {
+     "index": 2
+    }
+   }
+  },
+  {
+   "doubleSided": true,
+   "name": "Mat_Dark",
+   "normalTexture": {
+    "index": 3,
+    "scale": 0.8500000238418579
+   },
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 4
+    },
+    "metallicRoughnessTexture": {
+     "index": 5
+    }
+   }
+  }
+ ],
+ "meshes": [
+  {
+   "name": "jersey",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    },
+    {
+     "attributes": {
+      "POSITION": 4,
+      "NORMAL": 5,
+      "TEXCOORD_0": 6
+     },
+     "indices": 7,
+     "material": 1
+    }
+   ]
+  }
+ ],
+ "textures": [
+  {
+   "sampler": 0,
+   "source": 0
+  },
+  {
+   "sampler": 0,
+   "source": 1
+  },
+  {
+   "sampler": 0,
+   "source": 2
+  },
+  {
+   "sampler": 0,
+   "source": 3
+  },
+  {
+   "sampler": 0,
+   "source": 4
+  },
+  {
+   "sampler": 0,
+   "source": 5
+  }
+ ],
+ "images": [
+  {
+   "mimeType": "image/png",
+   "name": "concrete_barrier_normal.png",
+   "uri": "tex/concrete_barrier_normal.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "concrete_barrier_albedo.png",
+   "uri": "tex/concrete_barrier_albedo.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "concrete_barrier_orm.png",
+   "uri": "tex/concrete_barrier_orm.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "metal_dark_normal.png",
+   "uri": "tex/metal_dark_normal.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "metal_dark_albedo.png",
+   "uri": "tex/metal_dark_albedo.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "metal_dark_orm.png",
+   "uri": "tex/metal_dark_orm.png"
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 356,
+   "max": [
+    1.2000000476837158,
+    0.9599999785423279,
+    0.3400000035762787
+   ],
+   "min": [
+    -1.2000000476837158,
+    0,
+    -0.3400000035762787
+   ],
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 356,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 356,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5123,
+   "count": 516,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 48,
+   "max": [
+    0.949999988079071,
+    0.10999999940395355,
+    0.3499999940395355
+   ],
+   "min": [
+    -0.949999988079071,
+    0.009999997913837433,
+    -0.3499999940395355
+   ],
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5126,
+   "count": 48,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5126,
+   "count": 48,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5123,
+   "count": 72,
+   "type": "SCALAR"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteLength": 4272,
+   "byteOffset": 0,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 4272,
+   "byteOffset": 4272,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 2848,
+   "byteOffset": 8544,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 1032,
+   "byteOffset": 11392,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteLength": 576,
+   "byteOffset": 12424,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 576,
+   "byteOffset": 13000,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 384,
+   "byteOffset": 13576,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 144,
+   "byteOffset": 13960,
+   "target": 34963
+  }
+ ],
+ "samplers": [
+  {
+   "magFilter": 9729,
+   "minFilter": 9987
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 14104,
+   "uri": "desert_concrete_barrier.bin"
+  }
+ ]
+}

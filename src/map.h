@@ -83,6 +83,7 @@ struct MapProp {
     int count = 1;                      // pallets in the stack / sandbag courses
     int variant = 0;                    // drum paint, pallet weathering
     uint32_t seed = 0;                  // the prop's own look (dents, rust, how bags sit); 0 = from its index in the map
+    float scaleX = 1.0f, scaleY = 1.0f, scaleZ = 1.0f; // per-axis scale multiplier (1 = default size)
 };
 
 struct MapRamp {
@@ -131,11 +132,21 @@ struct CalloutZone {
     float minZ, maxZ;
 };
 
+struct SmokeVoxel {
+    Vec3 pos{};
+    float density = 1.0f;
+    float maxDensity = 1.0f;
+    float delay = 0.0f;  // flood-fill expansion delay in seconds
+    float radius = 0.78f;
+};
+
 struct SmokeCloud {
-    Vec3 center;
-    float radius;
-    float ttl;
-    float maxTtl;
+    Vec3 center{};
+    float radius = 3.8f;
+    float ttl = 10.0f;
+    float maxTtl = 10.0f;
+    std::vector<SmokeVoxel> voxels;
+    bool built = false;
 };
 
 struct RayHit {
@@ -167,8 +178,31 @@ struct NavGrid {
     std::vector<float> floorY;
 };
 
+struct TacticalSpot {
+    Vec3 pos{};
+    Vec3 watch{}; // learned pre-aim / incoming-lane watch point
+    float score = 0.0f;
+};
+
+// Per-map tactical intelligence learned automatically from map geometry and refined across matches
+// (persisted in levels/cache/<map>.botbrain).
+struct MapIntel {
+    int cols = 0;
+    int rows = 0;
+    float cell = 1.0f;
+    uint32_t matchesLearned = 0;
+    uint32_t samplesLearned = 0;
+    std::vector<float> dangerT;   // lethal-fire heatmap for Team A (T)
+    std::vector<float> dangerCT;  // lethal-fire heatmap for Team B (CT)
+    std::vector<float> stuck;     // obstacle/snag penalty learned when bots get stuck
+    std::vector<TacticalSpot> holdSite[2]; // defense / post-plant cover angles for Site A [0] and Site B [1]
+    std::vector<TacticalSpot> chokes;      // mid-map choke points & contested doorways
+    std::vector<Vec3> flankWaypoints;      // spread-out lane / flank waypoints
+    std::vector<Vec3> hotspots;            // real combat engagement positions observed on this map
+};
+
 struct GameMap {
-    std::string name = "de_dustyard";
+    std::string name = "vp_dustyard";
     SurfaceMat ground = SurfaceMat::SandGround; // material of the base ground plane
     float width = 72.0f;
     float depth = 84.0f;
@@ -195,6 +229,7 @@ struct GameMap {
     Vec3 extractSpot{};
     float extractRadius = 3.0f;
     NavGrid nav;
+    MapIntel intel;
 };
 
 // The map currently being played (de_dustyard until another level is activated).
@@ -260,13 +295,30 @@ bool rayMapBox(const MapBox& b, const Vec3& orig, const Vec3& dir, float maxT, f
 // Ray against one solid ramp wedge (sloped top, vertical sides, base at y=0).
 bool rayMapRamp(const MapRamp& r, const Vec3& orig, const Vec3& dir, float maxT, float& outT, Vec3& outNormal);
 bool sightBlockedBySmoke(const Vec3& a, const Vec3& b, const std::vector<SmokeCloud>& smokes);
+// Populates geometry-conforming volumetric smoke voxels via 3D flood-fill (stops at walls, fills corridors/doorways).
+void buildSmokeVolume(const GameMap& map, SmokeCloud& smoke);
+// Carves a temporary bullet tunnel through volumetric smoke clouds along a shot segment.
+void carveSmokeRay(std::vector<SmokeCloud>& smokes, const Vec3& a, const Vec3& b, float strength);
+// Disperses volumetric smoke temporarily from an HE explosion blast.
+void disperseSmokeBlast(std::vector<SmokeCloud>& smokes, const Vec3& origin, float blastRadius);
 
-// Navgrid A*
+// Navgrid A* (optionally factoring learned stuck penalties and per-team danger heatmaps).
 NavGrid buildNavGrid(const GameMap& map);
 // The bots' path grid (on box levels) has 1 m cells centred on half metres: a doorway is passable for them when a cell
 // centre has room for a player in it. Doorways are therefore centred on a half metre: the nearest one to c.
 inline float navDoorCentre(float c) { return std::floor(c) + 0.5f; }
 bool segmentWalkable(const GameMap& map, float x0, float z0, float x1, float z1, float radius);
-std::vector<Vec3> findNavPath(const GameMap& map, const Vec3& from, const Vec3& to);
+std::vector<Vec3> findNavPath(const GameMap& map, const Vec3& from, const Vec3& to,
+                              Team cautionTeam = Team::T, float cautionWeight = 0.0f);
+
+// Per-map bot intelligence: automatic topology learning + persistent match learning (levels/cache/<map>.botbrain).
+void learnMapTopology(GameMap& map);
+std::string mapIntelPath(const std::string& mapName);
+bool loadMapIntel(GameMap& map, const std::string& path);
+bool saveMapIntel(const GameMap& map, const std::string& path);
+void recordMapDanger(Team victimTeam, const Vec3& pos, float amount = 1.0f);
+void recordMapStuck(const Vec3& pos, float amount = 1.0f);
+void recordMapEngagement(const Vec3& pos);
+void saveActiveMapIntel(bool incrementMatch = false);
 
 } // namespace us

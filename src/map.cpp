@@ -1,9 +1,14 @@
 #include "map.h"
+#include "level.h"
 #include "props.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <queue>
+#include <sstream>
 
 namespace us {
 
@@ -25,7 +30,7 @@ static MapBox makePlatform(float x0, float x1, float h, float z0, float z1, Surf
 
 GameMap makeDustyardMap() {
     GameMap map;
-    map.name = "de_dustyard";
+    map.name = "vp_dustyard";
     map.width = 72.0f;
     map.depth = 84.0f;
 
@@ -180,6 +185,8 @@ GameMap makeDustyardMap() {
     addPropColliders(map);
 
     map.nav = buildNavGrid(map);
+    learnMapTopology(map);
+    loadMapIntel(map, mapIntelPath(map.name));
     return map;
 }
 
@@ -192,6 +199,8 @@ const GameMap& getGameMap() { return activeMap(); }
 
 void setActiveMap(GameMap map) {
     map.nav = buildNavGrid(map);
+    learnMapTopology(map);
+    loadMapIntel(map, mapIntelPath(map.name));
     activeMap() = std::move(map);
 }
 
@@ -749,6 +758,165 @@ static bool rayPlayer(const Vec3& orig, const Vec3& dir, const PlayerHitbox& p, 
     return true;
 }
 
+static bool smokePointBlocked(const GameMap& map, const Vec3& pt) {
+    if (pt.x < 0.25f || pt.z < 0.25f || pt.x > map.width - 0.25f || pt.z > map.depth - 0.25f) return true;
+    const float floorY = sampleTerrainY(map, pt.x, pt.z);
+    if (pt.y < floorY + 0.12f) return true;
+    for (const MapBox& b : map.boxes) {
+        if (b.broken) continue;
+        if (pt.x < b.minX - 0.08f || pt.x > b.maxX + 0.08f || pt.y < b.minY - 0.08f || pt.y > b.maxY + 0.08f ||
+            pt.z < b.minZ - 0.08f || pt.z > b.maxZ + 0.08f)
+            continue;
+        if (b.shape == BoxShape::Cylinder) {
+            float cx = (b.minX + b.maxX) * 0.5f, cz = (b.minZ + b.maxZ) * 0.5f;
+            float r = std::min(b.maxX - b.minX, b.maxZ - b.minZ) * 0.5f + 0.08f;
+            float dx = pt.x - cx, dz = pt.z - cz;
+            if (dx * dx + dz * dz > r * r) continue;
+        } else if (b.shape == BoxShape::Obb) {
+            float cx = (b.minX + b.maxX) * 0.5f, cz = (b.minZ + b.maxZ) * 0.5f;
+            float c = std::cos(b.yaw), s = std::sin(b.yaw);
+            float dx = pt.x - cx, dz = pt.z - cz;
+            float lx = dx * c - dz * s, lz = dx * s + dz * c;
+            if (lx < -b.hx - 0.08f || lx > b.hx + 0.08f || lz < -b.hz - 0.08f || lz > b.hz + 0.08f) continue;
+        }
+        return true;
+    }
+    return false;
+}
+
+void buildSmokeVolume(const GameMap& map, SmokeCloud& smoke) {
+    smoke.voxels.clear();
+    smoke.built = true;
+
+    const float cell = 0.78f;
+    const int rXZ = std::clamp(static_cast<int>(std::ceil(smoke.radius / cell)), 2, 6);
+    const int minY = -2;
+    const int maxY = 4;
+    const int nx = rXZ * 2 + 1;
+    const int ny = maxY - minY + 1;
+    const int nz = rXZ * 2 + 1;
+    const int total = nx * ny * nz;
+
+    Vec3 origin = smoke.center;
+    const float groundY = sampleTerrainY(map, origin.x, origin.z);
+    if (origin.y < groundY + 0.45f) origin.y = groundY + 0.45f;
+
+    auto idx = [&](int ix, int iy, int iz) { return (iy * nz + iz) * nx + ix; };
+    auto cellPos = [&](int ix, int iy, int iz) -> Vec3 {
+        return {origin.x + (ix - rXZ) * cell, origin.y + (iy + minY) * cell, origin.z + (iz - rXZ) * cell};
+    };
+
+    std::vector<uint8_t> visited(total, 0);
+    struct Node {
+        int ix, iy, iz;
+        float dist;
+    };
+    std::vector<Node> queue;
+    queue.reserve(256);
+
+    int sx = rXZ, sy = -minY, sz = rXZ;
+    // If the canister popped right against a wall, nudge the seed to the nearest open cell.
+    if (smokePointBlocked(map, cellPos(sx, sy, sz))) {
+        static constexpr int kNudge[7][3] = {{0, 1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, 2, 0}, {0, -1, 0}};
+        for (const auto& d : kNudge) {
+            int tx = sx + d[0], ty = sy + d[1], tz = sz + d[2];
+            if (tx >= 0 && tx < nx && ty >= 0 && ty < ny && tz >= 0 && tz < nz && !smokePointBlocked(map, cellPos(tx, ty, tz))) {
+                sx = tx;
+                sy = ty;
+                sz = tz;
+                break;
+            }
+        }
+    }
+
+    visited[idx(sx, sy, sz)] = 1;
+    queue.push_back({sx, sy, sz, 0.0f});
+
+    static constexpr int kDirs[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, 1, 0}, {0, -1, 0}};
+    const float maxDist = smoke.radius * 1.12f;
+    const size_t kMaxVoxels = 148;
+
+    for (size_t head = 0; head < queue.size() && smoke.voxels.size() < kMaxVoxels; ++head) {
+        const Node cur = queue[head];
+        const Vec3 cp = cellPos(cur.ix, cur.iy, cur.iz);
+
+        // Volumetric cloud profile: wider near floor/mid-height, gently tapered near top cap.
+        const float relY = cp.y - origin.y;
+        const float horizDist = std::hypot(cp.x - origin.x, cp.z - origin.z);
+        const float effDist = std::hypot(horizDist, relY * 1.25f);
+        if (effDist > smoke.radius * 1.05f) continue;
+
+        SmokeVoxel v;
+        v.pos = cp;
+        const float edgeFade = clampf(1.0f - (effDist / (smoke.radius * 1.15f)) * 0.35f, 0.62f, 1.0f);
+        v.density = edgeFade;
+        v.maxDensity = edgeFade;
+        v.delay = clampf(cur.dist / std::max(1.0f, smoke.radius * 1.45f), 0.0f, 0.78f);
+        v.radius = cell * (0.98f + 0.18f * edgeFade);
+        smoke.voxels.push_back(v);
+
+        for (const auto& d : kDirs) {
+            const int nix = cur.ix + d[0];
+            const int niy = cur.iy + d[1];
+            const int niz = cur.iz + d[2];
+            if (nix < 0 || nix >= nx || niy < 0 || niy >= ny || niz < 0 || niz >= nz) continue;
+            const int k = idx(nix, niy, niz);
+            if (visited[k]) continue;
+            const Vec3 np = cellPos(nix, niy, niz);
+            // Smoke expands slightly slower upward and spills smoothly downward/horizontally.
+            const float stepCost = (d[1] > 0) ? cell * 1.22f : (d[1] < 0 ? cell * 0.92f : cell);
+            const float ndist = cur.dist + stepCost;
+            if (ndist > maxDist) continue;
+            if (smokePointBlocked(map, np)) continue;
+            if (wallBetween(map, cp, np)) continue;
+            visited[k] = 1;
+            queue.push_back({nix, niy, niz, ndist});
+        }
+    }
+}
+
+void carveSmokeRay(std::vector<SmokeCloud>& smokes, const Vec3& a, const Vec3& b, float strength) {
+    if (smokes.empty()) return;
+    Vec3 ab = b - a;
+    float lenSq = dot(ab, ab);
+    if (lenSq < 1e-5f) return;
+    const float holeR = 0.88f;
+    const float holeR2 = holeR * holeR;
+    for (SmokeCloud& s : smokes) {
+        if (s.ttl <= 0.0f || s.voxels.empty()) continue;
+        // Quick sphere reject before visiting voxels.
+        float tc = clampf(dot(s.center - a, ab) / lenSq, 0.0f, 1.0f);
+        Vec3 closeC = a + ab * tc;
+        float bound = s.radius + 1.5f;
+        if (lengthSq(closeC - s.center) > bound * bound) continue;
+        for (SmokeVoxel& v : s.voxels) {
+            float tv = clampf(dot(v.pos - a, ab) / lenSq, 0.0f, 1.0f);
+            Vec3 cv = a + ab * tv;
+            float d2 = lengthSq(cv - v.pos);
+            if (d2 < holeR2) {
+                float fall = 1.0f - std::sqrt(d2) / holeR;
+                v.density = std::max(0.0f, v.density - strength * (0.45f + 0.55f * fall));
+            }
+        }
+    }
+}
+
+void disperseSmokeBlast(std::vector<SmokeCloud>& smokes, const Vec3& origin, float blastRadius) {
+    if (smokes.empty()) return;
+    const float r = std::max(1.5f, blastRadius);
+    for (SmokeCloud& s : smokes) {
+        if (s.ttl <= 0.0f || s.voxels.empty()) continue;
+        if (length(s.center - origin) > s.radius + r + 1.5f) continue;
+        for (SmokeVoxel& v : s.voxels) {
+            float d = length(v.pos - origin);
+            if (d < r) {
+                float clear = clampf(1.25f - d / r, 0.0f, 1.0f);
+                v.density = std::max(0.0f, v.density - clear * 1.15f);
+            }
+        }
+    }
+}
+
 bool sightBlockedBySmoke(const Vec3& a, const Vec3& b, const std::vector<SmokeCloud>& smokes) {
     if (smokes.empty()) return false;
     Vec3 ab = b - a;
@@ -756,11 +924,36 @@ bool sightBlockedBySmoke(const Vec3& a, const Vec3& b, const std::vector<SmokeCl
     if (lenSq < 1e-6f) return false;
     for (const auto& s : smokes) {
         if (s.ttl <= 0.0f) continue;
-        float r = s.radius * 0.85f;
-        float t = clampf(dot(s.center - a, ab) / lenSq, 0.0f, 1.0f);
-        Vec3 closest = a + ab * t;
-        if (lengthSq(closest - s.center) <= r * r) {
-            return true;
+        if (s.voxels.empty()) {
+            // Fallback for simple/unit-test spherical SmokeCloud instances without built voxels.
+            float r = s.radius * 0.85f;
+            float t = clampf(dot(s.center - a, ab) / lenSq, 0.0f, 1.0f);
+            Vec3 closest = a + ab * t;
+            if (lengthSq(closest - s.center) <= r * r) {
+                return true;
+            }
+            continue;
+        }
+        // Quick sphere reject
+        float tc = clampf(dot(s.center - a, ab) / lenSq, 0.0f, 1.0f);
+        float bound = s.radius + 1.2f;
+        if (lengthSq(a + ab * tc - s.center) > bound * bound) continue;
+
+        const float age = std::max(0.0f, s.maxTtl - s.ttl);
+        const float fade = clampf(s.ttl / 1.8f, 0.0f, 1.0f);
+        float optical = 0.0f;
+        for (const SmokeVoxel& v : s.voxels) {
+            if (v.density < 0.24f || age < v.delay) continue;
+            const float grow = clampf((age - v.delay) / 0.35f, 0.0f, 1.0f);
+            const float vr = v.radius * 0.82f * grow;
+            if (vr < 0.15f) continue;
+            float tv = clampf(dot(v.pos - a, ab) / lenSq, 0.0f, 1.0f);
+            float d2 = lengthSq(a + ab * tv - v.pos);
+            if (d2 < vr * vr) {
+                float core = 1.0f - std::sqrt(d2) / vr;
+                optical += v.density * fade * grow * (0.45f + 0.55f * core);
+                if (optical >= 0.72f) return true;
+            }
         }
     }
     return false;
@@ -863,13 +1056,17 @@ NavGrid buildNavGrid(const GameMap& map) {
     g.blocked.assign(g.cols * g.rows, 0);
     g.floorY.assign(g.cols * g.rows, 0.0f);
 
+    // Model-based maps (e.g. imported VPK maps) use 0.5m nav cells whose centers can sit up to 0.25m off a
+    // doorway's centerline; using a 0.28m cell-test radius avoids falsely sealing 1.1-1.3m doorways that a
+    // 0.38m-radius player walks through cleanly.
+    const float navTestRadius = map.visualModel.empty() ? MatchConfig::kPlayerRadius : 0.28f;
     for (int j = 0; j < g.rows; ++j) {
         for (int i = 0; i < g.cols; ++i) {
             float x = (i + 0.5f) * g.cell;
             float z = (j + 0.5f) * g.cell;
             float fy = sampleTerrainY(map, x, z);
             g.floorY[j * g.cols + i] = fy;
-            if (circleHitsWorld(map, x, z, fy, MatchConfig::kStandHeight, MatchConfig::kPlayerRadius)) {
+            if (circleHitsWorld(map, x, z, fy, MatchConfig::kStandHeight, navTestRadius)) {
                 g.blocked[j * g.cols + i] = 1;
             }
         }
@@ -892,12 +1089,15 @@ NavGrid buildNavGrid(const GameMap& map) {
             const int k = stack.back();
             stack.pop_back();
             const int i = k % g.cols, j = k / g.cols;
+            const float ky = g.floorY[k];
             const int nb[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
             for (const auto& d : nb) {
                 const int a = i + d[0], b = j + d[1];
                 if (a < 0 || b < 0 || a >= g.cols || b >= g.rows) continue;
                 const int n = b * g.cols + a;
                 if (g.blocked[n] || seen[n]) continue;
+                const float dy = g.floorY[n] - ky;
+                if (dy > 0.58f || dy < -2.6f) continue;
                 seen[n] = 1;
                 stack.push_back(n);
             }
@@ -943,14 +1143,16 @@ bool segmentWalkable(const GameMap& map, float x0, float z0, float x1, float z1,
         float x = lerpf(x0, x1, t);
         float z = lerpf(z0, z1, t);
         float fy = sampleTerrainY(map, x, z);
-        if (std::fabs(fy - prevY) > 0.55f) return false;
+        const float dy = fy - prevY;
+        if (dy > 0.55f || dy < -2.2f) return false;
         if (circleHitsWorld(map, x, z, fy, MatchConfig::kStandHeight, radius)) return false;
         prevY = fy;
     }
     return true;
 }
 
-std::vector<Vec3> findNavPath(const GameMap& map, const Vec3& from, const Vec3& to) {
+std::vector<Vec3> findNavPath(const GameMap& map, const Vec3& from, const Vec3& to,
+                              Team cautionTeam, float cautionWeight) {
     const NavGrid& g = map.nav;
     int si = 0, sj = 0, gi = 0, gj = 0;
     if (!nearestNavOpen(g, from.x, from.z, si, sj) || !nearestNavOpen(g, to.x, to.z, gi, gj)) {
@@ -969,6 +1171,14 @@ std::vector<Vec3> findNavPath(const GameMap& map, const Vec3& from, const Vec3& 
     if (si == gi && sj == gj) return {endPt};
 
     int total = g.cols * g.rows;
+    const bool hasIntel = map.intel.cols == g.cols && map.intel.rows == g.rows &&
+                          static_cast<int>(map.intel.stuck.size()) == total;
+    const std::vector<float>* dangerGrid = nullptr;
+    if (hasIntel && cautionWeight > 0.01f) {
+        const auto& dg = (cautionTeam == Team::T) ? map.intel.dangerT : map.intel.dangerCT;
+        if (static_cast<int>(dg.size()) == total) dangerGrid = &dg;
+    }
+
     std::vector<float> gScore(total, std::numeric_limits<float>::infinity());
     std::vector<int> parent(total, -1);
     std::vector<uint8_t> closed(total, 0);
@@ -1008,13 +1218,15 @@ std::vector<Vec3> findNavPath(const GameMap& map, const Vec3& from, const Vec3& 
             std::reverse(path.begin(), path.end());
             path.back() = endPt;
 
-            // Smooth line-of-walkability
+            // Smooth line-of-walkability (skip smoothing over cells with learned stuck/danger cost when cautious)
             if (path.size() >= 3) {
                 std::vector<Vec3> smoothed;
                 smoothed.push_back(path[0]);
                 size_t anchor = 0;
                 for (size_t i = 2; i < path.size(); ++i) {
-                    if (!segmentWalkable(map, path[anchor].x, path[anchor].z, path[i].x, path[i].z, MatchConfig::kPlayerRadius)) {
+                    bool keepBend = !segmentWalkable(map, path[anchor].x, path[anchor].z, path[i].x, path[i].z, MatchConfig::kPlayerRadius);
+                    if (!keepBend && hasIntel && cautionWeight > 0.25f && i - anchor > 6) keepBend = true;
+                    if (keepBend) {
                         smoothed.push_back(path[i - 1]);
                         anchor = i - 1;
                     }
@@ -1038,9 +1250,15 @@ std::vector<Vec3> findNavPath(const GameMap& map, const Vec3& from, const Vec3& 
             }
             int nk = key(ni, nj);
             if (closed[nk]) continue;
-            if (std::fabs(g.floorY[nk] - cy) > 0.55f) continue;
+            const float dy = g.floorY[nk] - cy;
+            if (dy > 0.56f || dy < -2.6f) continue;
 
             float step = (d[0] != 0 && d[1] != 0) ? 1.41421356f : 1.0f;
+            if (dy < -0.6f) step += 0.5f; // slight preference for ramps over steep drops unless shorter
+            if (hasIntel) {
+                if (map.intel.stuck[nk] > 0.01f) step += std::min(16.0f, map.intel.stuck[nk] * 4.5f);
+                if (dangerGrid && (*dangerGrid)[nk] > 0.01f) step += std::min(12.0f, (*dangerGrid)[nk] * cautionWeight);
+            }
             float nextG = gScore[cur.k] + step;
             if (nextG < gScore[nk]) {
                 gScore[nk] = nextG;
@@ -1051,6 +1269,378 @@ std::vector<Vec3> findNavPath(const GameMap& map, const Vec3& from, const Vec3& 
         }
     }
     return {endPt};
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Automatic Map Topology Learning & Persistent Per-Map Bot Intelligence (.botbrain)
+// ---------------------------------------------------------------------------------------------------------------
+
+static std::vector<float> navDistanceField(const NavGrid& g, const std::vector<Vec3>& seeds) {
+    const int total = g.cols * g.rows;
+    std::vector<float> dist(total, 1e9f);
+    if (total <= 0) return dist;
+    struct N { int k; float d; bool operator>(const N& o) const { return d > o.d; } };
+    std::priority_queue<N, std::vector<N>, std::greater<N>> pq;
+    for (const Vec3& s : seeds) {
+        int i = 0, j = 0;
+        if (!nearestNavOpen(g, s.x, s.z, i, j)) continue;
+        int k = j * g.cols + i;
+        if (dist[k] > 0.0f) {
+            dist[k] = 0.0f;
+            pq.push({k, 0.0f});
+        }
+    }
+    static constexpr int dirs[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    while (!pq.empty()) {
+        N cur = pq.top();
+        pq.pop();
+        if (cur.d > dist[cur.k] + 1e-4f) continue;
+        int ci = cur.k % g.cols, cj = cur.k / g.cols;
+        float cy = g.floorY[cur.k];
+        for (const auto& d : dirs) {
+            int ni = ci + d[0], nj = cj + d[1];
+            if (!navOpen(g, ni, nj)) continue;
+            int nk = nj * g.cols + ni;
+            const float dy = g.floorY[nk] - cy;
+            if (dy > 0.56f || dy < -2.6f) continue;
+            float nd = cur.d + g.cell;
+            if (nd < dist[nk]) {
+                dist[nk] = nd;
+                pq.push({nk, nd});
+            }
+        }
+    }
+    return dist;
+}
+
+void learnMapTopology(GameMap& map) {
+    const NavGrid& g = map.nav;
+    MapIntel& intel = map.intel;
+    intel.cols = g.cols;
+    intel.rows = g.rows;
+    intel.cell = g.cell;
+    const int total = g.cols * g.rows;
+    if (static_cast<int>(intel.dangerT.size()) != total) {
+        intel.dangerT.assign(total, 0.0f);
+        intel.dangerCT.assign(total, 0.0f);
+        intel.stuck.assign(total, 0.0f);
+    }
+    intel.holdSite[0].clear();
+    intel.holdSite[1].clear();
+    intel.chokes.clear();
+    intel.flankWaypoints.clear();
+    if (total <= 0) return;
+
+    auto cellPos = [&](int i, int j) {
+        return Vec3{(i + 0.5f) * g.cell, g.floorY[j * g.cols + i], (j + 0.5f) * g.cell};
+    };
+
+    std::vector<Vec3> seedsT, seedsCT;
+    for (const SpawnPoint& sp : map.spawnsT) seedsT.push_back({sp.x, sp.y, sp.z});
+    for (const SpawnPoint& sp : map.spawnsCT) seedsCT.push_back({sp.x, sp.y, sp.z});
+    const std::vector<float> distT = navDistanceField(g, seedsT);
+    const std::vector<float> distCT = navDistanceField(g, seedsCT);
+
+    // Helper: count nearby blocked cells (1..2 ring) to identify cover-backed angles and narrow choke corridors.
+    auto wallNear = [&](int i, int j, int r) {
+        int cnt = 0;
+        for (int dj = -r; dj <= r; ++dj)
+            for (int di = -r; di <= r; ++di)
+                if ((di || dj) && !navOpen(g, i + di, j + dj)) ++cnt;
+        return cnt;
+    };
+
+    // Helper: trace downhill along a distance field to find where enemies approach from (for pre-aim watch points!).
+    // Tolerates grazing a corner/crate briefly and falls back to an 8-ray enemy-side sightline scan if needed.
+    auto traceApproach = [&](int i, int j, const std::vector<float>& df, int steps) {
+        int ci = i, cj = j;
+        const Vec3 origin = cellPos(i, j);
+        Vec3 best = origin;
+        float bestDist = 0.0f;
+        Vec3 eye0 = origin + Vec3{0.0f, MatchConfig::kStandEye, 0.0f};
+        int blockedRun = 0;
+        for (int s = 0; s < steps; ++s) {
+            int bi = ci, bj = cj;
+            float bd = df[cj * g.cols + ci];
+            for (int dj = -1; dj <= 1; ++dj) {
+                for (int di = -1; di <= 1; ++di) {
+                    if (!di && !dj) continue;
+                    int ni = ci + di, nj = cj + dj;
+                    if (!navOpen(g, ni, nj)) continue;
+                    int nk = nj * g.cols + ni;
+                    if (df[nk] < bd) {
+                        bd = df[nk];
+                        bi = ni;
+                        bj = nj;
+                    }
+                }
+            }
+            if (bi == ci && bj == cj) break;
+            ci = bi;
+            cj = bj;
+            Vec3 cand = cellPos(ci, cj);
+            if (!wallBetween(map, eye0, cand + Vec3{0.0f, 1.35f, 0.0f})) {
+                float d = std::hypot(cand.x - origin.x, cand.z - origin.z);
+                if (d > bestDist) {
+                    best = cand;
+                    bestDist = d;
+                }
+                blockedRun = 0;
+            } else {
+                if (++blockedRun >= 5) break;
+            }
+        }
+        if (bestDist < 3.5f) {
+            // Sweep 8 directions to find the furthest visible point leading toward lower enemy distance.
+            const float curD = df[j * g.cols + i];
+            float bestScore = -1e9f;
+            for (int a = 0; a < 8; ++a) {
+                const float ang = static_cast<float>(a) * (kPi * 0.25f);
+                const float dx = std::cos(ang), dz = std::sin(ang);
+                for (float dist = 4.0f; dist <= 16.0f; dist += 2.5f) {
+                    int ni = static_cast<int>((origin.x + dx * dist) / g.cell);
+                    int nj = static_cast<int>((origin.z + dz * dist) / g.cell);
+                    if (!navOpen(g, ni, nj)) break;
+                    Vec3 cand = cellPos(ni, nj);
+                    if (wallBetween(map, eye0, cand + Vec3{0.0f, 1.35f, 0.0f})) break;
+                    const float nd = df[nj * g.cols + ni];
+                    float sc = dist * 0.7f + (nd < 1e8f ? (curD - nd) * 1.5f : 0.0f);
+                    if (sc > bestScore) {
+                        bestScore = sc;
+                        best = cand;
+                        bestDist = dist;
+                    }
+                }
+            }
+        }
+        return best;
+    };
+
+    const int stride = g.cell < 0.75f ? 3 : 2;
+    const int covR = g.cell < 0.75f ? 3 : 2;
+    const int covMax = ((2 * covR + 1) * (2 * covR + 1) - 1) * 3 / 4;
+
+    // 1. Learn Tactical Defense / Post-Plant Hold Spots around Site A & Site B
+    for (int s = 0; s < 2; ++s) {
+        const Vec3 siteC{map.sites[s].x, map.sites[s].y, map.sites[s].z};
+        std::vector<TacticalSpot> cands;
+        const int rCells = static_cast<int>(std::ceil(18.0f / g.cell));
+        int si = std::clamp(static_cast<int>(siteC.x / g.cell), 0, g.cols - 1);
+        int sj = std::clamp(static_cast<int>(siteC.z / g.cell), 0, g.rows - 1);
+        for (int j = std::max(1, sj - rCells); j < std::min(g.rows - 1, sj + rCells); j += stride) {
+            for (int i = std::max(1, si - rCells); i < std::min(g.cols - 1, si + rCells); i += stride) {
+                int k = j * g.cols + i;
+                if (g.blocked[k] || distT[k] > 1e8f || distCT[k] > 1e8f) continue;
+                Vec3 p = cellPos(i, j);
+                float dSite = std::hypot(p.x - siteC.x, p.z - siteC.z);
+                if (dSite < 2.5f || dSite > 17.5f) continue;
+                int wn = wallNear(i, j, covR);
+                if (wn < 1 || wn > covMax) continue; // want cover nearby, not dead-end closet or wide-open field
+                Vec3 watch = traceApproach(i, j, distT, static_cast<int>(18.0f / g.cell));
+                float sightLen = std::hypot(watch.x - p.x, watch.z - p.z);
+                if (sightLen < 3.0f) continue;
+                bool seesSite = !wallBetween(map, p + Vec3{0, MatchConfig::kStandEye, 0}, siteC + Vec3{0, 1.2f, 0});
+                float sc = sightLen * 1.2f + (seesSite ? 8.0f : 0.0f) + (p.y - siteC.y) * 2.5f - std::fabs(dSite - 8.5f) * 0.5f;
+                cands.push_back({p, watch, sc});
+            }
+        }
+        std::sort(cands.begin(), cands.end(), [](const TacticalSpot& a, const TacticalSpot& b) { return a.score > b.score; });
+        for (const TacticalSpot& c : cands) {
+            bool far = true;
+            for (const TacticalSpot& kept : intel.holdSite[s])
+                if (std::hypot(c.pos.x - kept.pos.x, c.pos.z - kept.pos.z) < 5.5f) { far = false; break; }
+            if (far) {
+                intel.holdSite[s].push_back(c);
+                if (intel.holdSite[s].size() >= 6) break;
+            }
+        }
+    }
+
+    // 2. Learn Contested Mid-Map Choke Points & Doorways (meeting line where distT ≈ distCT)
+    {
+        const float meetTol = std::max(12.0f, (map.width + map.depth) * 0.08f);
+        std::vector<TacticalSpot> cands;
+        for (int j = 2; j < g.rows - 2; j += stride) {
+            for (int i = 2; i < g.cols - 2; i += stride) {
+                int k = j * g.cols + i;
+                if (g.blocked[k] || distT[k] > 1e8f || distCT[k] > 1e8f) continue;
+                float diff = std::fabs(distT[k] - distCT[k]);
+                if (diff > meetTol) continue;
+                int wn = wallNear(i, j, covR);
+                if (wn < 2 || wn > covMax) continue;
+                Vec3 p = cellPos(i, j);
+                Vec3 watch = traceApproach(i, j, distT[k] <= distCT[k] ? distCT : distT, static_cast<int>(16.0f / g.cell));
+                float sightLen = std::hypot(watch.x - p.x, watch.z - p.z);
+                if (sightLen < 3.0f) continue;
+                float sc = (meetTol - diff) * 1.2f + sightLen * 0.8f + static_cast<float>(std::min(wn, 14)) * 0.6f;
+                cands.push_back({p, watch, sc});
+            }
+        }
+        std::sort(cands.begin(), cands.end(), [](const TacticalSpot& a, const TacticalSpot& b) { return a.score > b.score; });
+        for (const TacticalSpot& c : cands) {
+            bool far = true;
+            for (const TacticalSpot& kept : intel.chokes)
+                if (std::hypot(c.pos.x - kept.pos.x, c.pos.z - kept.pos.z) < 10.5f) { far = false; break; }
+            if (far) {
+                intel.chokes.push_back(c);
+                if (intel.chokes.size() >= 8) break;
+            }
+        }
+    }
+
+    // 3. Learn Distinct Flank & Lane Waypoints across callouts + map quadrants
+    {
+        auto tryAddFlank = [&](Vec3 pt) {
+            int oi = 0, oj = 0;
+            if (!nearestNavOpen(g, pt.x, pt.z, oi, oj)) return;
+            int k = oj * g.cols + oi;
+            if (distT[k] > 1e8f && distCT[k] > 1e8f) return;
+            Vec3 p = cellPos(oi, oj);
+            for (const Vec3& q : intel.flankWaypoints)
+                if (std::hypot(p.x - q.x, p.z - q.z) < 9.5f) return;
+            intel.flankWaypoints.push_back(p);
+        };
+        for (const CalloutZone& cz : map.callouts)
+            tryAddFlank({(cz.minX + cz.maxX) * 0.5f, 0.0f, (cz.minZ + cz.maxZ) * 0.5f});
+        for (const TacticalSpot& ch : intel.chokes) tryAddFlank(ch.pos);
+        // Also ensure coverage across 4x4 map sectors
+        for (int sz = 0; sz < 4; ++sz)
+            for (int sx = 0; sx < 4; ++sx)
+                tryAddFlank({(sx + 0.5f) * map.width * 0.25f, 0.0f, (sz + 0.5f) * map.depth * 0.25f});
+    }
+
+    // Populate patrol lists cleanly on maps that only had naive midpoint fallbacks
+    if (map.patrolT.size() <= 4 && !intel.flankWaypoints.empty()) {
+        for (const TacticalSpot& ch : intel.chokes) map.patrolT.push_back(ch.pos);
+        for (const Vec3& fw : intel.flankWaypoints)
+            if (map.patrolT.size() < 14) map.patrolT.push_back(fw);
+    }
+    if (map.patrolCT.size() <= 4 && !intel.flankWaypoints.empty()) {
+        for (const TacticalSpot& ch : intel.chokes) map.patrolCT.push_back(ch.pos);
+        for (const Vec3& fw : intel.flankWaypoints)
+            if (map.patrolCT.size() < 14) map.patrolCT.push_back(fw);
+    }
+}
+
+std::string mapIntelPath(const std::string& mapName) {
+    std::string clean;
+    for (char c : mapName) {
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') clean.push_back(c);
+        else if (c >= 'A' && c <= 'Z') clean.push_back(static_cast<char>(c - 'A' + 'a'));
+        else clean.push_back('_');
+    }
+    if (clean.empty()) clean = "map";
+    return levelsDirectory() + "cache\\" + clean + ".botbrain";
+}
+
+bool loadMapIntel(GameMap& map, const std::string& path) {
+    std::ifstream f(path);
+    if (!f) return false;
+    std::string hdr;
+    int ver = 0;
+    if (!(f >> hdr >> ver) || hdr != "vectorpoint-botbrain" || ver != 1) return false;
+    int cols = 0, rows = 0;
+    float cell = 1.0f;
+    uint32_t matches = 0, samples = 0;
+    std::string tag;
+    if (!(f >> tag >> cols >> rows >> cell) || tag != "grid") return false;
+    if (cols != map.intel.cols || rows != map.intel.rows || std::fabs(cell - map.intel.cell) > 0.02f) return false;
+    const int total = cols * rows;
+    std::string line;
+    std::getline(f, line);
+    while (std::getline(f, line)) {
+        std::istringstream in(line);
+        std::string k;
+        if (!(in >> k)) continue;
+        if (k == "stats") {
+            in >> matches >> samples;
+            map.intel.matchesLearned = matches;
+            map.intel.samplesLearned = samples;
+        } else if (k == "dt" || k == "dc" || k == "st") {
+            int idx = -1;
+            float val = 0.0f;
+            if ((in >> idx >> val) && idx >= 0 && idx < total && val > 0.0f) {
+                if (k == "dt") map.intel.dangerT[idx] = std::clamp(val, 0.0f, 10.0f);
+                else if (k == "dc") map.intel.dangerCT[idx] = std::clamp(val, 0.0f, 10.0f);
+                else map.intel.stuck[idx] = std::clamp(val, 0.0f, 10.0f);
+            }
+        } else if (k == "hot") {
+            Vec3 p{};
+            if ((in >> p.x >> p.y >> p.z) && map.intel.hotspots.size() < 48) map.intel.hotspots.push_back(p);
+        }
+    }
+    return true;
+}
+
+bool saveMapIntel(const GameMap& map, const std::string& path) {
+    const MapIntel& in = map.intel;
+    if (in.cols <= 0 || in.rows <= 0) return false;
+    // Ensure levels/cache directory exists
+    std::error_code ec;
+    std::filesystem::create_directories(levelsDirectory() + "cache", ec);
+    std::ofstream f(path, std::ios::trunc);
+    if (!f) return false;
+    f << "vectorpoint-botbrain 1\n";
+    f << "grid " << in.cols << " " << in.rows << " " << in.cell << "\n";
+    f << "stats " << in.matchesLearned << " " << in.samplesLearned << "\n";
+    const int total = in.cols * in.rows;
+    auto writeGrid = [&](const char* tag, const std::vector<float>& g) {
+        if (static_cast<int>(g.size()) != total) return;
+        for (int i = 0; i < total; ++i)
+            if (g[i] >= 0.05f) f << tag << " " << i << " " << g[i] << "\n";
+    };
+    writeGrid("dt", in.dangerT);
+    writeGrid("dc", in.dangerCT);
+    writeGrid("st", in.stuck);
+    for (const Vec3& h : in.hotspots) f << "hot " << h.x << " " << h.y << " " << h.z << "\n";
+    return static_cast<bool>(f);
+}
+
+static void splatIntelGrid(MapIntel& in, std::vector<float>& grid, const Vec3& pos, float amount, int radiusCells) {
+    if (in.cols <= 0 || in.rows <= 0 || static_cast<int>(grid.size()) != in.cols * in.rows) return;
+    int ci = std::clamp(static_cast<int>(pos.x / in.cell), 0, in.cols - 1);
+    int cj = std::clamp(static_cast<int>(pos.z / in.cell), 0, in.rows - 1);
+    for (int dj = -radiusCells; dj <= radiusCells; ++dj) {
+        for (int di = -radiusCells; di <= radiusCells; ++di) {
+            int i = ci + di, j = cj + dj;
+            if (i < 0 || j < 0 || i >= in.cols || j >= in.rows) continue;
+            float d = std::hypot(static_cast<float>(di), static_cast<float>(dj));
+            if (d > static_cast<float>(radiusCells) + 0.25f) continue;
+            float w = 1.0f - d / (static_cast<float>(radiusCells) + 1.0f);
+            float& cell = grid[j * in.cols + i];
+            cell = std::min(10.0f, cell * 0.96f + amount * w);
+        }
+    }
+    in.samplesLearned += 1;
+}
+
+void recordMapDanger(Team victimTeam, const Vec3& pos, float amount) {
+    GameMap& m = activeMap();
+    auto& g = (victimTeam == Team::T) ? m.intel.dangerT : m.intel.dangerCT;
+    splatIntelGrid(m.intel, g, pos, amount, m.intel.cell < 0.75f ? 3 : 2);
+}
+
+void recordMapStuck(const Vec3& pos, float amount) {
+    GameMap& m = activeMap();
+    splatIntelGrid(m.intel, m.intel.stuck, pos, amount, 1);
+}
+
+void recordMapEngagement(const Vec3& pos) {
+    GameMap& m = activeMap();
+    for (Vec3& h : m.intel.hotspots) {
+        if (std::hypot(h.x - pos.x, h.z - pos.z) < 6.0f) {
+            h = (h * 0.75f) + (pos * 0.25f);
+            return;
+        }
+    }
+    if (m.intel.hotspots.size() < 48) m.intel.hotspots.push_back(pos);
+    else m.intel.hotspots[m.intel.samplesLearned % 48] = pos;
+}
+
+void saveActiveMapIntel(bool incrementMatch) {
+    GameMap& m = activeMap();
+    if (incrementMatch) m.intel.matchesLearned += 1;
+    saveMapIntel(m, mapIntelPath(m.name));
 }
 
 } // namespace us

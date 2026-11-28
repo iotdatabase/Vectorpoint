@@ -174,13 +174,16 @@ float2 screenAo(float4 svpos) {
 float3 applyFog(float3 c, float3 wpos) {
     float3 dv = wpos - CamPos.xyz;
     float d = length(dv);
+    // Crisp foreground readability: gentle atmospheric depth starts cleanly beyond close combat ranges.
     float f = saturate((d - Fog.x) / max(1.0, Fog.y - Fog.x));
     float hAvg = max(0.0, 0.5 * (CamPos.y + wpos.y));
-    float hMul = exp(-hAvg * 0.018);
-    float fogAmt = (1.0 - exp(-f * 1.35 * hMul)) * 0.62;
+    float hMul = exp(-hAvg * 0.022);
+    float fogAmt = (1.0 - exp(-f * 1.45 * hMul)) * 0.58;
     float3 viewDir = dv / max(d, 1e-4);
-    float sunAmt = pow(saturate(dot(viewDir, SunDir.xyz)), 6.0);
-    float3 fogCol = lerp(getFogColor(), getSunTint() * 0.95, sunAmt * 0.35);
+    float cosSun = saturate(dot(viewDir, SunDir.xyz));
+    float sunAmt = pow(cosSun, 5.0) * 0.35 + pow(cosSun, 24.0) * 0.25;
+    float3 baseFog = getFogColor();
+    float3 fogCol = lerp(baseFog, getSunTint() * 1.02, saturate(sunAmt));
     return lerp(c, fogCol, fogAmt);
 }
 
@@ -464,9 +467,15 @@ float3 skyAt(float3 d, float time) {
             float3 cc = lerp(cDark, cLit, lightT);
             float core = saturate((n - Mtl.y) * 3.0);
             cc *= 1.0 - 0.35 * core * core; // thick cores are darker underneath
-            cc += sunCol * pow(saturate(cosS), 5.0) * (mood >= 2.5 ? 0.18 : 0.6) * (1.0 - dens);
+            cc += sunCol * pow(saturate(cosS), 5.0) * (mood >= 2.5 ? 0.18 : 0.68) * (1.0 - dens);
             col = lerp(col, cc, dens * smoothstep(0.0, 0.18, y) * 0.97);
         }
+        // High-altitude wispy cirrus streaks for extra atmospheric sky depth.
+        float2 cirrusUv = d.xz / (y + 0.28) * float2(0.45, 1.35) + float2(time * 0.004, -time * 0.002);
+        float cirrus = smoothstep(0.56, 0.84, fbm(cirrusUv)) * smoothstep(0.04, 0.30, y);
+        float3 cirrusCol = mood >= 2.5 ? float3(0.08, 0.10, 0.16)
+                         : (mood > 0.5 && mood < 1.5 ? float3(1.18, 0.76, 0.54) : float3(0.95, 0.97, 1.02));
+        col = lerp(col, cirrusCol, cirrus * 0.24);
     }
     return col;
 }
@@ -543,14 +552,27 @@ float4 PSWorld(PSWIn i) : SV_TARGET {
     float3 n = ng;
     float rough = 1.0, aoTex = 1.0;
     if (pbr) {
-        float2 nxy = (NormalTex.Sample(Smp, i.uv).rg * 2.0 - 1.0) * Surf.z;
+        float2 nxy = (NormalTex.Sample(Smp, i.uv).rg * 2.0 - 1.0) * (Surf.z * 1.18);
         float nz = sqrt(saturate(1.0 - dot(nxy, nxy)));
         float3 T, B;
         worldTangents(ng, T, B);
         n = normalize(T * nxy.x + B * nxy.y + ng * nz);
         float2 rao = RaoTex.Sample(Smp, i.uv).rg;
         rough = clamp(rao.r, 0.05, 1.0);
-        aoTex = rao.g;
+        // Deepen fine material crevice occlusion so brick mortar, concrete pores, and stone joints read crisply.
+        aoTex = pow(saturate(rao.g), 1.32);
+
+        // World-space macro variation across all architecture & pavements to eliminate sterile texture tiling.
+        float2 macroCoord = abs(ng.y) > 0.6 ? i.wpos.xz : float2(abs(ng.z) > 0.5 ? i.wpos.x : i.wpos.z, i.wpos.y);
+        float macroN = vnoise(macroCoord * 0.14 + 3.7) * 0.65 + vnoise(macroCoord * 0.42 + 11.3) * 0.35;
+        albedo *= lerp(0.91, 1.08, macroN);
+        rough = clamp(rough + (macroN - 0.5) * 0.14, 0.06, 0.98);
+
+        // Subtle worn/damp specular sheen patches on outdoor horizontal ground, roads, and sidewalks.
+        [branch] if (ng.y > 0.85) {
+            float sheen = smoothstep(0.48, 0.78, vnoise(i.wpos.xz * 0.16 + 29.1));
+            rough = lerp(rough, max(0.18, rough * 0.68), sheen * 0.55);
+        }
 
         // Weathering on walls, crates and doors: sand and dust kicked up against their foot (taking on the
         // ground's colour, with a ragged upper edge), dark grime right at the ground line, and streaks washed down
@@ -561,14 +583,17 @@ float4 PSWorld(PSWIn i) : SV_TARGET {
             float edge = 0.32 + 0.30 * vnoise(float2(along * 0.85, 3.1)) + 0.14 * vnoise(float2(along * 3.7, 7.3));
             float dust = 1.0 - smoothstep(edge * 0.35, edge, i.gr.x);
             float speck = 0.85 + 0.3 * vnoise(float2(along, i.wpos.y) * 11.0);
-            albedo = lerp(albedo, float3(0.40, 0.27, 0.15) * speck, dust * 0.6);
-            albedo *= lerp(0.70, 1.0, smoothstep(0.0, 0.08, i.gr.x));
+            albedo = lerp(albedo, float3(0.40, 0.27, 0.15) * speck, dust * 0.58);
+            // Ground contact occlusion crease grounds buildings firmly into the floor.
+            albedo *= lerp(0.64, 1.0, smoothstep(0.0, 0.13, i.gr.x));
             rough = lerp(rough, 1.0, dust * 0.8);
         }
         [branch] if (i.gr.y < 1.9) {
             float st = vnoise(float2(along * 3.1, i.gr.y * 0.3)) * 0.7 + vnoise(float2(along * 9.0, i.gr.y * 0.8)) * 0.3;
             float streak = (1.0 - smoothstep(0.0, 1.9, i.gr.y)) * smoothstep(0.42, 0.82, st);
-            albedo *= 1.0 - 0.30 * streak;
+            albedo *= 1.0 - 0.32 * streak;
+            // Subtle top-lip sun-bleached edge highlight sharpens architectural silhouettes against the sky.
+            albedo *= lerp(1.07, 1.0, smoothstep(0.0, 0.14, i.gr.y));
         }
     }
     float3 v = normalize(CamPos.xyz - i.wpos);
@@ -848,7 +873,19 @@ float4 PSChar(PSIn i) : SV_TARGET {
     float3x3 tbn = cotangentFrame(ng, i.wpos, i.uv);
     float3 nt = float3(0.0, 0.0, 1.0);
     if (abs(ChMat.y) > 0.5) {
-        nt = NormalTex.Sample(Smp, i.uv).xyz * 2.0 - 1.0;
+        if (kind == 1) {
+            // 4-tap sub-texel smooth normal filter for Cloth: eliminates blocky texel stair-stepping on uniforms.
+            float2 nts;
+            NormalTex.GetDimensions(nts.x, nts.y);
+            float2 dpx = 0.70 / max(nts, float2(64.0, 64.0));
+            float3 s0 = NormalTex.Sample(Smp, i.uv + float2( dpx.x,  dpx.y * 0.5)).xyz;
+            float3 s1 = NormalTex.Sample(Smp, i.uv + float2(-dpx.x, -dpx.y * 0.5)).xyz;
+            float3 s2 = NormalTex.Sample(Smp, i.uv + float2(-dpx.x * 0.5,  dpx.y)).xyz;
+            float3 s3 = NormalTex.Sample(Smp, i.uv + float2( dpx.x * 0.5, -dpx.y)).xyz;
+            nt = (s0 + s1 + s2 + s3) * 0.5 - 1.0;
+        } else {
+            nt = NormalTex.Sample(Smp, i.uv).xyz * 2.0 - 1.0;
+        }
         nt.y *= -ChMat.y;
         nt.xy *= ChTune.z;
         nt = normalize(nt);
@@ -859,7 +896,6 @@ float4 PSChar(PSIn i) : SV_TARGET {
         d.xy *= ChMat.w;
         nt = blendDetail(nt, d);
     }
-    float3 n = normalize(mul(nt, tbn));
 
     float ao = 1.0, rough = ChTune.x, metal = ChTune.y;
     if (ChMat.z > 1.5) {
@@ -872,6 +908,29 @@ float4 PSChar(PSIn i) : SV_TARGET {
     }
     ao = lerp(1.0, ao, 0.8);
     rough = roughAA(clamp(rough, 0.05, 1.0), ng);
+
+    // Distance-antialiased procedural ripstop/twill micro-weave for Cloth uniforms (crisp close-up, zero shimmer far).
+    float clothMask = 0.0;
+    if (kind == 1) {
+        clothMask = (1.0 - smoothstep(0.42, 0.68, metal)) * smoothstep(0.22, 0.42, rough);
+        // Zero out noisy ORM metallic bleed on woven fabric while keeping genuine metal buckles/hardware (> 0.48) intact.
+        metal = lerp(metal, 0.0, clothMask);
+        // Keep tactical uniform cloth in a physically matte ripstop/cotton roughness band (0.78..0.94) — never glossy plastic.
+        rough = lerp(rough, clamp(0.78 + (rough - 0.30) * 0.24, 0.78, 0.94), clothMask);
+        float2 wuv = i.uv * 240.0;
+        float2 fw = fwidth(wuv);
+        float weaveFade = saturate(1.0 - max(fw.x, fw.y) * 0.48) * clothMask;
+        if (weaveFade > 0.01) {
+            float wx = sin(wuv.x * 6.2831853);
+            float wy = sin(wuv.y * 6.2831853);
+            float twill = sin((wuv.x + wuv.y) * 3.1415927);
+            float3 wn = normalize(float3((wx * 0.65 + twill * 0.35) * 0.14 * weaveFade,
+                                         (wy * 0.65 + twill * 0.35) * 0.14 * weaveFade, 1.0));
+            nt = blendDetail(nt, wn);
+            base *= 1.0 + (wx * wy * 0.025 + twill * 0.015) * weaveFade;
+        }
+    }
+    float3 n = normalize(mul(nt, tbn));
 
     float2 ss = screenAo(i.pos);
     ss = lerp(float2(1.0, 1.0), ss, float2(0.3, 0.5));
@@ -895,9 +954,9 @@ float4 PSChar(PSIn i) : SV_TARGET {
         f0 = float3(0.028, 0.028, 0.028);
         float3 nR = normalize(lerp(n, ng, 0.70)), nG = normalize(lerp(n, ng, 0.40)), nB = normalize(lerp(n, ng, 0.25));
         float3 nl = float3(dot(nR, l), dot(nG, l), dot(nB, l));
-        const float3 wrapW = float3(0.40, 0.17, 0.09);
+        const float3 wrapW = float3(0.22, 0.15, 0.11);
         float3 wd = saturate((nl + wrapW) / (1.0 + wrapW));
-        float3 sh3 = pow(saturate(shadow), float3(0.55, 0.92, 1.0));
+        float3 sh3 = pow(saturate(shadow), float3(0.86, 0.96, 1.0));
         float3 ambD = ambientCube(normalize(lerp(n, ng, 0.5))) * Mtl.w;
         lit = diffCol * (sun * wd * sh3 + ambD * occl);
         float a1 = max(a, 0.09), a2 = max(a * 0.42, 0.03);
@@ -907,21 +966,26 @@ float4 PSChar(PSIn i) : SV_TARGET {
         float2 ab = envBrdf(rough, ndv);
         lit += sampleEnvSpec(r, rough) * Mtl.w * (f0 * ab.x + ab.y) * occl;
     } else if (kind == 1) {
-        // Cloth: modulate fabric sheen by non-metallic matte mask so goggles/buckles in a single soldier atlas stay crisp.
-        float clothMask = (1.0 - metal) * smoothstep(0.35, 0.78, rough);
-        float wd = lerp(ndl, saturate((dot(n, l) + 0.25) / 1.25), clothMask);
+        // Photorealistic woven tactical cloth: softened fold normal, wrap diffuse, Charlie microfiber grazing sheen,
+        // and suppressed mirror specular so uniforms look like smooth real fabric instead of shiny plastic or hard clay.
+        float3 nSoft = normalize(lerp(n, ng, 0.26 * clothMask));
+        float ndlSoft = saturate(dot(nSoft, l));
+        float wd = lerp(ndl, saturate((dot(nSoft, l) + 0.32) / 1.32), clothMask);
+        float clothOccl = lerp(occl, lerp(1.0, max(ao, 0.32), 0.72) * ss.x, clothMask);
         float3 F = fSchlick(f0, vdh);
-        lit = diffCol * (sun * (1.0 - F * (1.0 - clothMask)) * wd * shadow + ambientCube(n) * Mtl.w * occl);
+        lit = diffCol * (sun * (1.0 - F * (1.0 - clothMask)) * wd * shadow + ambientCube(nSoft) * Mtl.w * clothOccl);
         float sinH = sqrt(saturate(1.0 - ndh * ndh));
-        const float invR = 1.0 / 0.6;
+        const float invR = 1.0 / 0.55;
         float dC = (2.0 + invR) * pow(sinH, invR) / (2.0 * PI);
-        float vN = 1.0 / (4.0 * (ndl + ndv - ndl * ndv) + 1e-4);
-        float3 sheen = lerp(float3(0.05, 0.05, 0.05), sqrt(base), 0.5) * ChTune.w * clothMask;
-        float aC = lerp(a, max(a, 0.25), clothMask);
-        lit += sun * (sheen * dC * vN + F * dGgx(ndh, aC) * visSmith(ndl, ndv, aC)) * PI * ndl * shadow * ao;
-        float2 ab = envBrdf(lerp(rough, max(rough, 0.55), clothMask), ndv);
-        float3 envC = lerp(sampleEnvSpec(r, rough), ambientCube(r), clothMask);
-        lit += envC * Mtl.w * ((f0 * ab.x + ab.y) + sheen * 0.35 * pow(1.0 - ndv, 3.0)) * occl;
+        float vN = 1.0 / (4.0 * (ndlSoft + ndv - ndlSoft * ndv) + 1e-4);
+        float3 sheen = lerp(float3(0.07, 0.07, 0.07), sqrt(max(base, 1e-4)) * 0.82 + 0.10, 0.65) * ChTune.w * clothMask;
+        float aC = lerp(a, max(a, 0.42), clothMask);
+        float specMask = lerp(1.0, 0.18, clothMask);
+        lit += sun * (sheen * dC * vN * 0.78 + F * dGgx(ndh, aC) * visSmith(ndl, ndv, aC) * specMask) * PI * ndlSoft * shadow * ao;
+        float2 ab = envBrdf(lerp(rough, max(rough, 0.78), clothMask), ndv);
+        float3 envC = lerp(sampleEnvSpec(r, rough), ambientCube(nSoft), clothMask);
+        float grazeFuzz = pow(1.0 - ndv, 3.2);
+        lit += envC * Mtl.w * ((f0 * ab.x + ab.y) * lerp(1.0, 0.28, clothMask) + sheen * 0.42 * grazeFuzz) * clothOccl;
     } else if (kind == 3) {
         float3 tg = tbn[1];
         tg = normalize(tg - n * dot(tg, n) + 1e-5);
@@ -1021,13 +1085,15 @@ float4 PSWeapon(PSIn i) : SV_TARGET {
         float ref = max(lerp(Surf.y, Surf.z, paint), 0.02);
         float hi = max(0.42, ref * 2.6);
         float body = 1.0 - smoothstep(hi, hi + 0.18, lum); // bright steel and white markings keep their own look
-        float detail = clamp(pow(max(lum, 1e-3) / ref, 0.5), 0.5, 1.4);
+        // Keep weapon normal/crevice shading and baked AO crisp through painted skins and vinyl wraps.
+        float detail = clamp(pow(max(lum, 1e-3) / ref, 0.55), 0.45, 1.08) * lerp(0.72, 1.0, ao);
         float3 q = mul(float4(i.wpos, 1.0), InvWorld).xyz;
         float3 fin;
         if (SkinMode.x > 5.5) {
             float3 qn = normalize(mul(float4(ng, 0.0), InvWorld).xyz);
             float4 w = wrapPicture(q, qn);
-            fin = (w.rgb / max(w.a, 1e-3)) * WrapC.z;
+            // Clamp bright vinyl paint albedo into a physical dielectric range so sunlight does not wash out details.
+            fin = min((w.rgb / max(w.a, 1e-3)) * WrapC.z, float3(0.78, 0.78, 0.78));
             body *= saturate(w.a); // see-through parts of the picture show the factory finish
         } else {
             fin = skinPattern(q);
@@ -1039,7 +1105,8 @@ float4 PSWeapon(PSIn i) : SV_TARGET {
             body *= 1.0 - worn;
         }
         base = toLinear(lerp(s, saturate(fin * detail), body));
-        rough = lerp(rough, clamp(SkinMode.w + (rough - 0.5) * 0.3, 0.04, 1.0), body);
+        float wrapRough = SkinMode.x > 5.5 ? max(SkinMode.w, 0.36) : SkinMode.w;
+        rough = lerp(rough, clamp(wrapRough + (rough - 0.5) * 0.35, 0.08, 1.0), body);
         metal = lerp(metal, SkinMode.z, body);
         coat = WrapC.x * body;
     }
@@ -1068,26 +1135,27 @@ float4 PSWeapon(PSIn i) : SV_TARGET {
     float3 amb = ambientCube(n) * Mtl.w;
     float3 lit = diffCol * (sun * (1.0 - F) * ndl * shadow + amb * occl);
     if (reflOn > 0.001) {
-        lit += sun * F * dGgx(ndh, a) * visSmith(ndl, ndv, a) * PI * ndl * shadow * lerp(1.0, ao, 0.6);
+        lit += sun * F * dGgx(ndh, a) * visSmith(ndl, ndv, a) * PI * ndl * shadow * lerp(1.0, ao, 0.65) * 0.72;
         float3 r = reflect(-v, n);
         float2 ab = envBrdf(rough, ndv);
-        float3 env = lerp(sampleEnvSpec(r, rough), metalEnv(r), metal * (1.0 - rough) * 0.35);
-        lit += env * Mtl.w * (f0 * ab.x + ab.y) * occl * reflOn;
+        float3 env = lerp(sampleEnvSpec(r, rough), metalEnv(r), metal * (1.0 - rough) * 0.30);
+        lit += env * Mtl.w * (f0 * ab.x + ab.y) * occl * reflOn * 0.42;
         if (coat > 0.001) {
-            // Clear coat: smooth over the relief (the lacquer fills fine grooves), reflecting sharply.
-            float3 nc = normalize(lerp(n, ng, 0.65));
+            // Subtle satin protective coat that preserves 82% of the gun's normal-map micro-detail.
+            float3 nc = normalize(lerp(n, ng, 0.18));
             float3 hc = normalize(l + v);
             float ndlc = saturate(dot(nc, l)) * back, ndvc = max(dot(nc, v), 1e-3), ndhc = saturate(dot(nc, hc));
-            float fc = 0.04 + 0.96 * pow(1.0 - ndvc, 5.0);
-            const float ac = 0.0049;
+            float fc = 0.03 + 0.97 * pow(1.0 - ndvc, 5.0);
+            const float ac = 0.030;
             float3 rc = reflect(-v, nc);
-            float3 envc = sampleEnvSpec(rc, 0.08) * 0.9;
-            float3 layer = sun * fc * dGgx(ndhc, ac) * visSmith(ndlc, ndvc, ac) * PI * ndlc * shadow + envc * Mtl.w * fc * occl;
-            lit = lit * (1.0 - coat * fc * reflOn) + coat * layer * reflOn;
+            float3 envc = sampleEnvSpec(rc, 0.22) * 0.45;
+            float3 layer = sun * fc * dGgx(ndhc, ac) * visSmith(ndlc, ndvc, ac) * PI * ndlc * shadow * 0.65 + envc * Mtl.w * fc * occl;
+            float coatAmt = coat * 0.28 * reflOn;
+            lit = lit * (1.0 - coatAmt * fc) + coatAmt * layer;
         }
     }
     lit += evalDynLights(i.wpos, n, v, diffCol, f0 * reflOn, lerp(1.0, rough, reflOn)) * lerp(1.0, ao, 0.6);
-    lit += amb * Mtl.z * pow(1.0 - ndv, 5.0) * occl * 0.6 * reflOn;
+    lit += amb * Mtl.z * pow(1.0 - ndv, 5.0) * occl * 0.15 * reflOn;
     return float4(applyFog(lit, i.wpos), alpha);
 }
 )" R"(
@@ -1232,8 +1300,9 @@ float4 PSTonemap(VO i) : SV_TARGET {
                 float3 V = normalize(-P);
                 float ndv = saturate(dot(N, V));
                 float fres = pow(1.0 - ndv, 4.0);
-                // Emphasize floors, wet puddles/blood, and sharp grazing metal/glass surfaces.
-                float glossyMask = saturate(fres * 1.45) * smoothstep(48.0, 12.0, z0);
+                // Restrict subtle SSR primarily to horizontal/ground surfaces so matte walls and characters stay grounded.
+                float horizMask = saturate(N.y * 2.4 - 0.65);
+                float glossyMask = saturate(fres * 1.15) * horizMask * smoothstep(42.0, 10.0, z0);
                 if (glossyMask > 0.03) {
                     float3 R = reflect(-V, N);
                     if (R.z > -0.25) {
@@ -1255,7 +1324,7 @@ float4 PSTonemap(VO i) : SV_TARGET {
                                 break;
                             }
                         }
-                        c0 += hitCol * (hitW * glossyMask * P5.w * 0.28);
+                        c0 += hitCol * (hitW * glossyMask * P5.w * 0.14);
                     }
                 }
             }
@@ -1312,18 +1381,18 @@ float4 PSTonemap(VO i) : SV_TARGET {
             c0 = lerp(c0, bl * (0.6 / 16.0), outside);
         }
     }
-    float3 c = c0 * exposure + Src2.Sample(Lin, i.uv).rgb * P0.z;
-    // Filmic curve on luminance (keeps saturated colours such as the orange walls on hue), blended with the
-    // per-channel curve that gently desaturates the brightest highlights.
+    float3 c = c0 * exposure;
+    if (P0.z > 0.0005) c += Src2.Sample(Lin, i.uv).rgb * P0.z;
+    // Filmic curve on luminance blended with per-channel ACES so highlights roll off naturally without plastic over-saturation.
     float L = max(luma(c), 1e-5);
     float3 hue = c * (aces(float3(L, L, L)).r / L);
-    c = lerp(aces(c), saturate(hue), 0.6);
+    c = lerp(aces(c), saturate(hue), 0.38);
     float2 d = i.uv - 0.5;
     c *= 1.0 - P2.x * dot(d, d) * 1.6;
     // Grade: subtle shadow toe contrast, warmer highlights, cooler shadows, and low-HP/suppression peripheral desaturation.
     float lg = luma(c);
     c *= lerp(float3(0.965, 0.99, 1.045), float3(1.035, 1.005, 0.96), smoothstep(0.10, 0.72, lg));
-    float sat = lerp(1.08, 0.42, saturate(P4.z * smoothstep(0.12, 0.65, length(d))));
+    float sat = lerp(1.02, 0.42, saturate(P4.z * smoothstep(0.12, 0.65, length(d))));
     c = saturate(lerp(float3(lg, lg, lg), c, sat));
     // Tactical Night Vision Goggles (NVG): phosphor-green light amplification, subtle scanlines, and goggle edge mask.
     if (P7.x > 0.005) {
@@ -1333,7 +1402,7 @@ float4 PSTonemap(VO i) : SV_TARGET {
         float3 nvgCol = float3(0.16, 1.0, 0.28) * (ampLum * scan * (0.18 + 0.82 * tube)) + float3(0.01, 0.05, 0.015) * tube;
         c = lerp(c, saturate(nvgCol), P7.x);
     }
-    c = pow(max(c, 1e-6), 1.03); // gentle filmic shadow toe so darks feel grounded
+    c = pow(max(c, 1e-6), 1.05); // grounded filmic shadow toe for natural contrast
     float3 outc = lerp(c * 12.92, 1.055 * pow(max(c, 1e-6), 1.0 / 2.4) - 0.055, step(0.0031308, c));
     // Fine animated film grain: breaks up banding in smooth gradients (stronger phosphor noise in NVG).
     float2 gp = i.uv * ts + frac(P2.w * 13.37) * 251.0;
@@ -1624,6 +1693,13 @@ bool Renderer::createDevice(HWND hwnd) {
     IDXGIAdapter* adapter = nullptr;
     IDXGIFactory* factory = nullptr;
     device_->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void**>(&dxgiDevice));
+    {
+        IDXGIDevice1* dxgiDevice1 = nullptr;
+        if (SUCCEEDED(device_->QueryInterface(__uuidof(IDXGIDevice1), reinterpret_cast<void**>(&dxgiDevice1))) && dxgiDevice1) {
+            dxgiDevice1->SetMaximumFrameLatency(1); // avoid 3-frame GPU queueing stutter on laptop GPUs
+            dxgiDevice1->Release();
+        }
+    }
     dxgiDevice->GetAdapter(&adapter);
     if (adapter) {
         DXGI_ADAPTER_DESC desc{};
@@ -2048,6 +2124,7 @@ void Renderer::releaseTargets() {
     safeRelease(brush_);
     for (WrapGpu& g : wrapGpu_) safeRelease(g.bmp);
     safeRelease(wrapEditGpu_.bmp);
+    clearPropThumbs();
     safeRelease(d2dRt_);
     safeRelease(dsv_);
     safeRelease(depthTex_);
@@ -2105,10 +2182,17 @@ void Renderer::shutdown() {
         safeRelease(matRao_[i]);
         matPbr_[i] = false;
     }
-    for (Mesh* m : {&world_, &cube_, &sphere_, &sky_, &rbox_, &cyl_, &cables_, &props_[0], &props_[1], &props_[2]}) {
+    for (Mesh* m : {&world_, &cube_, &sphere_, &sky_, &rbox_, &cyl_, &backdropQuad_, &cables_, &props_[0], &props_[1], &props_[2]}) {
         safeRelease(m->vb);
         safeRelease(m->ib);
     }
+    safeRelease(menuBg_.srv);
+    menuBg_ = {};
+    menuBgTried_ = false;
+    menuBgLoadedPath_.clear();
+    menuBgLoadedBlur_ = -1;
+    clearPropThumbs();
+    menuBgTried_ = false;
     for (int k = 0; k < kPropMaterials; ++k) {
         safeRelease(propAlbedo_[k]);
         safeRelease(propNormal_[k]);
@@ -2660,6 +2744,17 @@ bool Renderer::createPipeline() {
             for (int s = 0; s < S; ++s) idx.insert(idx.end(), {c, c + 1 + s, c + 2 + s});
         }
         cyl_ = buildMesh(v, idx);
+    }
+    // Camera-facing unit quad for full-screen blurred battlefield backdrop (menu, operators, loadout).
+    {
+        std::vector<Vertex> v = {
+            {-0.5f,  0.5f, 0.0f, 0, 0, -1, 0.0f, 0.0f, 1, 1, 1, 1},
+            { 0.5f,  0.5f, 0.0f, 0, 0, -1, 1.0f, 0.0f, 1, 1, 1, 1},
+            { 0.5f, -0.5f, 0.0f, 0, 0, -1, 1.0f, 1.0f, 1, 1, 1, 1},
+            {-0.5f, -0.5f, 0.0f, 0, 0, -1, 0.0f, 1.0f, 1, 1, 1, 1},
+        };
+        std::vector<uint32_t> idx = {0, 1, 2, 0, 2, 3};
+        backdropQuad_ = buildMesh(v, idx);
     }
 
     // Sun shadow map (dynamic 2-cascade side-by-side atlas: up to 8192x4096 on Ultra)
@@ -3466,17 +3561,21 @@ void Renderer::captureIfRequested() {
     shotPath_.clear();
 }
 
-void Renderer::rebuildWorld(bool bake, bool fast) {
+void Renderer::rebuildWorld(bool bake, bool fast, LoadProgressFn progress) {
     if (world_.vb) world_.vb->Release();
     if (world_.ib) world_.ib->Release();
     world_ = Mesh{};
     worldBatches_.clear();
-    buildWorld(bake, fast);
+    buildWorld(bake, fast, std::move(progress));
 }
 
-void Renderer::buildWorld(bool bake, bool fast) {
+void Renderer::buildWorld(bool bake, bool fast, LoadProgressFn progress) {
+    auto report = [&](float f, const char* s) {
+        if (progress) progress(clampf(f, 0.0f, 1.0f), s);
+    };
     // The renderer and the baker see the level dressed (detail.h); the game collides with the level itself.
     const GameMap& simMap = getGameMap();
+    report(0.02f, "Preparing map geometry...");
     // A level drawn from its model gets no dressing (its model has its own doors, fittings and lights).
     LevelDetail detail;
     if (simMap.visualModel.empty()) detail = buildLevelDetail(simMap);
@@ -3484,7 +3583,9 @@ void Renderer::buildWorld(bool bake, bool fast) {
     if (simMap.visualModel != levelModelPath_) {
         levelModelPath_ = simMap.visualModel;
         const ULONGLONG t0 = GetTickCount64();
-        const bool ok = models_.loadLevelModel(levelModelPath_, levelModel_);
+        LoadProgressFn modelProg;
+        if (progress) modelProg = [&](float f, const char* s) { report(0.05f + 0.67f * clampf(f, 0.0f, 1.0f), s); };
+        const bool ok = models_.loadLevelModel(levelModelPath_, levelModel_, false, modelProg);
         if (levelModelPath_.empty()) ModelLibrary::releaseLevelModel(levelModel_);
         char msg[256];
         std::snprintf(msg, sizeof(msg), "Vectorpoint level model: %s %s (%zu parts, %.2f s)\n", levelModelPath_.c_str(),
@@ -3501,9 +3602,18 @@ void Renderer::buildWorld(bool bake, bool fast) {
         OutputDebugStringA(msg);
     }
     if (bake) {
+        report(0.75f, simMap.visualModel.empty() ? "Baking map lighting & shadows..." : "Computing ambient light probes...");
         BakeSettings bs;
         bs.sunDir = sunDir_;
-        if (fast) { // editor preview: coarser and fewer rays, still with bounce light
+        if (!simMap.visualModel.empty()) {
+            // Model-rendered levels (e.g. imported VPK maps) only need ambient light probes for characters/weapons,
+            // not high-res lightmaps on thousands of invisible inModel collision brushes.
+            bs.texelsPerMeter = 1.0f;
+            bs.gatherRays = 12;
+            bs.bounceRays = 4;
+            bs.sunSamples = 2;
+            bs.probeRays = 16;
+        } else if (fast) { // editor preview: coarser and fewer rays, still with bounce light
             bs.texelsPerMeter = 2.5f;
             bs.gatherRays = 24;
             bs.bounceRays = 8;
@@ -3519,6 +3629,7 @@ void Renderer::buildWorld(bool bake, bool fast) {
     } else {
         bake_ = flatLighting(map);
     }
+    report(0.88f, "Uploading lightmaps and world geometry...");
 
     // Lightmap texture: half floats, no mips (they would blend neighbouring faces in the atlas).
     safeRelease(lightmapSrv_);
@@ -3894,11 +4005,13 @@ void Renderer::postProcess(float dt) {
             float* p = static_cast<float*>(ms.pData);
             bool fixedExp = fixedExposure_ > 0.0f;
             const float fw = std::max(1.0f, float(sceneW_)), fh = std::max(1.0f, float(sceneH_));
-            const float bloomStr = bloomQuality_ == 0 ? 0.0f : (bloomQuality_ == 1 ? 0.055f : 0.095f);
-            const float bloomThresh = bloomQuality_ == 2 ? 0.88f : 1.05f;
+            const float bloomStr = bloomQuality_ == 0 ? 0.0f : (bloomQuality_ == 1 ? 0.038f : 0.056f);
+            const float bloomThresh = bloomQuality_ == 2 ? 1.28f : 1.38f;
             static constexpr float kSharpBase[4] = {0.0f, 0.20f, 0.42f, 0.68f};
-            const float sharpAmt = std::min(0.85f, kSharpBase[std::clamp(sharpenLevel_, 0, 3)] +
-                                                       std::max(0.0f, 0.8f * (1.0f - sceneScale_)));
+            const float scaleSharp = (sharpenLevel_ == 0 && bloomQuality_ == 0 && effectsQuality_ == 0)
+                                         ? 0.0f
+                                         : std::max(0.0f, 0.8f * (1.0f - sceneScale_));
+            const float sharpAmt = std::min(0.85f, kSharpBase[std::clamp(sharpenLevel_, 0, 3)] + scaleSharp);
             // Project sun direction to screen UV for volumetric god rays.
             Vec3 sunFar = camPos_ + sunDir_ * 200.0f;
             float sx = sunFar.x * viewProj_.m[0][0] + sunFar.y * viewProj_.m[1][0] + sunFar.z * viewProj_.m[2][0] + viewProj_.m[3][0];
@@ -3956,12 +4069,14 @@ void Renderer::postProcess(float dt) {
     pass(adaptRtv_[next], 1, 1, psAdapt_, {lumSrv_, adaptSrv_[adaptCur_]});
     adaptCur_ = next;
     adaptReset_ = false;
-    // Bloom: bright pass at half resolution, blur down a mip chain, then add it back up.
-    pass(bloomRtv_[0], bloomW_[0], bloomH_[0], psBright_, {hdrSrv_, adaptSrv_[adaptCur_]});
-    for (int i = 1; i < kBloomLevels; ++i) pass(bloomRtv_[i], bloomW_[i], bloomH_[i], psDown_, {bloomSrv_[i - 1]});
-    ctx_->OMSetBlendState(bsAdd_, bf, 0xFFFFFFFF);
-    for (int i = kBloomLevels - 2; i >= 0; --i) pass(bloomRtv_[i], bloomW_[i], bloomH_[i], psUp_, {bloomSrv_[i + 1]});
-    ctx_->OMSetBlendState(bsOpaque_, bf, 0xFFFFFFFF);
+    // Bloom: bright pass at half resolution, blur down a mip chain, then add it back up (skipped entirely on Low).
+    if (bloomQuality_ > 0) {
+        pass(bloomRtv_[0], bloomW_[0], bloomH_[0], psBright_, {hdrSrv_, adaptSrv_[adaptCur_]});
+        for (int i = 1; i < kBloomLevels; ++i) pass(bloomRtv_[i], bloomW_[i], bloomH_[i], psDown_, {bloomSrv_[i - 1]});
+        ctx_->OMSetBlendState(bsAdd_, bf, 0xFFFFFFFF);
+        for (int i = kBloomLevels - 2; i >= 0; --i) pass(bloomRtv_[i], bloomW_[i], bloomH_[i], psUp_, {bloomSrv_[i + 1]});
+        ctx_->OMSetBlendState(bsOpaque_, bf, 0xFFFFFFFF);
+    }
     // Tone map + SSR + Volumetric Sun Shafts + NVG into the back buffer.
     pass(backRtv_, width_, height_, psTone_, {hdrSrv_, bloomSrv_[0], adaptSrv_[adaptCur_], aoReady_ ? aoDepthSrv_ : nullptr});
     ctx_->PSSetShaderResources(0, 4, nulls);
@@ -4044,6 +4159,42 @@ void Renderer::renderScreenSpaceAo(const std::function<void()>& drawOpaque) {
     ctx_->VSSetShader(vs_, nullptr, 0);
     ctx_->PSSetShader(ps_, nullptr, 0);
     aoReady_ = true;
+}
+
+void Renderer::clearPropThumbs() {
+    for (auto& kv : propThumbs_) safeRelease(kv.second.bmp);
+    propThumbs_.clear();
+}
+
+ID2D1Bitmap* Renderer::propThumb(const std::string& key) {
+    if (!d2dRt_ || !device_ || key.empty()) return nullptr;
+    auto it = propThumbs_.find(key);
+    if (it != propThumbs_.end()) return it->second.bmp;
+    if (propThumbsLoadedThisFrame_ >= 6) return nullptr; // load lazily across frames so UI never hitches
+    ++propThumbsLoadedThisFrame_;
+    PropThumbCache& entry = propThumbs_[key];
+    entry.tried = true;
+    const std::string rel = "models\\props\\thumbs\\" + key + ".png";
+    LoadedImage img;
+    if (!loadImageFile(device_, rel, 192, 192, img) &&
+        !loadImageFile(device_, "..\\" + rel, 192, 192, img)) {
+        return nullptr;
+    }
+    if (img.srv) img.srv->Release();
+    if (!img.thumb.empty() && img.tw > 0 && img.th > 0) {
+        D2D1_BITMAP_PROPERTIES props =
+            D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_R8G8B8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        // Premultiply alpha for crisp Direct2D compositing
+        std::vector<uint8_t> pm = img.thumb;
+        for (size_t i = 0; i + 3 < pm.size(); i += 4) {
+            const uint32_t a = pm[i + 3];
+            pm[i + 0] = static_cast<uint8_t>((pm[i + 0] * a + 127) / 255);
+            pm[i + 1] = static_cast<uint8_t>((pm[i + 1] * a + 127) / 255);
+            pm[i + 2] = static_cast<uint8_t>((pm[i + 2] * a + 127) / 255);
+        }
+        d2dRt_->CreateBitmap(D2D1::SizeU(img.tw, img.th), pm.data(), img.tw * 4, props, &entry.bmp);
+    }
+    return entry.bmp;
 }
 
 float Renderer::dynamicShadow(const Vec3& p) const {

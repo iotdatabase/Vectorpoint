@@ -788,32 +788,16 @@ LightBake bakeLighting(const GameMap& map, const BakeSettings& s) {
         finalInd = &ind2;
     }
 
-    // 5x5 blur of the indirect term within each face (bounce light is smooth; this hides sampling noise).
-    std::vector<Vec3> smooth = *finalInd;
-    for (int wi = 0; wi < W; ++wi) {
-        size_t t = static_cast<size_t>(work[wi]);
-        int x = static_cast<int>(t % AW), y = static_cast<int>(t / AW);
-        Vec3 sum{};
-        float wsum = 0.0f;
-        for (int dy = -2; dy <= 2; ++dy)
-            for (int dx = -2; dx <= 2; ++dx) {
-                int qx = x + dx, qy = y + dy;
-                if (qx < 0 || qy < 0 || qx >= AW || qy >= AH) continue;
-                size_t q = static_cast<size_t>(qy) * AW + qx;
-                if (faceOf[q] != faceOf[t] || !valid[q]) continue;
-                static const float k5[5] = {1.0f, 4.0f, 6.0f, 4.0f, 1.0f};
-                float w = k5[dx + 2] * k5[dy + 2];
-                sum += (*finalInd)[q] * w;
-                wsum += w;
-            }
-        smooth[t] = sum * (1.0f / wsum);
-    }
-    // A second pass of the same filter (bounce light varies slowly; texels are 25 cm).
-    {
-        std::vector<Vec3> src = smooth;
+    // Edge-preserving bilateral 5x5 blur of the indirect term within each face: smooths hemisphere sampling noise
+    // on flat walls while preserving crisp shadow/doorway boundaries without light leaking.
+    auto bilateralPass = [&](const std::vector<Vec3>& src, std::vector<Vec3>& dst) {
+        static const float k5[5] = {1.0f, 4.0f, 6.0f, 4.0f, 1.0f};
         for (int wi = 0; wi < W; ++wi) {
             size_t t = static_cast<size_t>(work[wi]);
             int x = static_cast<int>(t % AW), y = static_cast<int>(t / AW);
+            const Vec3 center = src[t];
+            const float centerL = center.x * 0.2126f + center.y * 0.7152f + center.z * 0.0722f;
+            const float invSigma2 = 1.0f / std::max(0.025f, 0.14f * (centerL * centerL + 0.12f));
             Vec3 sum{};
             float wsum = 0.0f;
             for (int dy = -2; dy <= 2; ++dy)
@@ -822,13 +806,21 @@ LightBake bakeLighting(const GameMap& map, const BakeSettings& s) {
                     if (qx < 0 || qy < 0 || qx >= AW || qy >= AH) continue;
                     size_t q = static_cast<size_t>(qy) * AW + qx;
                     if (faceOf[q] != faceOf[t] || !valid[q]) continue;
-                    static const float k5[5] = {1.0f, 4.0f, 6.0f, 4.0f, 1.0f};
-                    float w = k5[dx + 2] * k5[dy + 2];
-                    sum += src[q] * w;
+                    const Vec3 sv = src[q];
+                    const Vec3 diff = sv - center;
+                    const float rangeW = std::exp(-dot(diff, diff) * invSigma2);
+                    const float w = k5[dx + 2] * k5[dy + 2] * rangeW;
+                    sum += sv * w;
                     wsum += w;
                 }
-            smooth[t] = sum * (1.0f / wsum);
+            dst[t] = wsum > 1e-6f ? sum * (1.0f / wsum) : center;
         }
+    };
+    std::vector<Vec3> smooth = *finalInd;
+    bilateralPass(*finalInd, smooth);
+    {
+        std::vector<Vec3> src = smooth;
+        bilateralPass(src, smooth);
     }
     dilate(smooth);
     dilate(point);
@@ -957,7 +949,7 @@ static uint64_t fnv(uint64_t h, const void* data, size_t n) {
 
 static uint64_t bakeKey(const GameMap& m, const BakeSettings& s) {
     uint64_t h = 1469598103934665603ull;
-    const uint32_t version = 8; // 8: pillars' sides lit (were taken as buried in their own box); 7: props (no lightmap faces, block sky and bounce light but not the sun; slightly inset)
+    const uint32_t version = 9; // 9: edge-preserving bilateral GI filter + 8-sample sun penumbras; 8: pillars' sides lit
     h = fnv(h, &version, sizeof(version));
     h = fnv(h, &m.width, sizeof(float));
     h = fnv(h, &m.depth, sizeof(float));

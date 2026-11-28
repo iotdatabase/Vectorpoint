@@ -5,6 +5,7 @@
 #include "weapon_models.h"
 #include "ragdoll.h"
 #include "motion.h"
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -21,6 +22,8 @@ struct HumanLook;
 class HumanLibrary;
 
 constexpr int kMaxSkinBones = 128;
+
+using LoadProgressFn = std::function<void(float frac, const char* stage)>;
 
 struct ModelPart {
     ID3D11Buffer* vb = nullptr;
@@ -51,8 +54,12 @@ struct ModelPart {
     float sheen = 0.0f;   // cloth fibre sheen
     float detail = 0.0f;  // skin pore detail strength
     bool notArms = false; // never part of the first-person arms (hair, eyes, helmet, vest...)
+    int8_t modSlot = -1;  // modular character slot (-1 always drawn; 0..8 = Headgear..LowerGear)
+    uint16_t modMask = 0; // bitmask of choices within modSlot that display this part
+    int8_t modCamoGroup = -1; // camo texture family index (-1 = fixed albedo)
     float tint[3] = {1.0f, 1.0f, 1.0f}; // the material's base colour factor (sRGB), multiplying the albedo
     float emissive = 0.0f; // level models: how much brighter than its baked texture it glows (lamps, signs)
+    bool lit = false; // level models: true = dynamic PBR sun/shadow/normal shading (e.g. imported VPK maps); false = pre-baked albedo
 };
 
 // Loads a picture WIC can read (PNG, JPEG, BMP...) as a mip-mapped RGBA texture, at most maxDim on its longest side.
@@ -64,7 +71,8 @@ struct LoadedImage {
     std::vector<unsigned char> thumb; // RGBA
     unsigned tw = 0, th = 0;
 };
-bool loadImageFile(ID3D11Device* device, const std::string& path, unsigned maxDim, unsigned thumbMax, LoadedImage& out);
+bool loadImageFile(ID3D11Device* device, const std::string& path, unsigned maxDim, unsigned thumbMax, LoadedImage& out,
+                   int blurRadius = 0);
 // A block-compressed DDS texture (DXT1 / DXT5 / BC4 / BC5) with its mips; null when it cannot be read.
 ID3D11ShaderResourceView* loadDdsTexture(ID3D11Device* device, const std::string& path);
 
@@ -120,6 +128,8 @@ struct CharacterAnim {
     float hipTurn = 0.0f;    // radians (+ right): the hips and legs turned toward the travel direction, the upper body
                              // twisted back to the aim (moving sideways or diagonally)
     float sprint = 0.0f;     // 0 .. 1: sprinting, the weapon carried low across the body (and a running gait)
+    float tacSprint = 0.0f;  // 0 .. 1: high-speed Tactical Sprint, raised high-ready muzzle-up weapon carry
+    float slide = 0.0f;      // 0 .. 1: tactical combat slide (lead leg extended, trailing knee tucked)
     float lean = 0.0f;       // -1 left .. +1 right tactical corner lean
     bool grounded = true;
     bool alive = true;
@@ -168,7 +178,8 @@ struct WeaponHold {
 };
 
 WeaponHold computeWeaponHold(const wm::Rig& rig, WeaponCategory cat, const CharacterMotion& motion, float pitch, float aim,
-                             float kick, float gait, float gaitPhase, float sprint = 0.0f);
+                             float kick, float gait, float gaitPhase, float sprint = 0.0f, float tacSprint = 0.0f,
+                             float slide = 0.0f);
 
 // Engine-axes yaw of a horizontal vector (+ turns right: forward (0,0,1) by +90 degrees is (1,0,0)).
 inline Vec3 yawEngine(const Vec3& v, float a) {
@@ -233,12 +244,16 @@ public:
     static int teamSlot(Team team) { return team == Team::T ? kSlotT : kSlotCT; }
     int characterCount() const { return static_cast<int>(chars_.size()); }
     bool hasCharacter(int slot) const;
-    bool characterOwnViewArms(int slot) const; // first person shows its own arms (a robot), not the gloved view arms
+    bool characterOwnViewArms(int slot) const; // first person shows its own arms (robot or modular elite), not generic view arms
+    bool characterMechanical(int slot) const;  // stiff mechanical ragdoll (robots only)
+    bool characterModular(int slot) const;     // supports modular parts & camo swapping
+    ID3D11ShaderResourceView* characterCamoAlbedo(int slot, int camoIndex, int camoGroup) const;
     // A level's model (tools/mapbuild.cpp; path relative to models\): every primitive a static part in game coordinates
     // with its colour texture (up to 2048 px); lamp and sign materials marked to glow. False if it is missing.
     // sharedTextures: textures stay in a cache shared by every model loaded that way (the editor's objects, whose sets
     // share their texture files) until the library is released.
-    bool loadLevelModel(const std::string& relPath, std::vector<ModelPart>& out, bool sharedTextures = false);
+    bool loadLevelModel(const std::string& relPath, std::vector<ModelPart>& out, bool sharedTextures = false,
+                        LoadProgressFn progress = {});
     static void releaseLevelModel(std::vector<ModelPart>& parts);
     // A model of rigid parts posed by the game (the robot dog; path relative to models\): one part per mesh primitive as
     // it is in the file (no node transforms), with its colour, normal and occlusion / roughness / metal maps, and each

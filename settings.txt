@@ -1,27 +1,51 @@
 # Vectorpoint settings (written by the game)
 primary Tactical M4
-secondary USP-S
+secondary FN 502 Tactical
 gun_position right
+corner_slice on
+enemy_labels aim
+gun_reflections on
 render_scale 100
-vsync on
+vsync off
 show_fps on
-graphics_preset 1
-shadows 1
-msaa 2
-ssao 1
-anisotropy 8
-bloom 1
-sharpen 1
-effects 1
+graphics_preset 3
+shadows 3
+msaa 8
+ssao 2
+anisotropy 16
+bloom 2
+sharpen 2
+effects 3
 mood 0
 bind crouch 70
+bind prone 67
+bind lean_right 88
 bind inspect 17
-squad 1
 objective points
 team_size 5
+bot_skill 2
+menu_hero_rear 1
+menu_hero_front 11
+menu_rear_weapon M4
+menu_front_weapon Tactical M4
+menu_rear_skin 0
+menu_front_skin 67
+menu_rear_pose 0
+menu_front_pose 1
+menu_rear_yaw 0
+menu_front_yaw 0
+menu_bg_path C:\Users\Tim\Downloads\Vectorpoint Ideas\New Menu\what-would-you-say-is-the-dust-2-of-siege-the-one-map-v0-8v826imxcwka1.webp
+menu_bg_blur 0.1
+menu_bg_darkness 0.59
 net_name Player
-wrap Blue-liquid|Blue-liquid.jpg|1|0|0|0|0.31|2
+wrap Blue-liquid|Blue-liquid.jpg|1|0|0|0|0.31|2|0.85
+wrap Chinoiserie 25|Chinoiserie_25.webp|0.81|5|0.09|0.16|0.9|2|0.55
+wrap full-coverage-graffiti|full-coverage-graffiti-vinyl-film-wrap-c.webp|1|0|0|0.06|0.73|1|0.96
+wrap IMG 7589 2048x|IMG_7589_2048x.webp|1|15|0|0|0.1|2|0.96
+dot FN 502 Tactical|red
+dot Tactical M4|red
+skin FN 502 Tactical|wrap:IMG 7589 2048x
 skin M4|Urban Digital
 skin Custom AR-15|Urban Digital
-skin Tactical M4|wrap:Blue-liquid
-skin MP7|Crimson
+skin Tactical M4|wrap:IMG 7589 2048x
+skin MP7|Olive Drab

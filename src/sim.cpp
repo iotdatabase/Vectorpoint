@@ -81,7 +81,7 @@ Vec3 playerEyePos(const Player& p) {
         return {p.pos.x + f.x, p.pos.y + StrikeConfig::kDogEye, p.pos.z + f.z};
     }
     const float standCrouchEye = lerpf(MatchConfig::kStandEye, MatchConfig::kCrouchEye, p.duck);
-    const float ey = lerpf(standCrouchEye, MatchConfig::kProneEye, p.prone) - 0.045f * std::fabs(p.lean);
+    const float ey = lerpf(standCrouchEye, MatchConfig::kProneEye, p.prone) - 0.045f * std::fabs(p.lean) + p.stepSmooth;
     const float rx = std::cos(p.yaw), rz = -std::sin(p.yaw); // character right (+X in engine axes)
     const float lat = 0.34f * p.lean;
     return {p.pos.x + rx * lat, p.pos.y + ey, p.pos.z + rz * lat};
@@ -660,17 +660,32 @@ static void beginRound(GameState& state, bool forceResetLoadouts) {
         p.wantProne = false;
         p.proneLatch = false;
         p.duck = 0.0f;
+        p.duckSpeed = 1.0f;
+        p.prevWantDuck = false;
         p.prone = 0.0f;
         p.stamina = 0.0f;
+        p.stepSmooth = 0.0f;
+        p.jumpBuffer = 0.0f;
         p.airDucked = false;
         p.lean = 0.0f;
         p.prevLean = 0.0f;
+        p.cornerSlice = 0.0f;
+        p.prevCornerSlice = 0.0f;
         p.mantling = false;
         p.mantleT = 0.0f;
         p.suppression = 0.0f;
         p.walking = false;
         p.sprinting = false;
+        p.tacSprint = false;
+        p.tacStamina = 1.0f;
+        p.sprintTapWindow = 0.0f;
+        p.prevSprintInp = false;
         p.sprintRecover = 0.0f;
+        p.sliding = false;
+        p.slideTimer = 0.0f;
+        p.slideCooldown = 0.0f;
+        p.slideDir = {};
+        p.moveState = CombatMovementState::Idle;
         p.scopeLevel = 0;
         p.reScopeLevel = 0;
         p.reloadLeft = 0.0f;
@@ -679,9 +694,12 @@ static void beginRound(GameState& state, bool forceResetLoadouts) {
         p.altFireLatch = false;
         p.recoilShots = 0;
         p.recoilResetTimer = 0.0f;
+        p.fireInaccuracy = 0.0f;
+        p.landInaccuracy = 0.0f;
         p.aimPunchPitch = 0.0f;
         p.aimPunchYaw = 0.0f;
         p.tagTimer = 0.0f;
+        p.tagStrength = 0.0f;
         p.spottedTimer = 0.0f;
         p.blindTimer = 0.0f;
         p.boughtThisRound.clear();
@@ -824,6 +842,7 @@ static void finishPostRound(GameState& state) {
     if (state.mode == GameMode::Versus && versusMatchDecided(state)) return;
     if (state.scoreT >= state.roundsToWin || state.scoreCT >= state.roundsToWin) {
         state.phase = Phase::MatchOver;
+        if (getGameMap().intel.samplesLearned > 0) saveActiveMapIntel(true);
         state.matchWinner = (state.scoreT >= state.roundsToWin) ? Team::T : Team::CT;
         char buf[96];
         const bool tWon = state.matchWinner == Team::T;
@@ -855,6 +874,130 @@ void enableFreeArsenal(GameState& state) {
         grantArsenal(p);
         p.bot.bought = true; // nothing left for bots to buy
     }
+}
+
+void enablePracticeMode(GameState& state) {
+    state.practice.enabled = true;
+    state.practice.infiniteAmmo = true;
+    state.practice.showTrajectory = true;
+    state.enemyHoldFire = true;
+    if (state.phase == Phase::Freeze && state.phaseTime > 1.0f) state.phaseTime = 1.0f;
+}
+
+std::vector<Vec3> predictGrenadeTrajectory(const GameMap& map, const Player& p, bool underhand) {
+    std::vector<Vec3> pts;
+    pts.reserve(64);
+    const WeaponId gType = p.activeWeapon();
+    const Vec3 eye = playerEyePos(p);
+    const Vec3 dir = anglesToDir(p.yaw, clampf(p.pitch + 0.08f, -1.35f, 1.35f));
+    const float speed = underhand ? 8.5f : 18.5f;
+    Vec3 pos = eye + dir * 0.45f;
+    Vec3 vel = dir * speed + Vec3{p.vel.x * 0.35f, 2.2f, p.vel.z * 0.35f};
+    float fuse = (gType == WeaponId::Molotov || gType == WeaponId::Incendiary) ? 2.2f : 1.55f;
+    const float dt = 1.0f / 64.0f;
+    pts.push_back(pos);
+    for (int tick = 0; tick < 160 && fuse > 0.0f; ++tick) {
+        fuse -= dt;
+        float stepDist = length(vel) * dt;
+        int sub = std::clamp(static_cast<int>(std::ceil(stepDist / 0.12f)), 1, 6);
+        float sdt = dt / static_cast<float>(sub);
+        bool exploded = false;
+        for (int s = 0; s < sub; ++s) {
+            Vec3 next = pos + vel * sdt;
+            vel.y -= MatchConfig::kGravity * 0.85f * sdt;
+            if (vel.y > 0.0f) {
+                float ceilY = sampleCeilingY(map, next.x, next.z, 0.12f, pos.y + 0.12f);
+                if (next.y + 0.12f > ceilY) {
+                    next.y = ceilY - 0.12f;
+                    vel.y = -vel.y * 0.45f;
+                    vel.x *= 0.78f;
+                    vel.z *= 0.78f;
+                }
+            }
+            float floorY = sampleSupportY(map, next.x, next.z, 0.12f, pos.y);
+            if (next.y <= floorY + 0.12f) {
+                next.y = floorY + 0.12f;
+                if (gType == WeaponId::Molotov || gType == WeaponId::Incendiary) {
+                    pos = next;
+                    exploded = true;
+                    break;
+                }
+                SurfacePhys sp = surfacePhys(map.ground);
+                if (vel.y < -1.5f) {
+                    vel.x *= sp.friction;
+                    vel.z *= sp.friction;
+                    vel.y = -vel.y * sp.restitution;
+                } else {
+                    if (vel.y < 0.0f) vel.y = 0.0f;
+                    float rollDamp = std::exp(-sdt * (4.0f + (1.0f - sp.friction) * 5.0f));
+                    vel.x *= rollDamp;
+                    vel.z *= rollDamp;
+                }
+            }
+            Vec2 res = resolvePlayerXZ(map, next.x, next.z, next.y - 0.12f, 0.25f, 0.14f);
+            if (std::fabs(res.x - next.x) > 0.002f) {
+                vel.x = -vel.x * 0.55f;
+                next.x = res.x;
+            }
+            if (std::fabs(res.z - next.z) > 0.002f) {
+                vel.z = -vel.z * 0.55f;
+                next.z = res.z;
+            }
+            pos = next;
+        }
+        if ((tick % 2) == 0 || exploded || fuse <= 0.0f) pts.push_back(pos);
+        if (exploded) break;
+    }
+    return pts;
+}
+
+bool rethrowLastGrenade(GameState& state, Player& p) {
+    if (!state.practice.enabled || !state.practice.hasLastThrow) return false;
+    ActiveGrenade g;
+    g.id = state.nextEntityId++;
+    g.type = state.practice.lastThrowType;
+    g.ownerId = p.id;
+    g.ownerTeam = p.team;
+    g.pos = state.practice.lastThrowPos;
+    g.vel = state.practice.lastThrowVel;
+    g.fuse = (g.type == WeaponId::Molotov || g.type == WeaponId::Incendiary) ? 2.2f : 1.55f;
+    state.grenades.push_back(g);
+    state.events.push_back({SimEventKind::GrenadeThrow, p.id, -1, g.type, g.pos});
+    return true;
+}
+
+bool placePracticeBot(GameState& state, const Player& p, float maxDist) {
+    if (!state.practice.enabled) return false;
+    const GameMap& map = getGameMap();
+    Player* bot = nullptr;
+    for (Player& other : state.players) {
+        if (!other.human && other.team != p.team) {
+            bot = &other;
+            if (other.alive) break;
+        }
+    }
+    if (!bot) return false;
+    const Vec3 eye = playerEyePos(p);
+    const Vec3 dir = anglesToDir(p.yaw, p.pitch);
+    static const std::vector<PlayerHitbox> kNoP;
+    RayHit rh = raycastWorld(map, eye, dir, maxDist, kNoP, p.id, nullptr, true);
+    Vec3 spot = rh.hit ? (rh.point + rh.normal * 0.55f) : (eye + dir * std::min(maxDist, 12.0f));
+    spot.x = clampf(spot.x, 1.5f, map.width - 1.5f);
+    spot.z = clampf(spot.z, 1.5f, map.depth - 1.5f);
+    spot.y = sampleSupportY(map, spot.x, spot.z, MatchConfig::kPlayerRadius, spot.y + 0.6f);
+    Vec2 res = resolvePlayerXZ(map, spot.x, spot.z, spot.y, MatchConfig::kStandHeight, MatchConfig::kPlayerRadius);
+    bot->alive = true;
+    bot->outOfLives = false;
+    bot->health = 100.0f;
+    bot->armor = 100.0f;
+    bot->helmet = true;
+    bot->pos = bot->prevPos = {res.x, spot.y, res.z};
+    bot->vel = {};
+    bot->speed = 0.0f;
+    bot->yaw = bot->prevYaw = std::atan2(p.pos.x - res.x, p.pos.z - res.z);
+    bot->pitch = bot->prevPitch = 0.0f;
+    bot->grounded = true;
+    return true;
 }
 
 GameState createMatch(Team humanTeam, int roundsToWin, uint32_t seed) {
@@ -914,14 +1057,16 @@ float computeWeaponSpread(const Player& p) {
         // AWP noscope inaccuracy
         base += 0.055f;
     }
-    // Counter-strafe feel: below 1.2 m/s gives almost crisp standing accuracy!
-    float moveNorm = clampf((p.speed - 0.6f) / std::max(0.5f, spec.runSpeed - 0.6f), 0.0f, 1.0f);
+    // Counter-strafe feel: below ~0.85 m/s gives crisp standing accuracy, ramping quadratically with speed.
+    float moveNorm = clampf((p.speed - 0.85f) / std::max(0.5f, spec.runSpeed - 0.85f), 0.0f, 1.0f);
     if (!p.grounded) {
         base += spec.airSpread;
     } else {
         base += spec.moveSpread * moveNorm * moveNorm;
+        base += p.landInaccuracy;
     }
-    if (p.recoilShots > 0) {
+    base += p.fireInaccuracy;
+    if (p.recoilShots > 0 && p.fireInaccuracy <= 1e-5f) {
         base += std::min(0.020f, static_cast<float>(p.recoilShots) * 0.0008f);
     }
     if (hasRedDot(spec) && p.scopeLevel > 0) base *= kRedDotSpreadMul;
@@ -952,6 +1097,7 @@ static void equipSlot(Player& p, WeaponSlot slot) {
         p.reScopeLevel = 0;
         p.shootCooldown = std::max(p.shootCooldown, kWeaponSwitchTime);
         p.recoilShots = 0;
+        p.fireInaccuracy = 0.0f;
     }
 }
 
@@ -1024,11 +1170,86 @@ static void applyPlayerDamage(
     bool throughSmoke,
     int hitGroup = HitChest);
 
+// Auto corner-slice detector: returns [-1, +1] when a firearm-wielding player is moving/peeking around a real corner
+// or doorframe edge (+1 = wall on left -> slice/lean right into the opening; -1 = wall on right -> slice/lean left).
+// Distinguishes genuine corners from open rooms, flat parallel walls, oblique walls, and narrow corridors.
+static float detectCornerSlice(const GameMap& map, const Player& p) {
+    const WeaponId w = p.activeWeapon();
+    if (w == WeaponId::None) return 0.0f;
+    const WeaponSpec& spec = getWeaponSpec(w);
+    const bool firearm = spec.magSize > 0 && spec.category != WeaponCategory::Grenade &&
+                         spec.category != WeaponCategory::Bomb && spec.category != WeaponCategory::Melee;
+    if (!firearm || p.reloadLeft > 0.0f) return 0.0f;
+
+    const float standCrouchEye = lerpf(MatchConfig::kStandEye, MatchConfig::kCrouchEye, p.duck);
+    const float eyeY = p.pos.y + lerpf(standCrouchEye, MatchConfig::kProneEye, p.prone);
+    const Vec3 orig{p.pos.x, eyeY - 0.14f, p.pos.z}; // shoulder / weapon height
+    const Vec3 fwd{std::sin(p.yaw), 0.0f, std::cos(p.yaw)};
+    const Vec3 right{std::cos(p.yaw), 0.0f, -std::sin(p.yaw)};
+    static const std::vector<PlayerHitbox> kNoPlayers;
+
+    // Must have forward sightline past the corner (nose-to-wall uses barrel tuck instead of corner slice).
+    const RayHit fwdHit = raycastWorld(map, orig, fwd, 2.40f, kNoPlayers, -1, nullptr, true);
+    if (fwdHit.hit && fwdHit.t < 1.10f) return 0.0f;
+
+    auto evalSide = [&](float wallSign) -> float {
+        // wallSign = -1 tests LEFT wall (slice RIGHT), +1 tests RIGHT wall (slice LEFT).
+        const Vec3 sideVec = right * wallSign;
+        const Vec3 openVec = right * (-wallSign);
+
+        // Require open room on the side we would lean/cant into (blocks narrow corridors).
+        const RayHit openSide = raycastWorld(map, orig, openVec, 0.72f, kNoPlayers, -1, nullptr, true);
+        if (openSide.hit && openSide.t < 0.42f) return 0.0f;
+
+        const RayHit nearSide = raycastWorld(map, orig, sideVec, 1.18f, kNoPlayers, -1, nullptr, true);
+        const Vec3 aheadOrig = orig + fwd * 1.10f;
+        const RayHit aheadSide = raycastWorld(map, aheadOrig, sideVec, 1.45f, kNoPlayers, -1, nullptr, true);
+
+        float score = 0.0f;
+        // Shape A: Side wall beside the player that ENDS just ahead (rounding a building/corridor corner).
+        if (nearSide.hit && (!aheadSide.hit || aheadSide.t > nearSide.t + 0.45f)) {
+            score = std::max(score, clampf((1.18f - nearSide.t) / 0.58f, 0.0f, 1.0f));
+        }
+
+        // Shape B: Front-side cover edge / doorway jamb (peeking/slicing past cover on front-left or front-right).
+        const Vec3 diagWallDir = normalize(fwd * 0.88f + sideVec * 0.47f); // ~28 deg toward cover
+        const RayHit diagWall = raycastWorld(map, orig, diagWallDir, 1.55f, kNoPlayers, -1, nullptr, true);
+        if (diagWall.hit) {
+            const Vec3 diagOpenDir = normalize(fwd * 0.88f + openVec * 0.47f);
+            const RayHit diagOpen = raycastWorld(map, orig, diagOpenDir, 2.15f, kNoPlayers, -1, nullptr, true);
+            const bool openClear = !diagOpen.hit || diagOpen.t > diagWall.t + 0.75f;
+            // Reject flat walls extending across our forward ray or continuing uninterrupted along our side.
+            const bool sameFwdPlane =
+                fwdHit.hit && dot(fwdHit.normal, diagWall.normal) > 0.85f &&
+                std::fabs(dot(fwdHit.point - diagWall.point, diagWall.normal)) < 0.30f;
+            const bool flatParallel =
+                nearSide.hit && aheadSide.hit && aheadSide.t <= nearSide.t + 0.25f && dot(diagWall.normal, fwd) > -0.35f;
+            if (openClear && !sameFwdPlane && !flatParallel) {
+                score = std::max(score, clampf((1.55f - diagWall.t) / 0.75f, 0.0f, 1.0f));
+            }
+        }
+        return score;
+    };
+
+    const float sliceRight = evalSide(-1.0f); // wall on LEFT -> lean/slice RIGHT (+1)
+    const float sliceLeft = evalSide(+1.0f);  // wall on RIGHT -> lean/slice LEFT (-1)
+    if (sliceRight > 0.05f && sliceLeft > 0.05f) {
+        // Symmetric doorway/corridor: stay upright unless one edge is clearly dominant.
+        if (std::fabs(sliceRight - sliceLeft) <= 0.20f) return 0.0f;
+        return sliceRight > sliceLeft ? clampf(sliceRight - sliceLeft, 0.0f, 1.0f)
+                                      : -clampf(sliceLeft - sliceRight, 0.0f, 1.0f);
+    }
+    if (sliceRight > 0.05f) return sliceRight;
+    if (sliceLeft > 0.05f) return -sliceLeft;
+    return 0.0f;
+}
+
 static void movePlayer(const GameMap& map, GameState& state, Player& p, const PlayerInput& inp, float dt) {
     p.yaw = wrapAngle(inp.yaw);
     p.pitch = clampf(inp.pitch, -1.42f, 1.42f);
     p.hipAimDrop = clampf(inp.hipAimDrop, 0.0f, 0.2f);
     p.prevLean = p.lean;
+    p.prevCornerSlice = p.cornerSlice;
 
     // Ledge mantling / vaulting: smoothly lift over waist-to-chest barriers, crates, and window sills.
     if (p.mantling) {
@@ -1044,13 +1265,18 @@ static void movePlayer(const GameMap& map, GameState& state, Player& p, const Pl
         p.vel = {};
         p.speed = 0.0f;
         p.sprinting = false;
+        p.tacSprint = false;
+        p.sliding = false;
         p.grounded = false;
+        p.moveState = CombatMovementState::Mantling;
         p.lean *= std::exp(-dt * 14.0f);
+        p.cornerSlice *= std::exp(-dt * 14.0f);
         if (p.mantleT >= 1.0f) {
             p.pos = p.mantleEnd;
             p.mantling = false;
             p.mantleT = 0.0f;
             p.grounded = true;
+            p.moveState = CombatMovementState::Idle;
         }
         return;
     }
@@ -1086,9 +1312,43 @@ static void movePlayer(const GameMap& map, GameState& state, Player& p, const Pl
     p.prone = clampf(p.prone + (effWantProne ? proneStep : -proneStep), 0.0f, 1.0f);
     p.isProne = p.prone > 0.5f;
 
+    // Tactical Slide: crouching while grounded above threshold speed (4.4 m/s) launches a low-friction combat slide
+    // that transitions smoothly into crouch once speed bleeds off, or cancels immediately into a jump.
+    p.slideCooldown = std::max(0.0f, p.slideCooldown - dt);
+    if (!p.sliding && !p.dog && p.grounded && !p.isProne && p.prone < 0.25f && p.slideCooldown <= 0.0f &&
+        inp.crouch && !p.prevWantDuck && !isLockingBombAction(state, p, inp)) {
+        const float curSpd = std::hypot(p.vel.x, p.vel.z);
+        if (curSpd >= 4.4f) {
+            p.sliding = true;
+            p.slideTimer = 0.0f;
+            p.slideDir = {p.vel.x / curSpd, 0.0f, p.vel.z / curSpd};
+            const float boost = std::min(9.2f, curSpd + 1.15f);
+            p.vel.x = p.slideDir.x * boost;
+            p.vel.z = p.slideDir.z * boost;
+            p.duck = std::max(p.duck, 0.72f);
+            p.sprinting = false;
+            p.tacSprint = false;
+            SimEvent fs{SimEventKind::Footstep};
+            fs.sourceId = p.id;
+            fs.pos = p.pos;
+            fs.scalar = boost;
+            fs.flag = true;
+            state.events.push_back(fs);
+        }
+    } else if (p.sliding) {
+        p.slideTimer += dt;
+        const float curSpd = std::hypot(p.vel.x, p.vel.z);
+        const bool jumpCancel = inp.jump && !p.jumpLatch;
+        if (jumpCancel || !p.grounded || effWantProne || isLockingBombAction(state, p, inp) ||
+            curSpd < 2.6f || p.slideTimer >= 0.72f || (!inp.crouch && p.slideTimer >= 0.24f)) {
+            p.sliding = false;
+            p.slideCooldown = 0.55f;
+        }
+    }
+
     // Ducking blends the hull over kDuckTime. In the air, ducking tucks the legs up instead
     // (crouch-jump), which raises the feet so slightly higher ledges can be cleared.
-    bool wantDuck = inp.crouch && !effWantProne;
+    bool wantDuck = (inp.crouch || p.sliding) && !effWantProne;
     if (!wantDuck && !effWantProne && (p.duck > 0.0f || p.prone > 0.0f)) {
         float standY = p.pos.y + (p.airDucked ? -MatchConfig::kAirDuckLift : 0.0f);
         float floorY = sampleSupportY(map, p.pos.x, p.pos.z, MatchConfig::kPlayerRadius, p.pos.y);
@@ -1108,64 +1368,130 @@ static void movePlayer(const GameMap& map, GameState& state, Player& p, const Pl
         p.duck = 0.0f;
     }
     if (p.grounded) p.airDucked = false;
-    float duckStep = dt / MatchConfig::kDuckTime;
+    // Anti-crouch-spam fatigue: normal single crouch/uncrouch stays crisp, rapid spamming slows down and recovers.
+    if (!wantDuck && p.prevWantDuck && p.grounded) {
+        p.duckSpeed = std::max(0.42f, p.duckSpeed - 0.18f);
+    }
+    p.prevWantDuck = wantDuck;
+    p.duckSpeed = std::min(1.0f, p.duckSpeed + 0.85f * dt);
+    float duckStep = (dt / MatchConfig::kDuckTime) * p.duckSpeed;
     // When dropping from crouch into prone, keep duck held until nearly flat so the camera descends monotonically.
     if (!(effWantProne && p.prone < 0.85f)) {
         p.duck = clampf(p.duck + (wantDuck ? duckStep : -duckStep), 0.0f, 1.0f);
     }
     p.crouch = p.duck > 0.5f && !p.isProne;
+    p.stepSmooth *= std::exp(-dt * 18.0f);
+    if (std::fabs(p.stepSmooth) < 0.0005f) p.stepSmooth = 0.0f;
 
     const WeaponSpec& spec = getWeaponSpec(p.activeWeapon());
-    // Sprint (Shift): moving forward or diagonally forward, standing, not aiming and not firing. It carries on through a
-    // jump but only starts on the ground. Stopping it leaves the gun coming up for a moment before it can fire.
+    // Sprint (Shift) & Tactical Sprint (double-tap Shift or explicit tacSprint):
+    // Moving forward or diagonally forward, standing, not aiming, sliding, or firing. Tactical Sprint burns a
+    // regenerating stamina pool for a +12% high-speed burst with a raised high-ready carry and longer gun-up recovery.
     {
+        const bool sprintPressed = inp.sprint && !p.prevSprintInp;
+        const bool sprintReleased = !inp.sprint && p.prevSprintInp;
+        p.prevSprintInp = inp.sprint;
+        bool wantTac = inp.tacSprint;
+        if (sprintPressed) {
+            if (p.sprintTapWindow > 0.0f) {
+                wantTac = true;
+                p.sprintTapWindow = 0.0f;
+            } else {
+                p.sprintTapWindow = 0.35f;
+            }
+        } else if (sprintReleased && p.sprinting && !p.tacSprint) {
+            // Releasing from an active sprint arms a brief re-tap window so players can shift up into Tactical Sprint.
+            p.sprintTapWindow = 0.35f;
+        }
+        p.sprintTapWindow = std::max(0.0f, p.sprintTapWindow - dt);
+
         const bool forwardish = inp.forward > 0.5f;
-        const bool allowed = inp.sprint && forwardish && p.duck < 0.3f && p.prone < 0.3f && !inp.crouch && !effWantProne &&
-                             p.scopeLevel == 0 && !inp.fire && !isLockingBombAction(state, p, inp);
+        const bool allowed = (inp.sprint || inp.tacSprint) && forwardish && !p.sliding && p.duck < 0.3f && p.prone < 0.3f &&
+                             !inp.crouch && !effWantProne && p.scopeLevel == 0 && !inp.fire && !isLockingBombAction(state, p, inp);
         const bool was = p.sprinting;
+        const bool wasTac = p.tacSprint;
         p.sprinting = allowed && (p.grounded || was);
+        if (p.sprinting && !p.dog && p.reloadLeft <= 0.0f &&
+            ((wantTac && p.tacStamina >= 0.25f) || (wasTac && p.tacStamina > 0.0f))) {
+            p.tacSprint = true;
+            p.tacStamina = std::max(0.0f, p.tacStamina - dt / 3.2f);
+        } else {
+            p.tacSprint = false;
+            p.tacStamina = std::min(1.0f, p.tacStamina + dt * (p.sprinting ? 0.14f : 0.28f));
+        }
         if (p.sprinting) {
             p.inspectTimer = 0.0f;
             p.reScopeLevel = 0;
         }
-        if (was && !p.sprinting) p.sprintRecover = kSprintOutTime;
+        if (was && !p.sprinting) p.sprintRecover = wasTac ? (kSprintOutTime * 1.45f) : kSprintOutTime;
     }
     p.sprintRecover = std::max(0.0f, p.sprintRecover - dt);
     p.walking = !p.sprinting;
     const float moveSq = inp.forward * inp.forward + inp.strafe * inp.strafe;
     const float strafeFrac = moveSq > 1e-4f ? (inp.strafe * inp.strafe) / moveSq : 0.0f;
-    float maxSpeed = spec.runSpeed * (p.sprinting ? kSprintSpeedMul : lerpf(kWalkSpeedMul, kStrafeSpeedMul, strafeFrac));
+    float maxSpeed = spec.runSpeed * (p.sprinting ? (p.tacSprint ? kSprintSpeedMul * 1.12f : kSprintSpeedMul)
+                                                  : lerpf(kWalkSpeedMul, kStrafeSpeedMul, strafeFrac));
     if (p.scopeLevel > 0) {
         maxSpeed = spec.runSpeed * kWalkSpeedMul * lerpf(kAimWalkMul, kAimStrafeMul, strafeFrac);
     }
     const float crouchMul = lerpf(1.0f, 0.72f, p.grounded ? p.duck : 0.0f);
     maxSpeed *= lerpf(crouchMul, 0.38f, p.grounded ? p.prone : 0.0f);
-    if (p.tagTimer > 0.0f) maxSpeed *= 0.58f;
+    if (p.tagTimer > 0.0f) {
+        float tagMul = p.tagStrength > 0.0f ? clampf(1.0f - p.tagStrength * 0.72f, 0.48f, 0.78f) : 0.58f;
+        maxSpeed *= tagMul;
+    }
     if (state.mode == GameMode::Strike) maxSpeed *= strikeSpeedMul(state, p);
     if (state.mode == GameMode::Versus && (state.versus.flags[0].carrier == p.id || state.versus.flags[1].carrier == p.id))
         maxSpeed *= VersusConfig::kCarrierSpeed;
     if (p.grounded) maxSpeed *= 1.0f - p.stamina / 100.0f * 0.6f;
 
-    // Tactical corner leaning (Q/E or Z/C): wall-clamped lateral upper-body peek with matched hitboxes & eye pos.
+    // Tactical corner leaning (manual Q/E or Z/C) + automatic Corner Slice around corners while moving or aiming.
     {
-        float wantLean = (!p.dog && !p.sprinting && p.prone < 0.2f && p.grounded && !isLockingBombAction(state, p, inp))
-                             ? clampf(inp.lean, -1.0f, 1.0f)
-                             : 0.0f;
-        if (std::fabs(wantLean) > 0.01f) {
+        const bool canLean = !p.dog && !p.sprinting && p.prone < 0.2f && p.grounded && !isLockingBombAction(state, p, inp);
+        const float manualLean = canLean ? clampf(inp.lean, -1.0f, 1.0f) : 0.0f;
+        float wantLean = manualLean;
+        float wantSlice = 0.0f;
+
+        if (canLean && std::fabs(manualLean) > 0.05f) {
+            // Manual lean takes full priority with subtle matching gun cant.
+            wantSlice = manualLean * 0.45f;
+        } else if (canLean && inp.cornerSlice) {
+            // Engage auto corner-slice when moving around a corner or aiming; keep steady if the player stops right at the edge.
+            const bool activeSlice = p.speed > 0.18f || std::fabs(inp.forward) > 0.1f || std::fabs(inp.strafe) > 0.1f ||
+                                     p.scopeLevel > 0 || std::fabs(p.cornerSlice) > 0.05f;
+            if (activeSlice) {
+                wantSlice = detectCornerSlice(map, p);
+                wantLean = wantSlice * 0.56f;
+            }
+        }
+
+        auto clampToWall = [&](float v) -> float {
+            if (std::fabs(v) <= 0.01f) return 0.0f;
             const float standCrouchEye = lerpf(MatchConfig::kStandEye, MatchConfig::kCrouchEye, p.duck);
             const float eyeY = p.pos.y + lerpf(standCrouchEye, MatchConfig::kProneEye, p.prone);
-            const float sign = wantLean > 0.0f ? 1.0f : -1.0f;
+            const float sign = v > 0.0f ? 1.0f : -1.0f;
             const Vec3 sideDir{std::cos(p.yaw) * sign, 0.0f, -std::sin(p.yaw) * sign};
             static const std::vector<PlayerHitbox> kNoPlayers;
             RayHit wh = raycastWorld(map, {p.pos.x, eyeY, p.pos.z}, sideDir, 0.52f, kNoPlayers, -1, nullptr, true);
             if (wh.hit) {
                 float avail = clampf((wh.t - 0.16f) / 0.34f, 0.0f, 1.0f);
-                wantLean = sign * std::min(std::fabs(wantLean), avail);
+                return sign * std::min(std::fabs(v), avail);
             }
-        }
+            return v;
+        };
+        wantLean = clampToWall(wantLean);
+        wantSlice = clampToWall(wantSlice);
+
         p.lean += (wantLean - p.lean) * (1.0f - std::exp(-dt * 11.5f));
         if (std::fabs(p.lean) < 0.002f && std::fabs(wantLean) < 0.002f) p.lean = 0.0f;
-        maxSpeed *= lerpf(1.0f, 0.80f, std::fabs(p.lean));
+
+        const float sliceRate = std::fabs(wantSlice) > std::fabs(p.cornerSlice) ? 10.5f : 12.5f;
+        p.cornerSlice += (wantSlice - p.cornerSlice) * (1.0f - std::exp(-dt * sliceRate));
+        if (std::fabs(p.cornerSlice) < 0.002f && std::fabs(wantSlice) < 0.002f) p.cornerSlice = 0.0f;
+
+        // Manual full-lean slows movement for deliberate peeks; auto corner-slice stays fluid while moving around corners.
+        const float manualAmt = std::fabs(manualLean) > 0.05f ? std::fabs(p.lean) : 0.0f;
+        maxSpeed *= lerpf(1.0f, 0.80f, manualAmt) * lerpf(1.0f, 0.96f, std::fabs(p.cornerSlice) * (1.0f - manualAmt));
     }
 
     // Ledge mantle check: pressing Space while moving forward into a waist-to-chest barrier climbs cleanly onto it.
@@ -1194,10 +1520,16 @@ static void movePlayer(const GameMap& map, GameState& state, Player& p, const Pl
         }
     }
 
-    if (p.grounded && inp.jump && !p.jumpLatch && p.prone < 0.25f) {
+    p.jumpBuffer = std::max(0.0f, p.jumpBuffer - dt);
+    if (!p.grounded && inp.jump && !p.jumpLatch && p.prone < 0.25f) {
+        p.jumpBuffer = 0.065f;
+        p.jumpLatch = true;
+    }
+    if (p.grounded && p.prone < 0.25f && ((inp.jump && !p.jumpLatch) || p.jumpBuffer > 0.0f)) {
         p.vel.y = MatchConfig::kJumpSpeed * std::sqrt(clampf(1.0f - p.stamina / 100.0f, 0.4f, 1.0f));
         p.grounded = false;
         p.jumpLatch = true;
+        p.jumpBuffer = 0.0f;
         p.stamina = std::min(MatchConfig::kStaminaMax, p.stamina + MatchConfig::kStaminaJumpCost);
     }
     if (!inp.jump) p.jumpLatch = false;
@@ -1212,18 +1544,22 @@ static void movePlayer(const GameMap& map, GameState& state, Player& p, const Pl
     }
 
     // Slope grade physics on ramps: climbing uphill costs speed against gravity; descending grants slight momentum.
-    if (p.grounded && wishLen > 0.01f) {
+    bool onRamp = false;
+    if (p.grounded) {
         for (const MapRamp& r : map.ramps) {
-            if (p.pos.x >= r.minX - 0.10f && p.pos.x <= r.maxX + 0.10f &&
-                p.pos.z >= r.minZ - 0.10f && p.pos.z <= r.maxZ + 0.10f) {
+            if (p.pos.x >= r.minX - 0.15f && p.pos.x <= r.maxX + 0.15f &&
+                p.pos.z >= r.minZ - 0.15f && p.pos.z <= r.maxZ + 0.15f) {
                 float u = r.alongX ? (p.pos.x - r.minX) / std::max(0.01f, r.maxX - r.minX)
                                    : (p.pos.z - r.minZ) / std::max(0.01f, r.maxZ - r.minZ);
                 float ry = lerpf(r.y0, r.y1, clampf(u, 0.0f, 1.0f));
-                if (std::fabs(ry - p.pos.y) < 0.15f) {
-                    Vec3 n = rampNormal(r);
-                    float grade = -(wishX * n.x + wishZ * n.z); // > 0 uphill, < 0 downhill
-                    if (grade > 0.0f) maxSpeed *= clampf(1.0f - grade * 0.42f, 0.74f, 1.0f);
-                    else if (grade < 0.0f) maxSpeed *= clampf(1.0f - grade * 0.18f, 1.0f, 1.08f);
+                if (std::fabs(ry - p.pos.y) < 0.18f) {
+                    onRamp = true;
+                    if (wishLen > 0.01f) {
+                        Vec3 n = rampNormal(r);
+                        float grade = -(wishX * n.x + wishZ * n.z); // > 0 uphill, < 0 downhill
+                        if (grade > 0.0f) maxSpeed *= clampf(1.0f - grade * 0.42f, 0.74f, 1.0f);
+                        else if (grade < 0.0f) maxSpeed *= clampf(1.0f - grade * 0.18f, 1.0f, 1.08f);
+                    }
                     break;
                 }
             }
@@ -1239,17 +1575,22 @@ static void movePlayer(const GameMap& map, GameState& state, Player& p, const Pl
     } else if (p.grounded) {
         float spd = std::hypot(p.vel.x, p.vel.z);
         if (spd > 0.001f) {
-            // Sharp-cut / reversal braking traction: planting feet at running speed brakes harder before re-accelerating.
-            float frictionMul = 1.0f;
-            if (spd > 3.2f && wishLen > 0.01f) {
+            // Crisp counter-strafe braking: pressing the opposite direction brakes hard with full counter-acceleration;
+            // non-opposing direction cuts keep weighted cornering traction. During a Tactical Slide, drop friction sharply.
+            float frictionMul = p.sliding ? 0.36f : 1.0f;
+            if (!p.sliding && spd > 0.55f && wishLen > 0.01f) {
                 float align = (p.vel.x * wishX + p.vel.z * wishZ) / spd;
-                if (align < 0.25f) {
+                if (align < -0.50f) {
+                    float counter = clampf((-align - 0.50f) / 0.50f, 0.0f, 1.0f);
+                    frictionMul = 1.0f + 0.95f * counter;
+                    cutAccelMul = 1.0f + 0.35f * counter;
+                } else if (spd > 3.2f && align < 0.25f) {
                     float cut = clampf((0.25f - align) / 1.25f, 0.0f, 1.0f);
                     frictionMul = 1.0f + 0.55f * cut;
-                    cutAccelMul = 1.0f - 0.25f * cut;
+                    cutAccelMul = 1.0f - 0.20f * cut;
                 }
             }
-            const float stopFloor = (wishLen > 0.01f) ? std::min(MatchConfig::kStopSpeed, maxSpeed * 0.75f) : MatchConfig::kStopSpeed;
+            const float stopFloor = p.sliding ? 0.4f : ((wishLen > 0.01f) ? std::min(MatchConfig::kStopSpeed, maxSpeed * 0.75f) : MatchConfig::kStopSpeed);
             float control = std::max(spd, stopFloor);
             float drop = control * (MatchConfig::kFriction * frictionMul) * dt;
             float scale = std::max(0.0f, spd - drop) / spd;
@@ -1260,16 +1601,21 @@ static void movePlayer(const GameMap& map, GameState& state, Player& p, const Pl
 
     if (!locking && wishLen > 0.01f) {
         if (p.grounded) {
-            const float strafeAccel = lerpf(1.0f, 1.45f, strafeFrac);
-            acceleratePlayer(p, wishX, wishZ, maxSpeed, maxSpeed, MatchConfig::kGroundAccel * strafeAccel * cutAccelMul, dt);
+            if (p.sliding) {
+                // Subtle lateral carving during a slide without overriding slide momentum.
+                acceleratePlayer(p, wishX, wishZ, 3.2f, 3.2f, MatchConfig::kGroundAccel * 0.18f, dt);
+            } else {
+                const float strafeAccel = lerpf(1.0f, 1.45f, strafeFrac);
+                acceleratePlayer(p, wishX, wishZ, maxSpeed, maxSpeed, MatchConfig::kGroundAccel * strafeAccel * cutAccelMul, dt);
+            }
         } else {
             acceleratePlayer(p, wishX, wishZ, maxSpeed, std::min(maxSpeed, MatchConfig::kAirWishCap), MatchConfig::kAirAccel, dt);
         }
     }
 
-    // Ground speed can't exceed the weapon limit by much (landing from a bunny hop bleeds off).
+    // Ground speed can't exceed the weapon limit by much (landing from a bunny hop bleeds off; sliding carries burst speed).
     float planar = std::hypot(p.vel.x, p.vel.z);
-    float cap = p.grounded ? maxSpeed * 1.02f : 12.0f;
+    float cap = p.grounded ? (p.sliding ? 9.4f : maxSpeed * 1.02f) : 12.0f;
     if (planar > cap) {
         p.vel.x = (p.vel.x / planar) * cap;
         p.vel.z = (p.vel.z / planar) * cap;
@@ -1295,16 +1641,24 @@ static void movePlayer(const GameMap& map, GameState& state, Player& p, const Pl
         }
     }
 
+    const float prevFootY = p.pos.y;
     float supportY = sampleSupportY(map, p.pos.x, p.pos.z, MatchConfig::kPlayerRadius, p.pos.y);
-    float snapDist = (wasGrounded && p.vel.y <= 0.0f && !inp.jump) ? 0.16f : 0.005f;
+    float snapDist = (wasGrounded && p.vel.y <= 0.0f && !inp.jump) ? (onRamp ? 0.24f : 0.16f) : 0.005f;
     if (p.pos.y <= supportY + snapDist) {
         p.pos.y = supportY;
         if (p.vel.y < 0.0f) p.vel.y = 0.0f;
         p.grounded = true;
+        if (wasGrounded) {
+            const float stepDy = p.pos.y - prevFootY;
+            if (stepDy > 0.03f && stepDy <= MatchConfig::kStepHeight + 0.05f) {
+                p.stepSmooth = clampf(p.stepSmooth - stepDy, -MatchConfig::kStepHeight, 0.0f);
+            }
+        }
         if (!wasGrounded) {
-            // Landing costs stamina and a little speed, scaled by how hard we hit the ground.
+            // Landing costs stamina, a brief accuracy settle penalty, and a little speed scaled by impact.
             float impact = clampf((fallSpeed - 3.0f) / 6.0f, 0.0f, 1.0f);
             p.stamina = std::min(MatchConfig::kStaminaMax, p.stamina + 8.0f + impact * 20.0f);
+            p.landInaccuracy = std::min(0.055f, p.landInaccuracy + 0.015f + 0.032f * impact);
             float keep = 1.0f - 0.25f * impact;
             p.vel.x *= keep;
             p.vel.z *= keep;
@@ -1342,6 +1696,17 @@ static void movePlayer(const GameMap& map, GameState& state, Player& p, const Pl
     p.pos.x = clampf(p.pos.x, 1.4f, map.width - 1.4f);
     p.pos.z = clampf(p.pos.z, 1.4f, map.depth - 1.4f);
     p.speed = std::hypot(p.vel.x, p.vel.z);
+
+    // Authoritative CombatMovementState for animation graph, audio, and HUD/replication consumers.
+    if (p.mantling) p.moveState = CombatMovementState::Mantling;
+    else if (!p.grounded) p.moveState = CombatMovementState::Airborne;
+    else if (p.sliding) p.moveState = CombatMovementState::Sliding;
+    else if (p.isProne) p.moveState = CombatMovementState::Prone;
+    else if (p.tacSprint) p.moveState = CombatMovementState::TacticalSprint;
+    else if (p.sprinting) p.moveState = CombatMovementState::Sprinting;
+    else if (p.crouch) p.moveState = CombatMovementState::Crouching;
+    else if (p.speed > 0.15f) p.moveState = CombatMovementState::Walking;
+    else p.moveState = CombatMovementState::Idle;
 
     // Emit audible footstep events when sprinting (or running fast) on the ground so AI and spatial systems react.
     if (p.grounded && p.speed > 3.6f && !p.crouch && !p.isProne) {
@@ -1387,7 +1752,13 @@ static void applyPlayerDamage(
     }
 
     victim.health -= finalDamage;
-    victim.tagTimer = 0.40f;
+    victim.tagTimer = std::max(victim.tagTimer, clampf(0.28f + finalDamage / 140.0f, 0.28f, 0.52f));
+    victim.tagStrength = std::max(victim.tagStrength, clampf(0.32f + finalDamage / 110.0f, 0.32f, 0.65f));
+    if (victim.grounded) {
+        const float tagDamp = 1.0f - 0.32f * victim.tagStrength;
+        victim.vel.x *= tagDamp;
+        victim.vel.z *= tagDamp;
+    }
     victim.spottedTimer = std::max(victim.spottedTimer, 1.2f);
     const int grp = std::clamp(hitGroup, 0, 4);
     if (attacker) {
@@ -1551,6 +1922,8 @@ static void applyPlayerDamage(
         kev.weapon = weapon;
         kev.flag = headshot;
         state.events.push_back(kev);
+        recordMapDanger(victim.team, victim.pos, 1.0f);
+        recordMapEngagement(victim.pos);
         if (state.mode == GameMode::Strike) strikeOnDeath(state, victim);
         if (state.mode == GameMode::Versus) versusOnDeath(state, victim, attacker);
     }
@@ -1563,26 +1936,43 @@ static std::vector<PlayerHitbox> gatherHitboxes(const GameState& state, const Pl
     for (const auto& p : state.players) {
         hbs.push_back({p.id, p.team, p.alive, p.pos.x, p.pos.y, p.pos.z, playerHullHeight(p), p.dog ? p.bodyYaw : p.yaw, p.dog, p.lean, p.prone});
     }
-    if (shooter && state.lagCompensation && shooter->lagTicks > 0 && !state.hitHistory.empty()) {
+    if (shooter && state.lagCompensation && (shooter->lagTicks > 0 || shooter->lagFrac > 1e-3f) && !state.hitHistory.empty()) {
         const size_t n = state.hitHistory.size();
-        const size_t back = std::min(static_cast<size_t>(shooter->lagTicks), n - 1);
-        const std::vector<PlayerHitbox>& past = state.hitHistory[(state.hitHead + n - back) % n];
-        if (past.size() == hbs.size())
+        const size_t back0 = std::min(static_cast<size_t>(std::max(0, shooter->lagTicks)), n - 1);
+        const size_t back1 = std::min(back0 + 1, n - 1);
+        const float frac = clampf(shooter->lagFrac, 0.0f, 1.0f);
+        const std::vector<PlayerHitbox>& past0 = state.hitHistory[(state.hitHead + n - back0) % n];
+        const std::vector<PlayerHitbox>& past1 = state.hitHistory[(state.hitHead + n - back1) % n];
+        if (past0.size() == hbs.size()) {
+            const bool canLerp = past1.size() == hbs.size() && frac > 1e-3f && back1 != back0;
             for (size_t i = 0; i < hbs.size(); ++i) {
-                if (hbs[i].id == shooter->id || !hbs[i].alive || !past[i].alive) continue;
-                hbs[i].x = past[i].x;
-                hbs[i].y = past[i].y;
-                hbs[i].z = past[i].z;
-                hbs[i].height = past[i].height;
-                hbs[i].yaw = past[i].yaw;
-                hbs[i].prone = past[i].prone;
+                if (hbs[i].id == shooter->id || !hbs[i].alive || !past0[i].alive) continue;
+                if (canLerp && past1[i].alive &&
+                    std::hypot(past0[i].x - past1[i].x, past0[i].z - past1[i].z) < 2.0f) {
+                    hbs[i].x = lerpf(past0[i].x, past1[i].x, frac);
+                    hbs[i].y = lerpf(past0[i].y, past1[i].y, frac);
+                    hbs[i].z = lerpf(past0[i].z, past1[i].z, frac);
+                    hbs[i].height = lerpf(past0[i].height, past1[i].height, frac);
+                    hbs[i].yaw = wrapAngle(past0[i].yaw + wrapAngle(past1[i].yaw - past0[i].yaw) * frac);
+                    hbs[i].lean = lerpf(past0[i].lean, past1[i].lean, frac);
+                    hbs[i].prone = lerpf(past0[i].prone, past1[i].prone, frac);
+                } else {
+                    hbs[i].x = past0[i].x;
+                    hbs[i].y = past0[i].y;
+                    hbs[i].z = past0[i].z;
+                    hbs[i].height = past0[i].height;
+                    hbs[i].yaw = past0[i].yaw;
+                    hbs[i].lean = past0[i].lean;
+                    hbs[i].prone = past0[i].prone;
+                }
             }
+        }
     }
     return hbs;
 }
 
 static void recordHitboxes(GameState& state) {
-    constexpr size_t kHistory = 32; // half a second of ticks
+    constexpr size_t kHistory = 48; // 0.75 seconds of ticks for high-latency sub-tick lag compensation
     if (state.hitHistory.size() != kHistory) state.hitHistory.assign(kHistory, {});
     state.hitHead = (state.hitHead + 1) % kHistory;
     state.hitHistory[state.hitHead] = gatherHitboxes(state);
@@ -1749,6 +2139,19 @@ static void throwGrenade(GameState& state, Player& p, bool underhand) {
     g.vel = dir * speed + Vec3{p.vel.x * 0.35f, 2.2f, p.vel.z * 0.35f};
     g.fuse = (gType == WeaponId::Molotov || gType == WeaponId::Incendiary) ? 2.2f : 1.55f;
     state.grenades.push_back(g);
+
+    // Practice mode: record last throw for instant rethrow & replenish thrown grenade for continuous utility drills.
+    if (state.practice.enabled && p.human) {
+        state.practice.hasLastThrow = true;
+        state.practice.lastThrowType = gType;
+        state.practice.lastThrowPos = g.pos;
+        state.practice.lastThrowVel = g.vel;
+        if (state.practice.infiniteAmmo) {
+            p.grenades.insert(p.grenades.begin() + std::min(idx, static_cast<int>(p.grenades.size())), gType);
+            p.activeSlot = WeaponSlot::Grenade;
+            p.activeGrenadeIdx = std::min(idx, static_cast<int>(p.grenades.size()) - 1);
+        }
+    }
 
     SimEvent ev{SimEventKind::GrenadeThrow};
     ev.sourceId = p.id;
@@ -2042,6 +2445,13 @@ static void fireGun(GameState& state, Player& p) {
 
     float spread = computeWeaponSpread(p);
     if (state.mode == GameMode::Versus && !p.human) spread += VersusBot::kShotSpread;
+    // Apply continuous firing inaccuracy bloom AFTER computing this shot's spread so first-shot tap accuracy stays crisp.
+    const float shotBloom = (spec.category == WeaponCategory::Sniper) ? 0.022f
+                          : (wid == WeaponId::Deagle)                 ? 0.016f
+                          : (spec.category == WeaponCategory::Rifle)  ? 0.0026f * spec.recoilScale
+                          : (spec.category == WeaponCategory::SMG)    ? 0.0018f * spec.recoilScale
+                                                                      : 0.0038f * spec.recoilScale;
+    p.fireInaccuracy = std::min(0.032f, p.fireInaccuracy + shotBloom * stanceStab * adsStab);
     Vec3 eye = playerEyePos(p);
     auto hitboxes = gatherHitboxes(state, &p);
     // From the hip the shot goes along the crosshair, which the centred hold puts a little under the view centre.
@@ -2051,8 +2461,23 @@ static void fireGun(GameState& state, Player& p) {
     const float basePen = bal.penPower;
 
     for (int pellet = 0; pellet < spec.pellets; ++pellet) {
-        float ang = state.rng.nextFloat() * kTwoPi;
-        float rad = spread * std::sqrt(state.rng.nextFloat());
+        float ang = 0.0f;
+        float rad = 0.0f;
+        if (spec.pellets > 1) {
+            // Stratified shotgun pattern: 1 tight center pellet + evenly spaced outer ring with organic jitter.
+            if (pellet == 0) {
+                ang = state.rng.nextFloat() * kTwoPi;
+                rad = spread * (0.08f + 0.14f * state.rng.nextFloat());
+            } else {
+                const int ringN = spec.pellets - 1;
+                const float sector = kTwoPi / static_cast<float>(ringN);
+                ang = (pellet - 1) * sector + (state.rng.nextFloat() - 0.5f) * sector * 0.45f;
+                rad = spread * (0.55f + 0.45f * state.rng.nextFloat());
+            }
+        } else {
+            ang = state.rng.nextFloat() * kTwoPi;
+            rad = spread * std::sqrt(state.rng.nextFloat());
+        }
         float syaw = p.yaw + totalYawKick + std::cos(ang) * rad;
         float spitch = clampf(p.pitch - hipDrop + totalPitchKick + std::sin(ang) * rad, -1.45f, 1.45f);
         Vec3 dir = anglesToDir(syaw, spitch);
@@ -2305,6 +2730,15 @@ static void fireGun(GameState& state, Player& p) {
         }
 
         if (pellet == 0) {
+            // Volumetric smoke interaction: bullets carve brief, refillable sight tunnels through smoke clouds.
+            if (!state.smokes.empty()) {
+                const float carvePower = (spec.category == WeaponCategory::Sniper) ? 0.95f
+                                       : (spec.category == WeaponCategory::Rifle)  ? 0.72f
+                                       : (spec.category == WeaponCategory::Shotgun) ? 0.85f
+                                                                                   : 0.52f;
+                carveSmokeRay(state.smokes, eye, firstEnd, carvePower);
+            }
+
             SimEvent sev{SimEventKind::Shot};
             sev.sourceId = p.id;
             sev.weapon = wid;
@@ -2445,6 +2879,8 @@ static void detonateGrenade(GameState& state, const ActiveGrenade& g) {
         state.events.push_back(ev);
         addExplosionShake(state, g.pos, 0.35f, 24.0f);
         applyBlastImpulse(map, state, g.pos, 7.5f, 5.2f);
+        // HE blast temporarily disperses nearby volumetric smoke clouds, opening brief sightlines.
+        disperseSmokeBlast(state.smokes, g.pos, 4.4f);
         for (auto& victim : state.players) {
             if (!victim.alive) continue;
             Vec3 chest = playerChestPos(victim);
@@ -2485,7 +2921,13 @@ static void detonateGrenade(GameState& state, const ActiveGrenade& g) {
                 f.ttl = 0.0f;
             }
         }
-        state.smokes.push_back({g.pos + Vec3{0, 1.2f, 0}, 3.8f, 18.0f, 18.0f});
+        SmokeCloud cloud;
+        cloud.center = g.pos + Vec3{0, 0.55f, 0};
+        cloud.radius = 3.8f;
+        cloud.ttl = 10.0f;
+        cloud.maxTtl = 10.0f;
+        buildSmokeVolume(map, cloud);
+        state.smokes.push_back(std::move(cloud));
         SimEvent ev{SimEventKind::SmokePop};
         ev.pos = g.pos;
         state.events.push_back(ev);
@@ -2623,8 +3065,20 @@ static void updateGrenadesAndFields(GameState& state, float dt) {
     }
 
     for (int i = static_cast<int>(state.smokes.size()) - 1; i >= 0; --i) {
-        state.smokes[i].ttl -= dt;
-        if (state.smokes[i].ttl <= 0.0f) state.smokes.erase(state.smokes.begin() + i);
+        SmokeCloud& sm = state.smokes[i];
+        sm.ttl -= dt;
+        if (sm.ttl <= 0.0f) {
+            state.smokes.erase(state.smokes.begin() + i);
+            continue;
+        }
+        // Refill bullet/HE carved holes back toward full volumetric density (except during final dissipation).
+        if (sm.ttl > 1.8f) {
+            for (SmokeVoxel& v : sm.voxels) {
+                if (v.density < v.maxDensity) {
+                    v.density = std::min(v.maxDensity, v.density + dt * 0.48f);
+                }
+            }
+        }
     }
 
     for (int i = static_cast<int>(state.fires.size()) - 1; i >= 0; --i) {
@@ -2931,6 +3385,9 @@ static void perceivePlayers(GameState& state) {
         }
     }
 
+    const int sk = std::clamp(state.botSkill, 0, 3);
+    static constexpr float kFovCos[4] = {0.52f, 0.45f, 0.34f, 0.24f};
+    static constexpr float kHearDist[4] = {10.0f, 13.0f, 17.5f, 22.0f};
     for (auto& viewer : state.players) {
         if (!viewer.alive) continue;
         Vec3 eye = playerEyePos(viewer);
@@ -2943,7 +3400,7 @@ static void perceivePlayers(GameState& state) {
             float dist = length(d);
             if (dist > 60.0f || dist < 0.05f) continue;
             float cosAng = dot(d / dist, fwd);
-            if (cosAng < 0.45f) continue;
+            if (cosAng < (isBotControlled(state, viewer) ? kFovCos[sk] : 0.45f)) continue;
             if (wallBetween(map, eye, chest)) continue;
             if (sightBlockedBySmoke(eye, chest, state.smokes)) continue;
 
@@ -2963,7 +3420,7 @@ static void perceivePlayers(GameState& state) {
         for (auto& listener : state.players) {
             if (!listener.alive || listener.team == runner->team || !isBotControlled(state, listener)) continue;
             float d = length(ev.pos - listener.pos);
-            if (d < 13.0f && std::fabs(ev.pos.y - listener.pos.y) < 3.5f) {
+            if (d < kHearDist[sk] && std::fabs(ev.pos.y - listener.pos.y) < 3.5f) {
                 if (listener.bot.threatTimer < 1.2f) {
                     listener.bot.threatId = runner->id;
                     listener.bot.threatPos = ev.pos;
@@ -3065,7 +3522,13 @@ static PlayerInput computeBotInput(GameState& state, Player& p, float dt) {
             if (p.team == Team::T) {
                 const BombSite& site = map.sites[bot.assignedSite % 2];
                 if (bot.role == 1 && state.roundElapsed < 30.0f) {
-                    goal = {34.5f, 0.0f, 38.0f}; // Mid lurk
+                    if (!map.intel.chokes.empty()) {
+                        goal = map.intel.chokes[p.id % map.intel.chokes.size()].pos;
+                    } else if (!map.intel.flankWaypoints.empty()) {
+                        goal = map.intel.flankWaypoints[p.id % map.intel.flankWaypoints.size()];
+                    } else {
+                        goal = {map.width * 0.5f, site.y, map.depth * 0.5f};
+                    }
                 } else {
                     goal = {site.x, site.y, site.z};
                 }
@@ -3080,23 +3543,41 @@ static PlayerInput computeBotInput(GameState& state, Player& p, float dt) {
                         }
                     }
                 }
-                // CT defends assigned site or mid
-                if (bot.role == 1) {
-                    goal = {29.0f, 0.0f, 53.2f}; // CT Mid, holding the Mid Doors exit
+                // CT defends assigned site or learned mid choke
+                const int sIdx = bot.assignedSite % 2;
+                if (bot.role == 1 && !map.intel.chokes.empty()) {
+                    goal = map.intel.chokes[p.id % map.intel.chokes.size()].pos;
+                } else if (!map.intel.holdSite[sIdx].empty()) {
+                    goal = map.intel.holdSite[sIdx][p.id % map.intel.holdSite[sIdx].size()].pos;
                 } else {
-                    // Hold spots with open sightlines to the site entrances (not hugging crates).
-                    static const Vec3 kHoldA[2] = {{64.0f, 1.0f, 73.5f}, {53.5f, 1.0f, 70.5f}};
-                    static const Vec3 kHoldB[2] = {{9.0f, 0.0f, 64.0f}, {17.5f, 0.0f, 72.5f}};
-                    goal = bot.assignedSite % 2 == 0 ? kHoldA[p.id % 2] : kHoldB[p.id % 2];
+                    const BombSite& site = map.sites[sIdx];
+                    goal = {site.x, site.y, site.z};
                 }
             }
         }
     }
 
+    const int botSk = std::clamp(state.botSkill, 0, 3);
+    static constexpr float kSkWobble[4]  = {1.65f, 1.00f, 0.56f, 0.28f};
+    static constexpr float kSkTurn[4]    = {0.72f, 1.00f, 1.38f, 1.80f};
+    static constexpr float kSkReact[4]   = {1.55f, 1.00f, 0.62f, 0.36f};
+    static constexpr float kSkBurst[4]   = {1.42f, 1.00f, 0.72f, 0.46f};
+    static constexpr float kSkHead[4]    = {0.00f, 0.03f, 0.13f, 0.23f};
+    static constexpr float kSkCaution[4] = {0.50f, 1.00f, 1.45f, 1.85f};
+    static constexpr float kSkAimErr[4]  = {0.14f, 0.10f, 0.075f, 0.055f};
+
     bot.pathAge += dt;
     float goalMoved = distXZ(goal, bot.goal);
     if (bot.path.empty() || bot.pathAge > 0.55f || goalMoved > 2.2f) {
-        bot.path = findNavPath(map, p.pos, goal);
+        const int enemyFlagIdx = (p.team == Team::T) ? 1 : 0;
+        const bool carryingFlag = versusMode && state.versus.objective == Objective::Flag &&
+                                  state.versus.flags[enemyFlagIdx].carrier == p.id;
+        float caution = 0.0f;
+        if (p.hasC4 || carryingFlag) caution = 2.0f;
+        else if (p.health < 45.0f || (bot.role % 3 == 1)) caution = 1.4f;
+        else if (map.intel.samplesLearned > 0) caution = 0.35f;
+        caution *= kSkCaution[botSk];
+        bot.path = findNavPath(map, p.pos, goal, p.team, caution);
         bot.pathIdx = 0;
         bot.pathAge = 0.0f;
         bot.goal = goal;
@@ -3114,34 +3595,41 @@ static PlayerInput computeBotInput(GameState& state, Player& p, float dt) {
     Vec3 wp = (!bot.path.empty()) ? bot.path[std::min(bot.pathIdx, bot.path.size() - 1)] : goal;
     Vec3 aimTarget = {wp.x, wp.y + 1.45f, wp.z};
     bool planted = state.bomb.state == BombState::Planted;
-    // (the classic rounds' hold spots are de_dustyard's; Versus bots get theirs from their orders)
-    bool ctHolding = !strikeMode && !versusMode && p.team == Team::CT && !planted && distXZ(goal, p.pos) < 2.0f;
+    bool ctHolding = !strikeMode && !versusMode && p.team == Team::CT && !planted && distXZ(goal, p.pos) < 2.2f;
     bool tGuarding = !strikeMode && !versusMode && p.team == Team::T && planted && distXZ(state.bomb.pos, p.pos) < 6.0f;
     if (!visible && order.stationAim) aimTarget = order.stationPoint;
     else if (!visible && order.look) aimTarget = order.lookPoint;
     if (!visible && (ctHolding || tGuarding)) {
-        // Holding an angle: watch the entrances instead of the floor under our feet.
-        static const Vec3 kCtWatchA[2] = {{61.5f, 0.0f, 57.0f}, {45.0f, 1.0f, 60.0f}};
-        static const Vec3 kCtWatchB[2] = {{10.5f, 0.0f, 50.0f}, {25.0f, 0.0f, 58.5f}};
-        static const Vec3 kTWatchA[2] = {{44.0f, 0.5f, 76.0f}, {45.0f, 1.0f, 62.0f}};
-        static const Vec3 kTWatchB[2] = {{25.0f, 0.0f, 58.5f}, {25.0f, 1.0f, 68.0f}};
-        static const Vec3 kWatchMid{34.5f, 0.0f, 51.0f};
-        int pick = tGuarding ? (p.id + static_cast<int>(state.roundElapsed / 6.0f)) % 2 : p.id % 2;
-        Vec3 w;
+        // Holding an angle: watch learned map approaches/sightlines instead of hardcoded spots.
+        Vec3 w{map.width * 0.5f, p.pos.y, map.depth * 0.5f};
         if (tGuarding) {
-            w = state.bomb.siteLabel == 'A' ? kTWatchA[pick] : kTWatchB[pick];
+            const int sIdx = state.bomb.siteLabel == 'B' ? 1 : 0;
+            if (!map.intel.holdSite[sIdx].empty()) {
+                int pick = (p.id + static_cast<int>(state.roundElapsed / 6.0f)) % static_cast<int>(map.intel.holdSite[sIdx].size());
+                w = map.intel.holdSite[sIdx][pick].watch;
+            } else if (!map.spawnsCT.empty()) {
+                w = {map.spawnsCT[0].x, map.spawnsCT[0].y, map.spawnsCT[0].z};
+            }
         } else {
-            w = bot.role == 1 ? kWatchMid : (bot.assignedSite % 2 == 0 ? kCtWatchA[pick] : kCtWatchB[pick]);
+            const int sIdx = bot.assignedSite % 2;
+            if (bot.role == 1 && !map.intel.chokes.empty()) {
+                w = map.intel.chokes[p.id % map.intel.chokes.size()].watch;
+            } else if (!map.intel.holdSite[sIdx].empty()) {
+                w = map.intel.holdSite[sIdx][p.id % map.intel.holdSite[sIdx].size()].watch;
+            } else if (!map.spawnsT.empty()) {
+                w = {map.spawnsT[0].x, map.spawnsT[0].y, map.spawnsT[0].z};
+            }
         }
         aimTarget = {w.x, w.y + 1.4f, w.z};
     }
     if (visible && target && !wantPlant && !(wantDefuse && state.bomb.fuse >= 11.0f)) {
         aimTarget = playerChestPos(*target);
+        aimTarget.y += kSkHead[botSk];
         if (p.activeWeapon() == WeaponId::Sg553 || p.activeWeapon() == WeaponId::Scar20) {
-            aimTarget.y += 0.18f; // Aim higher toward head
+            aimTarget.y += 0.14f; // Aim higher toward head
         }
-        float wob = 0.06f + 0.004f * bot.targetDist;
-        aimTarget += bot.aimOffset + Vec3{std::sin(state.time * 2.3f + p.id) * wob,
+        float wob = (0.06f + 0.004f * bot.targetDist) * kSkWobble[botSk];
+        aimTarget += bot.aimOffset * kSkWobble[botSk] + Vec3{std::sin(state.time * 2.3f + p.id) * wob,
                                           std::sin(state.time * 3.1f + p.id * 2.0f) * wob * 0.7f,
                                           std::cos(state.time * 2.7f + p.id) * wob};
     }
@@ -3151,7 +3639,7 @@ static PlayerInput computeBotInput(GameState& state, Player& p, float dt) {
     float adHoriz = std::hypot(ad.x, ad.z);
     float desiredYaw = std::atan2(ad.x, ad.z) - p.aimPunchYaw * 0.8f;
     float desiredPitch = clampf(std::atan2(ad.y, std::max(0.2f, adHoriz)) - p.aimPunchPitch * 0.8f, -1.1f, 1.1f);
-    float turn = (visible ? 5.2f : 3.4f) * dt;
+    float turn = (visible ? 5.2f * kSkTurn[botSk] : 3.4f * (0.85f + 0.15f * botSk)) * dt;
     inp.yaw = approachAngle(p.yaw, desiredYaw, turn);
     inp.pitch = approachAngle(p.pitch, desiredPitch, turn);
 
@@ -3170,10 +3658,12 @@ static PlayerInput computeBotInput(GameState& state, Player& p, float dt) {
             inp.strafe = (dx * std::cos(inp.yaw) - dz * std::sin(inp.yaw)) / dl;
         }
     } else if (visible && bot.targetDist < 45.0f) {
-        // Counter-strafe / stop to shoot accurately
-        if (p.speed > 1.2f) {
-            inp.forward = 0.0f;
-            inp.strafe = 0.0f;
+        // Active counter-strafe: brake opposite to planar velocity to zero speed crisply before opening fire.
+        if (p.speed > 0.9f) {
+            const float inv = 1.0f / std::max(0.1f, p.speed);
+            const float bx = -p.vel.x * inv, bz = -p.vel.z * inv;
+            inp.forward = clampf(bx * std::sin(inp.yaw) + bz * std::cos(inp.yaw), -1.0f, 1.0f);
+            inp.strafe = clampf(bx * std::cos(inp.yaw) - bz * std::sin(inp.yaw), -1.0f, 1.0f);
         } else if (getWeaponSpec(p.activeWeapon()).hasScope) {
             inp.crouch = true;
             if (p.scopeLevel == 0) inp.altFire = true;
@@ -3191,12 +3681,34 @@ static PlayerInput computeBotInput(GameState& state, Player& p, float dt) {
         }
     }
 
-    if (inp.forward > 0.0f && p.speed < 0.3f) bot.stuckTimer += dt;
-    else bot.stuckTimer = 0.0f;
-    if (bot.stuckTimer > 0.55f) {
-        inp.jump = true;
-        bot.path.clear();
-        bot.stuckTimer = 0.0f;
+    // Self-learning stuck detection: detect snags on any imported map geometry, record them to MapIntel so A*
+    // routes around them on future paths, and strafe+jump free.
+    const bool wantsMove = (inp.forward > 0.25f || std::fabs(inp.strafe) > 0.25f) && !plantingNow && !defusingNow && !order.hold;
+    if (wantsMove) {
+        if ((bot.stuckAnchor.x == 0.0f && bot.stuckAnchor.z == 0.0f) || distXZ(p.pos, bot.stuckAnchor) > 0.55f) {
+            bot.stuckAnchor = p.pos;
+            bot.stuckTimer = 0.0f;
+        } else {
+            bot.stuckTimer += dt;
+            if (bot.stuckTimer > 0.55f && p.speed < 0.45f) inp.jump = true;
+            if (bot.stuckTimer > 1.15f) {
+                recordMapStuck(p.pos, 1.0f);
+                bot.evadeTimer = 0.65f;
+                bot.evadeDir = (bot.evadeDir >= 0.0f) ? -1.0f : 1.0f;
+                bot.path.clear();
+                bot.stuckTimer = 0.0f;
+                bot.stuckAnchor = p.pos;
+            }
+        }
+    } else {
+        bot.stuckTimer = std::max(0.0f, bot.stuckTimer - dt * 2.0f);
+    }
+    if (bot.evadeTimer > 0.0f) {
+        bot.evadeTimer = std::max(0.0f, bot.evadeTimer - dt);
+        inp.strafe = bot.evadeDir;
+        inp.forward = 0.35f;
+        inp.crouch = false;
+        if (bot.evadeTimer > 0.45f) inp.jump = true;
     }
 
     // Hazard avoidance: steer clear of burning Molotov fire zones and imminent HE grenades.
@@ -3231,6 +3743,19 @@ static PlayerInput computeBotInput(GameState& state, Player& p, float dt) {
             inp.strafe = evade.x * std::cos(inp.yaw) - evade.z * std::sin(inp.yaw);
             inp.crouch = false;
             inp.sprint = inp.forward > 0.5f;
+        }
+        // Anti-flash reflex: briefly turn away from an imminent flashbang directly in front of the bot.
+        for (const ActiveGrenade& g : state.grenades) {
+            if (g.type != WeaponId::Flashbang || g.fuse > 0.45f) continue;
+            Vec3 toF = g.pos - eye;
+            float d = length(toF);
+            if (d < 0.5f || d > 16.0f) continue;
+            Vec3 look = anglesToDir(p.yaw, p.pitch);
+            if (dot(look, toF / d) > 0.45f && !wallBetween(map, eye, g.pos)) {
+                float awayYaw = wrapAngle(std::atan2(toF.x, toF.z) + kPi * 0.72f);
+                inp.yaw = approachAngle(p.yaw, awayYaw, 10.5f * dt);
+                break;
+            }
         }
     }
 
@@ -3316,7 +3841,8 @@ static PlayerInput computeBotInput(GameState& state, Player& p, float dt) {
 
     float aimErr = std::fabs(wrapAngle(desiredYaw - inp.yaw));
     bool readyGun = visible && p.activeWeapon() != WeaponId::Knife && !isGrenadeWeapon(p.activeWeapon()) &&
-                    bot.seeTime > bot.reaction && aimErr < (getWeaponSpec(p.activeWeapon()).hasScope ? 0.04f : 0.10f) &&
+                    bot.seeTime > bot.reaction * kSkReact[botSk] &&
+                    aimErr < (getWeaponSpec(p.activeWeapon()).hasScope ? 0.04f : kSkAimErr[botSk]) &&
                     p.speed < 1.5f;
     bool readyKnife = visible && p.activeWeapon() == WeaponId::Knife && bot.targetDist < 2.0f && aimErr < 0.6f;
     if (!visible && order.stationAim && !order.throwHe && p.activeWeapon() != WeaponId::Knife &&
@@ -3331,7 +3857,8 @@ static PlayerInput computeBotInput(GameState& state, Player& p, float dt) {
             bot.burstLeft -= 1;
             if (bot.burstLeft <= 0) {
                 bot.burstLeft = state.rng.nextInt(3, 6);
-                bot.burstWait = (0.24f + state.rng.nextFloat() * 0.22f) * (state.mode == GameMode::Versus ? VersusBot::kBurstGap : 1.0f);
+                bot.burstWait = (0.24f + state.rng.nextFloat() * 0.22f) * kSkBurst[botSk] *
+                                (state.mode == GameMode::Versus ? VersusBot::kBurstGap : 1.0f);
             }
         }
     }
@@ -3422,6 +3949,7 @@ static void ageCommon(GameState& state, float dt) {
     for (auto& p : state.players) {
         p.spottedTimer = std::max(0.0f, p.spottedTimer - dt);
         p.tagTimer = std::max(0.0f, p.tagTimer - dt);
+        if (p.tagTimer <= 0.0f) p.tagStrength = 0.0f;
         p.blindTimer = std::max(0.0f, p.blindTimer - dt);
         p.inspectTimer = std::max(0.0f, p.inspectTimer - dt);
         p.suppression = std::max(0.0f, p.suppression - dt * 0.72f);
@@ -3429,6 +3957,15 @@ static void ageCommon(GameState& state, float dt) {
         if (p.multiKillTimer > 0.0f) {
             p.multiKillTimer = std::max(0.0f, p.multiKillTimer - dt);
             if (p.multiKillTimer <= 0.0f) p.multiKillCount = 0;
+        }
+        if (p.fireInaccuracy > 0.0f) {
+            const float recTau = std::max(0.08f, getWeaponRecoveryTime(p.activeWeapon(), p.crouch || p.isProne));
+            p.fireInaccuracy *= std::exp(-dt / recTau);
+            if (p.fireInaccuracy < 1e-5f) p.fireInaccuracy = 0.0f;
+        }
+        if (p.landInaccuracy > 0.0f) {
+            p.landInaccuracy *= std::exp(-dt * 9.5f);
+            if (p.landInaccuracy < 1e-5f) p.landInaccuracy = 0.0f;
         }
         if (p.recoilResetTimer > 0.0f) {
             p.recoilResetTimer -= dt;
@@ -3791,6 +4328,9 @@ void tickMatch(GameState& state, float dt, const PlayerInput& humanInput, const 
             p.fireLatch = true;
             p.shootCooldown = spec.cycleTime;
             if (mag) *mag -= 1;
+            if (state.practice.enabled && state.practice.infiniteAmmo && p.human && res && *res < spec.reserveMax) {
+                *res = spec.reserveMax;
+            }
             fireGun(state, p);
         }
     }
@@ -4294,7 +4834,16 @@ static void respawnAt(GameState& state, Player& p, Vec3 pos, float yaw) {
     p.airDucked = false;
     p.walking = false;
     p.sprinting = false;
+    p.tacSprint = false;
+    p.tacStamina = 1.0f;
+    p.sprintTapWindow = 0.0f;
+    p.prevSprintInp = false;
     p.sprintRecover = 0.0f;
+    p.sliding = false;
+    p.slideTimer = 0.0f;
+    p.slideCooldown = 0.0f;
+    p.slideDir = {};
+    p.moveState = CombatMovementState::Idle;
     p.scopeLevel = 0;
     p.reScopeLevel = 0;
     p.reloadLeft = 0.0f;
@@ -4305,6 +4854,7 @@ static void respawnAt(GameState& state, Player& p, Vec3 pos, float yaw) {
     p.aimPunchPitch = p.aimPunchYaw = 0.0f;
     p.tagTimer = p.spottedTimer = p.blindTimer = 0.0f;
     p.lean = p.prevLean = 0.0f;
+    p.cornerSlice = p.prevCornerSlice = 0.0f;
     p.mantling = false;
     p.mantleT = 0.0f;
     p.suppression = 0.0f;
@@ -4943,6 +5493,7 @@ static bool versusMatchDecided(GameState& state) {
         else state.matchDraw = true;
     }
     state.phase = Phase::MatchOver;
+    if (getGameMap().intel.samplesLearned > 0) saveActiveMapIntel(true);
     char buf[96];
     if (state.matchDraw) std::snprintf(buf, sizeof(buf), "Draw (%d - %d)", state.scoreT, state.scoreCT);
     else {
@@ -5147,11 +5698,12 @@ static void versusHoldPost(const GameState& state, const Player& p, Vec3 post, V
     o.lookPoint = p.pos + anglesToDir(scan, 0.0f) * 6.0f + Vec3{0.0f, 1.45f, 0.0f};
 }
 
-// Head for the nearest enemy, looking again every few seconds.
+// Head for the nearest enemy or contest learned map chokes/flanks/hotspots so bots work all lanes of any map.
 static void versusHunt(GameState& state, Player& p, StrikeOrder& o, float dt) {
+    const GameMap& map = getGameMap();
     BotBrain& bot = p.bot;
     bot.patrolWait -= dt;
-    if (!bot.hasPatrol || bot.patrolWait <= 0.0f || distXZ(p.pos, bot.patrolGoal) < 2.0f) {
+    if (!bot.hasPatrol || bot.patrolWait <= 0.0f || distXZ(p.pos, bot.patrolGoal) < 2.2f) {
         const Player* nearest = nullptr;
         float best = 1e9f;
         for (const Player& e : state.players) {
@@ -5162,7 +5714,25 @@ static void versusHunt(GameState& state, Player& p, StrikeOrder& o, float dt) {
                 nearest = &e;
             }
         }
-        if (nearest) {
+        bool pickedIntel = false;
+        if (best > 20.0f && state.rng.nextFloat() < 0.55f) {
+            // Contest learned choke points, flanks, or high-traffic engagement hotspots.
+            const int roll = (bot.role + static_cast<int>(state.time * 0.25f)) % 3;
+            if (roll == 0 && !map.intel.hotspots.empty()) {
+                bot.patrolGoal = map.intel.hotspots[state.rng.nextInt(0, static_cast<int>(map.intel.hotspots.size()) - 1)];
+                pickedIntel = true;
+            } else if (roll == 1 && !map.intel.chokes.empty()) {
+                bot.patrolGoal = map.intel.chokes[state.rng.nextInt(0, static_cast<int>(map.intel.chokes.size()) - 1)].pos;
+                pickedIntel = true;
+            } else if (!map.intel.flankWaypoints.empty()) {
+                bot.patrolGoal = map.intel.flankWaypoints[state.rng.nextInt(0, static_cast<int>(map.intel.flankWaypoints.size()) - 1)];
+                pickedIntel = true;
+            }
+        }
+        if (pickedIntel) {
+            bot.hasPatrol = true;
+            bot.patrolWait = 4.5f + state.rng.nextFloat() * 3.5f;
+        } else if (nearest) {
             bot.patrolGoal = nearest->pos;
             bot.hasPatrol = true;
             bot.patrolWait = 3.5f + state.rng.nextFloat() * 3.0f;
@@ -5311,8 +5881,21 @@ static StrikeOrder versusBotOrder(GameState& state, Player& p, bool visible, con
             return o;
         }
         if (fight()) return o;
-        if (B.state == BombState::Planted) versusHoldPost(state, p, versusPostNear(map, B.pos, bot.role, 6.0f), V.spawns[1].empty() ? B.pos : Vec3{V.spawns[1][0].x, 0.0f, V.spawns[1][0].z}, o);
-        else o.goal = versusPostNear(map, centre, bot.role, site.radius);
+        if (B.state == BombState::Planted) {
+            const int ps = B.siteLabel == 'B' ? 1 : 0;
+            if (!map.intel.holdSite[ps].empty()) {
+                const TacticalSpot& sp = map.intel.holdSite[ps][bot.role % map.intel.holdSite[ps].size()];
+                versusHoldPost(state, p, sp.pos, sp.watch, o);
+            } else {
+                versusHoldPost(state, p, versusPostNear(map, B.pos, bot.role, 6.0f),
+                               V.spawns[1].empty() ? B.pos : Vec3{V.spawns[1][0].x, 0.0f, V.spawns[1][0].z}, o);
+            }
+        } else if (bot.role % 3 == 1 && state.roundElapsed < 14.0f && !map.intel.chokes.empty()) {
+            // Flank / mid-pressure bot contests learned choke before executing onto site.
+            o.goal = map.intel.chokes[bot.role % map.intel.chokes.size()].pos;
+        } else {
+            o.goal = versusPostNear(map, centre, bot.role, site.radius);
+        }
         return o;
     }
     if (B.state == BombState::Planted) {
@@ -5341,13 +5924,29 @@ static StrikeOrder versusBotOrder(GameState& state, Player& p, bool visible, con
         o.defuse = safe;
         return o;
     }
+    bool enemySpottedAtSite = false;
     for (const Player& e : state.players) { // rotate to a site the enemy has been seen at
         if (!e.alive || e.team == p.team || e.spottedTimer <= 0.0f) continue;
-        for (int s = 0; s < 2; ++s)
-            if (distXZ(e.pos, Vec3{map.sites[s].x, 0.0f, map.sites[s].z}) < 17.0f) bot.assignedSite = s;
+        for (int s = 0; s < 2; ++s) {
+            if (distXZ(e.pos, Vec3{map.sites[s].x, 0.0f, map.sites[s].z}) < 17.0f) {
+                bot.assignedSite = s;
+                enemySpottedAtSite = true;
+            }
+        }
     }
     if (fight()) return o;
-    const BombSite& site = map.sites[bot.assignedSite % 2];
+    const int sIdx = bot.assignedSite % 2;
+    if (!enemySpottedAtSite && bot.role % 3 == 1 && !map.intel.chokes.empty()) {
+        const TacticalSpot& ch = map.intel.chokes[bot.role % map.intel.chokes.size()];
+        versusHoldPost(state, p, ch.pos, ch.watch, o);
+        return o;
+    }
+    if (!map.intel.holdSite[sIdx].empty()) {
+        const TacticalSpot& sp = map.intel.holdSite[sIdx][bot.role % map.intel.holdSite[sIdx].size()];
+        versusHoldPost(state, p, sp.pos, sp.watch, o);
+        return o;
+    }
+    const BombSite& site = map.sites[sIdx];
     const Vec3 centre{site.x, site.y, site.z};
     versusHoldPost(state, p, versusPostNear(map, centre, bot.role, site.radius + 2.0f),
                    V.spawns[0].empty() ? centre : Vec3{V.spawns[0][0].x, 0.0f, V.spawns[0][0].z}, o);

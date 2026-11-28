@@ -42,6 +42,7 @@ struct PropModelDef {
     int tris = 0;
 };
 const std::vector<PropModelDef>& propModels();     // empty when the catalogue is missing
+void reloadPropModels();                           // reloads models\props\catalog.txt (after importing new 3D models)
 int propModelIndex(const std::string& key);        // -1 when unknown
 std::vector<std::string> propModelCategories();    // in catalogue order
 const PropModelDef* propModelOf(const MapProp& p); // the object a Model prop shows (null for other types)

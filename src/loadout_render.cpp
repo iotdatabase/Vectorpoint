@@ -16,14 +16,14 @@ namespace us {
 namespace {
 D2D1_COLOR_F rgba(float r, float g, float b, float a = 1.0f) { return D2D1::ColorF(r, g, b, a); }
 D2D1_COLOR_F srgb3(const float* c, float a = 1.0f) { return D2D1::ColorF(c[0], c[1], c[2], a); }
-const D2D1_COLOR_F kWhite = rgba(1, 1, 1);
-const D2D1_COLOR_F kDim = rgba(0.72f, 0.74f, 0.77f);
-const D2D1_COLOR_F kFaint = rgba(0.55f, 0.57f, 0.60f);
-const D2D1_COLOR_F kAccent = rgba(0.95f, 0.62f, 0.15f);
-const D2D1_COLOR_F kPanelBg = rgba(0.03f, 0.04f, 0.05f, 0.82f);
-const D2D1_COLOR_F kCard = rgba(0.15f, 0.17f, 0.20f, 0.95f);
-const D2D1_COLOR_F kCardHover = rgba(0.24f, 0.27f, 0.31f, 1.0f);
-const D2D1_COLOR_F kCardSel = rgba(0.85f, 0.52f, 0.12f, 0.92f);
+const D2D1_COLOR_F kWhite = rgba(0.90f, 0.91f, 0.92f);
+const D2D1_COLOR_F kDim = rgba(0.66f, 0.68f, 0.70f);
+const D2D1_COLOR_F kFaint = rgba(0.48f, 0.50f, 0.52f);
+const D2D1_COLOR_F kAccent = rgba(0.88f, 0.56f, 0.16f);
+const D2D1_COLOR_F kPanelBg = rgba(0.015f, 0.017f, 0.019f, 0.90f);
+const D2D1_COLOR_F kCard = rgba(0.075f, 0.082f, 0.090f, 0.94f);
+const D2D1_COLOR_F kCardHover = rgba(0.13f, 0.14f, 0.16f, 0.98f);
+const D2D1_COLOR_F kCardSel = rgba(0.76f, 0.46f, 0.12f, 0.90f);
 
 struct LoadoutLayout {
     float lx, ly, lw, lh; // left: what you carry
@@ -80,27 +80,30 @@ void Renderer::renderWeaponStudio(WeaponId w, int skin, float yaw, float freeCen
     Vec3 savedAmb[6];
     for (int i = 0; i < 6; ++i) savedAmb[i] = ambCube_[i];
     sunDir_ = normalize(Vec3{-0.45f, 0.75f, -0.55f});
-    const Vec3 amb[6] = {{0.34f, 0.35f, 0.38f}, {0.30f, 0.31f, 0.34f}, {0.50f, 0.51f, 0.54f},
-                         {0.14f, 0.14f, 0.15f}, {0.30f, 0.32f, 0.38f}, {0.38f, 0.38f, 0.40f}};
+    const Vec3 amb[6] = {{0.22f, 0.20f, 0.18f}, {0.18f, 0.19f, 0.22f}, {0.30f, 0.31f, 0.33f},
+                         {0.08f, 0.08f, 0.09f}, {0.20f, 0.21f, 0.24f}, {0.24f, 0.24f, 0.26f}};
     for (int i = 0; i < 6; ++i) ambCube_[i] = amb[i];
     useShadowMap_ = false;
     aoUse_ = false;
 
-    float clear[4] = {0.045f, 0.050f, 0.060f, 1.0f};
+    float clear[4] = {0.016f, 0.018f, 0.020f, 1.0f};
     ctx_->ClearRenderTargetView(rtv, clear);
     ctx_->ClearDepthStencilView(dsv_, D3D11_CLEAR_DEPTH, 1.0f, 0);
     ctx_->OMSetRenderTargets(1, &rtv, dsv_);
     ctx_->RSSetViewports(1, &vp);
 
+    // Blurred war-torn tactical map backdrop behind the weapon turntable.
+    drawMenuBackdrop(fov, 0.62f);
+
     // Upright, turning slowly, tipped a little toward the camera so the top shows.
     const Mat4 world = Mat4::translation(-centre.x, -centre.y, -centre.z) * Mat4::rotationY(yaw) * Mat4::rotationX(-0.10f) *
                        Mat4::translation(stage.x, stage.y, stage.z);
-    drawWeaponModel(w, world, 1.0f, true, {}, team, skin);
+    drawWeaponModel(w, world, 0.42f, true, {}, team, skin);
     flushAlpha();
 
     sunDir_ = savedSun;
     for (int i = 0; i < 6; ++i) ambCube_[i] = savedAmb[i];
-    fixedExposure_ = 1.0f;
+    fixedExposure_ = 0.76f;
     postProcess(fp.dt);
     fixedExposure_ = 0.0f;
 }

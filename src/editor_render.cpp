@@ -190,23 +190,47 @@ void Renderer::renderEditorScene(const FrameParams& fp) {
         for (const Brush& b : L.brushes)
             if (b.inModel) edgeBox(b.mn, b.mx, {0.30f, 0.85f, 1.0f}, 0.012f);
 
-    // Hover and selection outlines.
+    // Hover and selection outlines + interactive corner/elevation gizmo handles.
     Vec3 mn, mx;
     if (ed.hover().valid() && !(ed.hover() == ed.selection()) && ed.selectionBounds(ed.hover(), mn, mx))
         edgeBox(mn, mx, {0.95f, 0.95f, 0.95f}, 0.03f);
-    if (ed.selectionBounds(ed.selection(), mn, mx)) {
+    if (ed.activeBounds(mn, mx)) {
         edgeBox(mn, mx, {1.0f, 0.85f, 0.1f}, 0.06f);
         if (ed.selection().kind == EdSelKind::Brush) {
             const Brush& b = L.brushes[ed.selection().index];
             if (b.type != BrushType::Box) { // arrow showing which way it climbs
-                Vec3 c = (b.mn + b.mx) * 0.5f;
+                Vec3 c = (mn + mx) * 0.5f;
                 Vec3 d = b.dir == RiseDir::PosZ ? Vec3{0, 0, 1} : b.dir == RiseDir::NegZ ? Vec3{0, 0, -1} : b.dir == RiseDir::PosX ? Vec3{1, 0, 0} : Vec3{-1, 0, 0};
-                float len = std::fabs(d.x) > 0 ? b.mx.x - b.mn.x : b.mx.z - b.mn.z;
-                Vec3 p = c + Vec3{0, (b.mx.y - b.mn.y) * 0.5f + 0.4f, 0};
+                float len = std::fabs(d.x) > 0 ? mx.x - mn.x : mx.z - mn.z;
+                Vec3 p = c + Vec3{0, (mx.y - mn.y) * 0.5f + 0.4f, 0};
                 Vec3 sz = std::fabs(d.x) > 0 ? Vec3{len * 0.8f, 0.08f, 0.08f} : Vec3{0.08f, 0.08f, len * 0.8f};
                 drawMesh(cube_, Mat4::scale(sz.x, sz.y, sz.z) * Mat4::translation(p.x, p.y, p.z), {1.0f, 0.85f, 0.1f}, 1.0f, true);
                 Vec3 tip = p + d * (len * 0.42f);
                 drawMesh(sphere_, Mat4::scale(0.18f, 0.18f, 0.18f) * Mat4::translation(tip.x, tip.y, tip.z), {1.0f, 0.85f, 0.1f}, 1.0f, true);
+            }
+        }
+        std::vector<std::pair<EdHandle, Vec3>> handles;
+        if (ed.selectionHandles(handles)) {
+            for (const auto& [h, hp] : handles) {
+                const bool active = h == ed.activeHandle();
+                const bool hovered = h == ed.hoverHandle();
+                const float dist = std::max(1.0f, length(hp - camPos_));
+                const float baseSz = clampf(dist * 0.022f, 0.10f, 0.45f);
+                const float s = baseSz * (active ? 1.40f : hovered ? 1.25f : 1.0f);
+                if (h == EdHandle::ElevateY) {
+                    const float stemH = std::max(0.05f, hp.y - mx.y);
+                    const Vec3 stemCol = active ? Vec3{0.8f, 1.0f, 1.0f} : hovered ? Vec3{0.35f, 1.0f, 1.0f} : Vec3{0.22f, 0.92f, 0.62f};
+                    drawMesh(cube_, Mat4::scale(baseSz * 0.28f, stemH, baseSz * 0.28f) * Mat4::translation(hp.x, mx.y + stemH * 0.5f, hp.z),
+                             stemCol, 1.0f, true);
+                    drawMesh(sphere_, Mat4::scale(s * 0.72f, s * 0.72f, s * 0.72f) * Mat4::translation(hp.x, hp.y, hp.z), stemCol, 1.0f, true);
+                } else {
+                    const int bits = static_cast<int>(h) - static_cast<int>(EdHandle::Corner000);
+                    const bool top = (bits & 2) != 0;
+                    const Vec3 c = active ? Vec3{0.85f, 1.0f, 1.0f}
+                                          : hovered ? Vec3{0.30f, 0.95f, 1.0f}
+                                                    : top ? Vec3{1.0f, 0.62f, 0.12f} : Vec3{1.0f, 0.92f, 0.22f};
+                    drawMesh(cube_, Mat4::scale(s, s, s) * Mat4::translation(hp.x, hp.y, hp.z), c, 1.0f, true);
+                }
             }
         }
     }
@@ -257,7 +281,11 @@ void Renderer::renderEditorScene(const FrameParams& fp) {
     Vec3 pp;
     if (ed.previewPoint(pk, pp)) {
         if (pk == EdSelKind::Site) {
-            BombSite s{ed.tool() == EdTool::SiteB ? 'B' : 'A', pp.x, pp.y, pp.z, 4.5f};
+            const float sr = ed.previewSiteRadius() > 0.0f
+                                 ? ed.previewSiteRadius()
+                                 : (ed.selection().kind == EdSelKind::Site ? L.sites[ed.selection().index].radius : 4.5f);
+            const char lbl = ed.selection().kind == EdSelKind::Site ? (ed.selection().index == 0 ? 'A' : 'B') : (ed.tool() == EdTool::SiteB ? 'B' : 'A');
+            BombSite s{lbl, pp.x, pp.y, pp.z, sr};
             siteMarker(s, 0.18f);
         } else if (pk == EdSelKind::Sound) {
             queueAlpha(Mat4::scale(0.4f, 0.4f, 0.4f) * Mat4::translation(pp.x, pp.y, pp.z), {0.35f, 0.9f, 0.4f}, 0.6f, true, false, pp);
@@ -268,16 +296,16 @@ void Renderer::renderEditorScene(const FrameParams& fp) {
             spawnMarker(s, pk == EdSelKind::SpawnT ? tCol : ctCol, 0.45f);
         }
     }
-    // Ghost of the prop the Prop tool would place, or of a prop being dragged.
+    // Ghost of the prop the Prop tool would place, or of a prop being dragged / resized / elevated.
     MapProp gp;
     if (ed.previewProp(gp)) {
         MapBox c = propCollider(gp);
         Vec3 cc{(c.minX + c.maxX) * 0.5f, (c.minY + c.maxY) * 0.5f, (c.minZ + c.maxZ) * 0.5f};
         Vec3 tint = propSwatch(gp) * 1.15f;
         if (gp.type == PropType::Model) {
-            drawPropModelAt(gp.variant, Mat4::rotationY(gp.yaw) * Mat4::translation(gp.x, gp.y, gp.z), {gp.x, gp.y, gp.z});
+            drawPropModelAt(gp.variant, Mat4::scale(gp.scaleX, gp.scaleY, gp.scaleZ) * Mat4::rotationY(gp.yaw) * Mat4::translation(gp.x, gp.y, gp.z), {gp.x, gp.y, gp.z});
         } else if (gp.type == PropType::Drum) {
-            float d = prop::kDrumRadius * 2.0f, h = c.maxY - c.minY;
+            float d = prop::kDrumRadius * 2.0f * std::max(gp.scaleX, gp.scaleZ), h = c.maxY - c.minY;
             queueAlphaMesh(cyl_, Mat4::scale(d, d, h) * Mat4::rotationX(kPi * 0.5f) * Mat4::translation(cc.x, cc.y, cc.z), tint, 0.55f, false, cc);
         } else {
             queueAlpha(Mat4::scale(c.maxX - c.minX, c.maxY - c.minY, c.maxZ - c.minZ) * Mat4::translation(cc.x, cc.y, cc.z), tint, 0.5f, false, false, cc);
@@ -328,6 +356,31 @@ void Renderer::drawEditorUi(const FrameParams& fp) {
         std::snprintf(buf, sizeof(buf), "L%zu", i + 1);
         textS(buf, sx - sc(30), sy - sc(12), sc(60), sc(24), tfSmall_, col(1.0f, 0.95f, 0.7f), DWRITE_TEXT_ALIGNMENT_CENTER);
     }
+    // Live tooltip / dimension badge when hovering or dragging a Select-tool resize or elevation handle.
+    const EdHandle shownH = ed.activeHandle() != EdHandle::None ? ed.activeHandle() : ed.hoverHandle();
+    if (shownH != EdHandle::None) {
+        Vec3 bmn, bmx;
+        if (ed.activeBounds(bmn, bmx)) {
+            if (ed.activeHandle() != EdHandle::None) {
+                if (shownH == EdHandle::ElevateY)
+                    std::snprintf(buf, sizeof(buf), "Y: %.2f m  (top %.2f m)", bmn.y, bmx.y);
+                else if (ed.previewSiteRadius() > 0.0f)
+                    std::snprintf(buf, sizeof(buf), "Radius: %.2f m", ed.previewSiteRadius());
+                else
+                    std::snprintf(buf, sizeof(buf), "%.2f x %.2f x %.2f m", bmx.x - bmn.x, bmx.y - bmn.y, bmx.z - bmn.z);
+            } else if (shownH == EdHandle::ElevateY) {
+                std::snprintf(buf, sizeof(buf), "Drag up/down to raise or lower");
+            } else {
+                const int bits = static_cast<int>(shownH) - static_cast<int>(EdHandle::Corner000);
+                std::snprintf(buf, sizeof(buf), (bits & 2) ? "Drag corner to enlarge & raise/lower" : "Drag corner to enlarge / resize");
+            }
+            const float bw = sc(250), bh = sc(28);
+            const float bx = clampf(float(mouse.x) + sc(16), sc(10), W - bw - sc(10));
+            const float by = clampf(float(mouse.y) - sc(34), sc(90), H - bh - sc(40));
+            fillRect(bx, by, bw, bh, col(0.05f, 0.08f, 0.11f, 0.90f));
+            text(buf, bx, by, bw, bh, tfSmall_, col(0.45f, 0.98f, 1.0f), DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+    }
 
     // ---- top bar
     float barH = sc(46);
@@ -337,12 +390,13 @@ void Renderer::drawEditorUi(const FrameParams& fp) {
     std::string title = ed.renaming() ? ed.renameText() + "_" : L.name + (ed.dirty() ? " *" : "");
     button(sc(200), sc(6), sc(300), barH - sc(12), title.c_str(), act(UiAction::EdRename), mouse, ed.renaming(), true, tfBody_);
     struct TopBtn { const char* label; UiAction::Type t; float w; bool primary; };
-    const TopBtn top[] = {{"NEW", UiAction::EdNew, 70, false},   {"OPEN", UiAction::EdOpen, 80, false},
-                          {"SAVE", UiAction::EdSave, 80, false}, {"UNDO", UiAction::EdUndo, 80, false},
-                          {"REDO", UiAction::EdRedo, 80, false}, {"VIEW", UiAction::EdModelView, 150, false},
-                          {"LIGHTING", UiAction::EdLighting, 186, false},
-                          {"TEST PLAY  (F5)", UiAction::EdTest, 170, true},
-                          {"EXIT", UiAction::EdExit, 80, false}};
+    const TopBtn top[] = {{"NEW", UiAction::EdNew, 64, false},   {"OPEN", UiAction::EdOpen, 72, false},
+                          {"IMPORT VPK", UiAction::ImportVpk, 114, false},
+                          {"SAVE", UiAction::EdSave, 72, false}, {"UNDO", UiAction::EdUndo, 72, false},
+                          {"REDO", UiAction::EdRedo, 72, false}, {"VIEW", UiAction::EdModelView, 142, false},
+                          {"LIGHTING", UiAction::EdLighting, 174, false},
+                          {"TEST PLAY  (F5)", UiAction::EdTest, 162, true},
+                          {"EXIT", UiAction::EdExit, 72, false}};
     float tx = W - sc(10);
     for (int i = static_cast<int>(sizeof(top) / sizeof(top[0])) - 1; i >= 0; --i) {
         if (top[i].t == UiAction::EdModelView && L.model.empty()) continue; // only levels drawn from a model have the choice
@@ -442,8 +496,13 @@ void Renderer::drawEditorUi(const FrameParams& fp) {
         text(materialLabel(mats[i]), bx + sc(22), by, colW - sc(23), sc(27), tfSmall_, kEdText);
     }
 
-    // ---- right: selection / level properties
-    float rw = sc(300), rx = W - rw - sc(10), ry = camBarY + camBarH + sc(8);
+    // ---- right: selection / level properties (widens automatically for the visual 3D Asset Library)
+    propThumbsLoadedThisFrame_ = 0;
+    const EdSel curSel = ed.selection();
+    const bool assetLibraryWide = (ed.tool() == EdTool::Prop && ed.propType() == PropType::Model) ||
+                                  (curSel.kind == EdSelKind::Prop && curSel.index < static_cast<int>(L.props.size()) &&
+                                   L.props[curSel.index].type == PropType::Model);
+    float rw = assetLibraryWide ? sc(440) : sc(300), rx = W - rw - sc(10), ry = camBarY + camBarH + sc(8);
     float rh = H - ry - sc(42);
     fillRect(rx, ry, rw, rh, kEdPanel);
     block(rx, ry, rw, rh);
@@ -476,48 +535,114 @@ void Renderer::drawEditorUi(const FrameParams& fp) {
                    cur == types[i], true, tfSmall_);
         y += sc(38);
     };
-    // The objects browser: category tabs, then a page of that category's objects (the chosen one highlighted).
+    // Visual 3D Asset Library: + Import 3D Model CTA, category tabs, selected-asset inspector, and 3-column preview grid.
     auto objectBrowser = [&](int chosen, float bottom) {
         const auto& cat = propModels();
         const std::vector<std::string> cats = propModelCategories();
+        // Top header bar + primary Import 3D Model button
+        {
+            const float hdrH = sc(32);
+            text("ASSET LIBRARY", rx + sc(12), y, sc(180), hdrH, tfSmall_, kEdAccent);
+            const float impW = sc(168);
+            const float impX = rx + rw - sc(12) - impW;
+            const bool impHov = mouse.x >= impX && mouse.x <= impX + impW && mouse.y >= y && mouse.y <= y + hdrH;
+            fillRound(impX, y, impW, hdrH, sc(5), impHov ? col(0.98f, 0.66f, 0.18f, 0.96f) : col(0.88f, 0.54f, 0.14f, 0.88f));
+            text("+ IMPORT 3D MODEL", impX, y, impW, hdrH, tfSmall_, col(0.05f, 0.04f, 0.03f, 1.0f), DWRITE_TEXT_ALIGNMENT_CENTER);
+            clickTargets_.push_back({impX, y, impW, hdrH, act(UiAction::EdImportModel, 0)});
+            y += hdrH + sc(8);
+        }
         if (cat.empty()) {
-            line("No objects: models\\props\\catalog.txt is missing", kEdBad);
+            line("No assets yet — click + IMPORT 3D MODEL", kEdBad);
             return;
         }
+        // Selected asset summary card (name, dimensions, collision mode, triangle count)
         if (chosen >= 0 && chosen < static_cast<int>(cat.size())) {
             const PropModelDef& d = cat[chosen];
-            std::snprintf(buf, sizeof(buf), "%.1f x %.1f m, %.1f m high", d.hi.x - d.lo.x, d.hi.z - d.lo.z, d.hi.y - d.lo.y);
-            line(buf, kEdDim);
+            const float cardH = sc(44);
+            fillRound(rx + sc(12), y, rw - sc(24), cardH, sc(5), col(1.0f, 1.0f, 1.0f, 0.05f));
+            strokeRound(rx + sc(12.5f), y + 0.5f, rw - sc(25), cardH - 1.0f, sc(5), col(0.95f, 0.65f, 0.18f, 0.40f));
+            text(d.label, rx + sc(20), y + sc(4), rw - sc(120), sc(18), tfSmall_, kEdText);
+            const char* colTag = !d.solid ? "Walk-through" : (d.pole ? "Cylinder" : "Solid Box");
+            std::snprintf(buf, sizeof(buf), "%.1f x %.1f x %.1f m  \xC2\xB7  %s  \xC2\xB7  %d tris",
+                          d.hi.x - d.lo.x, d.hi.z - d.lo.z, d.hi.y - d.lo.y, colTag, d.tris);
+            text(buf, rx + sc(20), y + sc(22), rw - sc(40), sc(18), tfSmall_, kEdDim);
+            y += cardH + sc(8);
         }
-        const float tw = (rw - sc(36)) / 3.0f;
+        // Category filter pills (4 per row in the wider library)
+        const int catCols = 4;
+        const float tw = (rw - sc(24) - sc(5) * (catCols - 1)) / static_cast<float>(catCols);
         for (size_t i = 0; i < cats.size(); ++i) {
-            const float bx = rx + sc(12) + (i % 3) * (tw + sc(6));
-            button(bx, y, tw, sc(26), cats[i].c_str(), act(UiAction::EdObjCat, static_cast<int>(i)), mouse, ed.objectCategory() == static_cast<int>(i),
-                   true, tfSmall_);
-            if (i % 3 == 2 || i + 1 == cats.size()) y += sc(30);
+            const float bx = rx + sc(12) + (i % catCols) * (tw + sc(5));
+            button(bx, y, tw, sc(24), cats[i].c_str(), act(UiAction::EdObjCat, static_cast<int>(i)), mouse,
+                   ed.objectCategory() == static_cast<int>(i), true, tfSmall_);
+            if (static_cast<int>(i % catCols) == catCols - 1 || i + 1 == cats.size()) y += sc(28);
         }
-        y += sc(4);
+        y += sc(6);
         std::vector<int> items;
         const std::string want = cats[std::clamp(ed.objectCategory(), 0, static_cast<int>(cats.size()) - 1)];
         for (size_t i = 0; i < cat.size(); ++i)
             if (cat[i].category == want) items.push_back(static_cast<int>(i));
-        const int rowsFit = std::max(3, static_cast<int>((bottom - y - sc(40)) / sc(28)));
-        const int pages = std::max(1, (static_cast<int>(items.size()) + rowsFit - 1) / rowsFit);
+
+        // 3-column Visual 3D Preview Card Grid
+        const int gridCols = 3;
+        const float gridGap = sc(8);
+        const float cardW = (rw - sc(24) - gridGap * (gridCols - 1)) / static_cast<float>(gridCols);
+        const float thumbH = cardW * 0.78f;
+        const float cardH = thumbH + sc(34);
+        const float availH = std::max(cardH, bottom - y - sc(38));
+        const int gridRows = std::max(1, static_cast<int>(availH / (cardH + gridGap)));
+        const int perPage = gridCols * gridRows;
+        const int pages = std::max(1, (static_cast<int>(items.size()) + perPage - 1) / perPage);
         const int page = std::min(ed.objectPage(), pages - 1);
-        for (int r = 0; r < rowsFit; ++r) {
-            const int k = page * rowsFit + r;
+
+        for (int idx = 0; idx < perPage; ++idx) {
+            const int k = page * perPage + idx;
             if (k >= static_cast<int>(items.size())) break;
-            const PropModelDef& d = cat[items[k]];
-            button(rx + sc(12), y, rw - sc(24), sc(25), d.label.c_str(), act(UiAction::EdObjPick, items[k]), mouse, items[k] == chosen, true, tfSmall_);
-            y += sc(28);
+            const int catIdx = items[k];
+            const PropModelDef& d = cat[catIdx];
+            const int gc = idx % gridCols;
+            const int gr = idx / gridCols;
+            const float cx = rx + sc(12) + gc * (cardW + gridGap);
+            const float cy = y + gr * (cardH + gridGap);
+            const bool active = (catIdx == chosen);
+            const bool hov = mouse.x >= cx && mouse.x <= cx + cardW && mouse.y >= cy && mouse.y <= cy + cardH;
+
+            fillRound(cx, cy, cardW, cardH, sc(6),
+                      active ? col(0.18f, 0.14f, 0.08f, 0.96f) : (hov ? col(0.14f, 0.16f, 0.19f, 0.94f) : col(0.08f, 0.09f, 0.11f, 0.92f)));
+            // 3D studio thumbnail preview
+            const float tx = cx + sc(4), ty = cy + sc(4), tW = cardW - sc(8), tH = thumbH - sc(4);
+            fillRound(tx, ty, tW, tH, sc(4), col(0.06f, 0.07f, 0.09f, 1.0f));
+            if (ID2D1Bitmap* bmp = propThumb(d.key)) {
+                drawPicture(bmp, tx, ty, tW, tH, false);
+            } else {
+                text("3D", tx, ty, tW, tH, tfMed_, col(0.45f, 0.48f, 0.52f, 0.55f), DWRITE_TEXT_ALIGNMENT_CENTER);
+            }
+            // Height badge in top-right corner of preview
+            std::snprintf(buf, sizeof(buf), "%.1fm", d.hi.y - d.lo.y);
+            fillRound(tx + tW - sc(38), ty + sc(3), sc(35), sc(15), sc(3), col(0.02f, 0.02f, 0.03f, 0.72f));
+            text(buf, tx + tW - sc(38), ty + sc(3), sc(35), sc(15), tfSmall_, col(0.84f, 0.86f, 0.88f, 0.85f),
+                 DWRITE_TEXT_ALIGNMENT_CENTER);
+
+            // Card label (clipped cleanly to card bounds so long names never overlap adjacent cards)
+            d2dRt_->PushAxisAlignedClip(D2D1::RectF(cx + sc(3), cy + thumbH + sc(2), cx + cardW - sc(3), cy + cardH - sc(2)),
+                                        D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            text(d.label, cx + sc(5), cy + thumbH + sc(4), cardW - sc(10), sc(26), tfSmall_,
+                 active ? kEdAccent : (hov ? col(1, 1, 1, 1) : kEdText), DWRITE_TEXT_ALIGNMENT_CENTER);
+            d2dRt_->PopAxisAlignedClip();
+            strokeRound(cx + 0.5f, cy + 0.5f, cardW - 1.0f, cardH - 1.0f, sc(6),
+                        active ? kEdAccent : (hov ? col(1, 1, 1, 0.28f) : col(1, 1, 1, 0.09f)), active ? sc(1.6f) : 1.0f);
+            clickTargets_.push_back({cx, cy, cardW, cardH, act(UiAction::EdObjPick, catIdx)});
         }
+        y += gridRows * (cardH + gridGap) + sc(2);
+
+        // Footer pagination bar
+        std::snprintf(buf, sizeof(buf), "%s (%zu)  \xC2\xB7  Page %d / %d", want.c_str(), items.size(), page + 1, pages);
+        text(buf, rx + sc(12), y, rw - sc(110), sc(28), tfSmall_, kEdDim);
         if (pages > 1) {
-            std::snprintf(buf, sizeof(buf), "Page %d of %d", page + 1, pages);
-            text(buf, rx + sc(12), y, rw - sc(100), sc(30), tfSmall_, kEdDim);
-            button(rx + rw - sc(84), y, sc(34), sc(30), "<", act(UiAction::EdObjPage, -1), mouse, false, page > 0, tfBody_);
-            button(rx + rw - sc(46), y, sc(34), sc(30), ">", act(UiAction::EdObjPage, 1), mouse, false, page + 1 < pages, tfBody_);
-            y += sc(34);
+            button(rx + rw - sc(84), y, sc(34), sc(28), "<", act(UiAction::EdObjPage, -1), mouse, false, page > 0, tfBody_);
+            button(rx + rw - sc(46), y, sc(34), sc(28), ">", act(UiAction::EdObjPage, 1), mouse, false, page + 1 < pages, tfBody_);
         }
+        y += sc(32);
     };
     auto cycleRow = [&](const char* label, const std::string& value, EdProp p, const Vec3* swatch) {
         text(label, rx + sc(12), y, sc(90), sc(30), tfBody_, kEdDim);
@@ -558,13 +683,18 @@ void Renderer::drawEditorUi(const FrameParams& fp) {
         row("X", num(p.x), EdProp::PosX);
         row("Y (base)", num(p.y), EdProp::PosY);
         row("Z", num(p.z), EdProp::PosZ);
+        if (std::fabs(p.scaleX - p.scaleY) < 0.02f && std::fabs(p.scaleX - p.scaleZ) < 0.02f)
+            std::snprintf(buf, sizeof(buf), "%.2fx", p.scaleX);
+        else
+            std::snprintf(buf, sizeof(buf), "%.1f/%.1f/%.1f", p.scaleX, p.scaleY, p.scaleZ);
+        row("Scale", buf, EdProp::PropScale);
         if (md) {
             static const char* kFacing[4] = {"north (+Z)", "east (+X)", "south (-Z)", "west (-X)"};
             std::snprintf(buf, sizeof(buf), "Faces %s  (R turns it)", kFacing[static_cast<int>(std::lround(p.yaw / (kPi * 0.5f))) & 3]);
             line(buf, kEdText);
             objectBrowser(p.variant, ry + rh - sc(60));
         } else if (p.type == PropType::Door) {
-            std::snprintf(buf, sizeof(buf), "%.2f m wide, %.2f m high", p.length, p.count / 100.0f);
+            std::snprintf(buf, sizeof(buf), "%.2f m wide, %.2f m high", p.length * p.scaleX, (p.count / 100.0f) * p.scaleY);
             line(buf, kEdDim);
             line("Opens by itself when someone comes near", kEdDim);
         } else {

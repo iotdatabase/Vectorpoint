@@ -50,6 +50,17 @@ struct NetConditions {
     float jitterMs = 0.0f;
 };
 
+struct NetStats {
+    int rttMs = 0;
+    float jitterMs = 0.0f;
+    float lossPct = 0.0f;
+    float interpDelayMs = 100.0f;
+    int tickRateHz = 64;
+    int snapRateHz = 32;
+    size_t pendingInputs = 0;
+    bool dedicated = false;
+};
+
 // Input <-> bytes (exposed for the tests). readNetInput clamps everything to what a real player could send.
 void writeNetInput(net::Writer& w, const PlayerInput& in);
 bool readNetInput(net::Reader& r, PlayerInput& out);
@@ -68,6 +79,8 @@ public:
     NetSession& operator=(const NetSession&) = delete;
 
     bool host(uint16_t port, const std::string& name, bool loopbackOnly, std::string* err);
+    // Headless / dedicated server mode: no local player slot, remote clients fill all human slots.
+    bool hostDedicated(uint16_t port, bool loopbackOnly, std::string* err);
     bool join(const std::string& address, const std::string& code, const std::string& name, bool loopbackOnly, std::string* err);
     void leave(); // tells the others and closes
 
@@ -79,6 +92,8 @@ public:
     uint16_t port() const;
     int localKey() const { return localKey_; }
     int pingMs() const { return pingMs_; }
+    bool isDedicated() const { return dedicated_; }
+    NetStats stats() const;
     uint64_t bytesSent() const { return bytesSent_; }
     void setConditions(const NetConditions& c) { conditions_ = c; }
 
@@ -135,6 +150,7 @@ private:
     std::string localName_;
     int localKey_ = 0;
     int pingMs_ = 0;
+    bool dedicated_ = false;
     double lastLobbySend_ = -100.0;
 
     // Host.
@@ -168,6 +184,14 @@ private:
     bool haveOwn_ = false;
     uint8_t lastSpawnSerial_ = 0;
     bool spawnSerialKnown_ = false;
+    // Adaptive interpolation, jitter/loss telemetry, and smooth reconciliation error correction.
+    double interpDelay_ = 0.095;
+    double lastSnapArrive_ = -1.0;
+    float jitterMs_ = 0.0f;
+    uint32_t snapsSeen_ = 0;
+    uint32_t snapsExpected_ = 0;
+    uint32_t firstSnapTick_ = 0;
+    Vec3 predOffset_{};
 };
 
 } // namespace us

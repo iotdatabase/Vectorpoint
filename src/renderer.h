@@ -77,6 +77,8 @@ struct UiSettings {
     int levelIndex = 0;       // selected entry of listLevels() for PLAY
     bool ssao = true;         // screen-space ambient occlusion and contact shadows
     bool centredGun = true;   // first person: guns held in the middle (aiming lifts them straight up), else to the right
+    bool cornerSlice = true;  // auto-lean / corner-slice guns when moving around corners
+    int enemyLabelMode = 1;   // 0 = Off, 1 = Aim Only (crosshair cone + delay), 2 = Always Visible
     bool gunReflections = true; // light reflections / specular shine on weapon models (false = matte / no reflections)
     int renderScale = 0;      // the 3D scene's resolution in percent of the window's (0 = auto, up to 150% SSAA)
     bool vsync = true;        // wait for the display's refresh (off: frames go out as soon as they are drawn)
@@ -101,21 +103,36 @@ struct UiSettings {
     std::string netName = "Player"; // multiplayer: the name others see
     std::string netAddress;         // ... and the last address joined
     KeyBinds binds;                 // customizable keyboard & mouse bindings (saved in settings.txt)
+    int botSkill = 1;               // 0 Recruit, 1 Veteran, 2 Elite, 3 Spec Ops
+    // Main Menu Design (Settings -> Menu Design) — completely independent of gameplay operator & loadout picks!
+    int menuHeroRear = 0;           // global operator index across Team A + Team B (default: first Team A operator)
+    int menuHeroFront = -1;         // global operator index across Team A + Team B (-1 resolves to first Team B operator)
+    WeaponId menuRearWeapon = WeaponId::M4A4;
+    WeaponId menuFrontWeapon = WeaponId::M4A1S;
+    int menuRearSkin = 0;           // 0 = Factory Default, else built-in skin or custom wrap index
+    int menuFrontSkin = 0;          // 0 = Factory Default, else built-in skin or custom wrap index
+    int menuRearPose = 0;           // 0 = Standing, 1 = Crouch, 2 = Aiming, 3 = Hidden
+    int menuFrontPose = 1;          // 0 = Standing, 1 = Crouch, 2 = Aiming, 3 = Hidden
+    int menuRearYaw = 0;            // -75..+75 deg rotation offset for rear menu character
+    int menuFrontYaw = 0;           // -75..+75 deg rotation offset for front menu character
+    std::string menuBgPath;         // empty = default textures\menu_bg.png
+    float menuBgBlur = 0.0f;        // 0..1 Gaussian blur strength on menu backdrop
+    float menuBgDarkness = 0.35f;   // 0..0.90 darkness dimming on menu backdrop
 };
 
 inline void applyGraphicsPreset(UiSettings& s, int preset) {
     s.graphicsPreset = preset;
     switch (preset) {
-    case 0: // Low
-        s.shadowQuality = 1;
+    case 0: // Low (Laptop / Integrated GPU)
+        s.shadowQuality = 0;
         s.msaa = 1;
         s.ssaoQuality = 0;
         s.ssao = false;
-        s.anisotropy = 4;
+        s.anisotropy = 1;
         s.bloomQuality = 0;
         s.sharpen = 0;
         s.effectsQuality = 0;
-        s.renderScale = 85;
+        s.renderScale = 70;
         break;
     case 1: // Medium
         s.shadowQuality = 1;
@@ -183,9 +200,26 @@ struct UiAction {
         ToggleFps,
         OpenSettings,
         CloseSettings,
-        SettingsTab,      // param: 0 Game & Audio, 1 Graphics, 2 Controls (Keybinds)
+        SettingsTab,      // param: 0 Game & Audio, 1 Graphics, 2 Controls, 3 Menu Design
         StartRebind,      // param: BindAction index to listen for next key/mouse press
         ResetKeybinds,    // restore all keybindings to defaults
+        CycleBotSkill,    // 0 Recruit / 1 Veteran / 2 Elite / 3 Spec Ops
+        TrainBotsOnMap,   // run headless bot training rounds on the currently selected map
+        MenuHeroRear,     // param: -1 prev, +1 next (cycles all operators, decoupled from playable operator)
+        MenuHeroFront,    // param: -1 prev, +1 next
+        MenuRearWeapon,   // param: -1 prev, +1 next
+        MenuFrontWeapon,  // param: -1 prev, +1 next
+        MenuRearSkin,     // param: -1 prev, +1 next
+        MenuFrontSkin,    // param: -1 prev, +1 next
+        MenuRearPose,     // param: 0..3 or -1/+1 cycle (Standing / Crouch / Aiming / Hidden)
+        MenuFrontPose,    // param: 0..3 or -1/+1 cycle
+        MenuRearYaw,      // param: -15 / +15 deg rotation
+        MenuFrontYaw,     // param: -15 / +15 deg rotation
+        MenuBgPick,       // choose custom main menu background image
+        MenuBgReset,      // restore default main menu background image
+        MenuBgBlur,       // param: -1 less blur, +1 more blur
+        MenuBgDark,       // param: -1 brighter, +1 darker
+        MenuDesignReset,  // reset all Menu Design settings to default
         CyclePreset,      // Low / Medium / High / Ultra
         CycleShadows,     // Off / Med 1K / High 2K / Ultra 4K
         CycleMsaa,        // Off / 2x / 4x / 8x
@@ -203,11 +237,15 @@ struct UiAction {
         BuyGear,
         CloseBuy,
         // Main menu
+        ToggleMatchSetup,
+        ImportVpk,
         LevelPrev,
         LevelNext,
         OpenEditor,
         OpenLoadout,       // the loadout window
         ToggleGunPosition, // first person: centred hold / right hand
+        ToggleCornerSlice, // auto-lean / corner-slice guns around corners
+        CycleEnemyLabels,  // 0 Off / 1 Aim Only / 2 Always Visible
         ToggleGunReflections, // weapon models: light reflections / specular shine on or off
         // Level editor
         EdPanel, // clicks on editor panels that are not buttons (keeps them out of the 3D view)
@@ -241,6 +279,7 @@ struct UiAction {
         EdObjCat,   // objects browser: param = category index
         EdObjPick,  // param = catalogue index
         EdObjPage,  // param = -1 / +1
+        EdImportModel, // import a custom 3D model (.glb/.gltf/.fbx/.obj/.blend) into the Map Builder catalog
         EdCamPreset,  // param = EdCamPreset (Free3D, TopFloor, Wall34, ElevNorth, ElevEast, EyeLevel, Focus)
         EdWorkFloor,  // param = -1 / +1 storey, or 0 to reset to ground floor (0 m)
         EdWallThick,  // param = thickness in cm (25, 50, 100)
@@ -272,6 +311,9 @@ struct UiAction {
         OpPreview,     // the 3D view (drag to turn)
         OpPanel,       // a panel's background (swallows the click)
         OpDone,
+        OpModCycle,    // modular operator: param = slot * 2 + (1 next, 0 prev)
+        OpModRandom,   // randomize modular loadout for the shown side
+        OpModReset,    // reset modular loadout to default for the shown side
         LoView,        // loadout window: param = WeaponId to show (a primary is equipped too)
         LoSkin,        // param = skin index for the shown gun
         LoDot,         // param = 0 green dot, 1 red dot for the shown gun
@@ -318,10 +360,12 @@ struct FrameParams {
     POINT mouse{};
     const LevelEditor* editor = nullptr; // set in ScreenMode::Editor
     std::string levelName;               // level picked in the main menu
+    std::string botBrainSummary;         // learned bot intelligence summary for the selected map
     bool editorTest = false;             // the match is a test play started from the editor
     const CharacterCreator* creator = nullptr; // set in ScreenMode::Characters
     int creatorSlot = -1;                      // ModelLibrary slot of the character being edited
     const OperatorScreen* operators = nullptr; // set in ScreenMode::Operators
+    const ModularLoadout* modLoadout[2] = {nullptr, nullptr}; // per-side modular operator customization ([0] T, [1] CT)
     int loadoutView = 0;                       // ScreenMode::Loadout: the WeaponId on the turntable
     float loadoutYaw = 0.0f;                   // its turn
     bool loadoutInGame = false;                // opened from a match (which waits meanwhile)
@@ -330,12 +374,14 @@ struct FrameParams {
     const WeaponWrap* wrapEdit = nullptr;      // the wrap being edited (null: the editor is closed)
     int wrapEditIndex = -1;                    // ... which one (-1: a new one)
     std::string wrapStatus;                    // a line for the editor (e.g. a picture that would not load)
-    int menuHero[2] = {-1, -1};                // main menu stage: ModelLibrary slots of the player's operator, a robot
+    int menuHero[2] = {-1, -1};                // main menu stage: ModelLibrary slots of the menu's rear & front characters
+    Team menuHeroTeam[2] = {Team::T, Team::CT};// team side of each chosen menu character
     std::string menuHeroName[2];               // ... and their names
     const NetScreen* net = nullptr;            // ScreenMode::Multiplayer
     bool netClient = false;                    // playing in someone else's game: only the host can restart it
     int settingsTab = 0;                       // Pause / Settings panel: 0 Game & Audio, 1 Graphics, 2 Controls
     bool menuSettingsOpen = false;             // Main menu: Graphics, Controls & Audio settings overlay open
+    bool menuMatchSetupOpen = false;           // Main menu: inline Match Setup flyout open
     int rebindAction = -1;                     // Controls tab: BindAction index awaiting key/mouse press (-1 = none)
     float keybindScroll = 0.0f;                // Controls tab: vertical scroll offset in px
 };
@@ -376,7 +422,9 @@ public:
 
     // Rebuilds the static world mesh from the active map. bake = sun shadows + ambient occlusion (slower, for
     // play); without it the mesh is a few quads per face, fast enough to rebuild on every editor change.
-    void rebuildWorld(bool bake, bool fast = false);
+    void rebuildWorld(bool bake, bool fast = false, LoadProgressFn progress = {});
+    void renderLoadingScreen(const char* title, const char* stage, float progress);
+    void clearAssetThumbnails() { clearPropThumbs(); }
     const LightBake& lighting() const { return bake_; }
     // Saves the next presented frame (3D view and HUD) to a PNG; screenshotDone() turns true once written.
     void requestScreenshot(const std::wstring& path) { shotPath_ = path; shotDone_ = false; }
@@ -531,7 +579,7 @@ private:
     bool createPipeline();
     void createTextures();
     void loadMaterialTextures();
-    void buildWorld(bool bake, bool fast);
+    void buildWorld(bool bake, bool fast, LoadProgressFn progress = {});
     void postProcess(float dt);
     void setAmbientAt(const Vec3& p) {
         bake_.ambientAt(p, ambCube_);
@@ -659,7 +707,8 @@ private:
     } menuTag_[2]; // where the stage's name tags go (screen)
     float menuCamX_ = 0.0f, menuCamY_ = 0.0f; // smooth damped mouse parallax on the main menu stage
     void drawPauseMenu(const UiSettings& settings, bool muted, bool editorTest, POINT mouse, bool netClient = false,
-                       int settingsTab = 0, bool fromMainMenu = false, int rebindAction = -1, float keybindScroll = 0.0f);
+                       int settingsTab = 0, bool fromMainMenu = false, int rebindAction = -1, float keybindScroll = 0.0f,
+                       const std::string& levelName = "", const std::string& botBrainSummary = "");
     // Character creator
     void renderCreatorScene(const FrameParams& fp);
     // A character on a studio turntable (lit backdrop, floor, contact shadow, post-processing), standing in the screen
@@ -946,6 +995,20 @@ private:
     void drawSky(const Vec3& eye); // sky dome (and sun) around the camera
     Mesh rbox_;     // rounded box, -0.5..0.5
     Mesh cyl_;      // cylinder along Z, radius 0.5, length 1 (-0.5..0.5)
+    Mesh backdropQuad_; // camera-facing unit quad for blurred menu/studio battlefield backdrop
+    LoadedImage menuBg_;
+    bool menuBgTried_ = false;
+    std::string menuBgLoadedPath_;
+    int menuBgLoadedBlur_ = -1;
+    void drawMenuBackdrop(float fov, float brightness = 0.85f, const UiSettings* settings = nullptr);
+    struct PropThumbCache {
+        ID2D1Bitmap* bmp = nullptr;
+        bool tried = false;
+    };
+    std::unordered_map<std::string, PropThumbCache> propThumbs_;
+    int propThumbsLoadedThisFrame_ = 0;
+    ID2D1Bitmap* propThumb(const std::string& key);
+    void clearPropThumbs();
     Material material_{};
     bool orangeTest_ = false;
 
@@ -1041,8 +1104,10 @@ private:
     float camYawRender_ = 0.0f;  // rendered camera yaw (for directional HUD damage arcs)
     float camYawPrev_ = 0.0f;
     float camPitchPrev_ = 0.0f;
-    float swayYaw_ = 0.0f;       // spring-smoothed inertial mouse-look weapon sway
+    float swayYaw_ = 0.0f;       // critically damped spring-damper mouse-look weapon sway
     float swayPitch_ = 0.0f;
+    float swayYawVel_ = 0.0f;
+    float swayPitchVel_ = 0.0f;
     float vmAirOff_ = 0.0f;      // vertical weapon momentum on jump launch / landing
     float hitMarkerT_ = 0.0f;
     bool hitMarkerHead_ = false;
@@ -1070,7 +1135,9 @@ private:
     bool prevGroundedCam_ = true;
     float bobPhase_ = 0.0f;
     float bobAmount_ = 0.0f;
-    float sprintBlend_ = 0.0f; // first-person sprint pose 0..1 (eases out over kSprintOutTime)
+    float sprintBlend_ = 0.0f;    // first-person sprint pose 0..1 (eases out over kSprintOutTime)
+    float tacSprintBlend_ = 0.0f; // first-person high-ready Tactical Sprint blend 0..1
+    float slideBlend_ = 0.0f;     // first-person tactical slide weapon cant blend 0..1
     float drawTimer_ = 0.0f;
     int tracerCounter_ = 0;    // realistic tracer cadence (every 4th rifle/SMG round)
     // Dev frame profiler (US_GPU_PROFILE=1): GPU timestamps around the match frame's passes, read back a few frames
@@ -1135,7 +1202,11 @@ private:
     Vec3 moveDirVis_[kMaxAnim]{};   // smoothed travel direction, character space
     float hipTurn_[kMaxAnim]{};     // hips turned toward the travel (radians, + right), smoothed
     bool hipBack_[kMaxAnim]{};      // the hips line up with a backward travel (backpedalling) rather than a forward one
-    float sprintVis_[kMaxAnim]{};   // smoothed sprint carry 0..1
+    float sprintVis_[kMaxAnim]{};    // smoothed sprint carry 0..1
+    float tacSprintVis_[kMaxAnim]{}; // smoothed Tactical Sprint high-ready carry 0..1
+    float slideVis_[kMaxAnim]{};     // smoothed tactical combat slide pose 0..1
+    float enemyLabelHold_[kMaxAnim]{}; // seconds enemy has remained inside sight cone (acquisition delay)
+    float enemyLabelVis_[kMaxAnim]{};  // 0..1 smooth fade-in/out visibility of overhead enemy label
     float airVis_[kMaxAnim]{};      // 0 grounded .. 1 airborne
     float landImpulse_[kMaxAnim]{}; // velocity-scaled spring landing shock-absorption curve
     float landPower_[kMaxAnim]{};   // peak landing impact magnitude (0..1.35)
@@ -1203,6 +1274,9 @@ private:
     UiRect keybindListRect_{};
     float keybindMaxScroll_ = 0.0f;
     const KeyBinds* activeBinds_ = nullptr;
+    const ModularLoadout* frameMod_[2] = {nullptr, nullptr};
+    const ModularLoadout* activeMod_ = nullptr;
+    int activeModSlot_ = -1;
 };
 
 } // namespace us

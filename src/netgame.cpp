@@ -280,6 +280,8 @@ struct NetSession::Peer {
     Team team = Team::T;
     double lastHeard = 0.0;
     int pingMs = 0;
+    float jitterMs = 0.0f;
+    double lastRttMs = -1.0;
     double rateWindow = 0.0;
     int rateCount = 0;
     int playerId = -1;
@@ -308,6 +310,30 @@ NetSession::NetSession() = default;
 NetSession::~NetSession() { leave(); }
 
 uint16_t NetSession::port() const { return socket_ ? socket_->port() : 0; }
+
+NetStats NetSession::stats() const {
+    NetStats st;
+    st.rttMs = pingMs_;
+    st.jitterMs = jitterMs_;
+    st.lossPct = snapsExpected_ > 0
+                     ? clampf(100.0f * (1.0f - static_cast<float>(snapsSeen_) / static_cast<float>(snapsExpected_)), 0.0f, 100.0f)
+                     : 0.0f;
+    st.interpDelayMs = static_cast<float>(interpDelay_ * 1000.0);
+    st.tickRateHz = 64;
+    st.snapRateHz = peers_.size() > 8 ? 21 : 32;
+    st.pendingInputs = pendingInputs_.size();
+    st.dedicated = dedicated_;
+    if (role_ == NetRole::Host && !peers_.empty()) {
+        float avgRtt = 0.0f, avgJit = 0.0f;
+        for (const Peer& p : peers_) {
+            avgRtt += static_cast<float>(p.pingMs);
+            avgJit += p.jitterMs;
+        }
+        st.rttMs = static_cast<int>(avgRtt / static_cast<float>(peers_.size()));
+        st.jitterMs = avgJit / static_cast<float>(peers_.size());
+    }
+    return st;
+}
 
 void NetSession::fail(const std::string& why) {
     error_ = why;
@@ -356,6 +382,7 @@ bool NetSession::host(uint16_t port, const std::string& name, bool loopbackOnly,
     net::secureRandom(secret_, sizeof(secret_));
     role_ = NetRole::Host;
     status_ = NetStatus::Lobby;
+    dedicated_ = false;
     error_.clear();
     localName_ = netCleanName(name);
     code_ = netMakeCode();
@@ -367,6 +394,29 @@ bool NetSession::host(uint16_t port, const std::string& name, bool loopbackOnly,
     me.name = localName_;
     me.host = true;
     lobby_.players.push_back(me);
+    eventLog_.clear();
+    nextEvent_ = 1;
+    return true;
+}
+
+bool NetSession::hostDedicated(uint16_t port, bool loopbackOnly, std::string* err) {
+    leave();
+    timeBase_ = -1.0;
+    socket_ = std::make_unique<net::UdpSocket>();
+    if (!socket_->open(port, loopbackOnly, err)) {
+        socket_.reset();
+        return false;
+    }
+    net::secureRandom(secret_, sizeof(secret_));
+    role_ = NetRole::Host;
+    status_ = NetStatus::Lobby;
+    dedicated_ = true;
+    error_.clear();
+    localName_ = "Server";
+    code_ = netMakeCode();
+    localKey_ = -1;
+    nextKey_ = 1;
+    lobby_ = NetLobby{};
     eventLog_.clear();
     nextEvent_ = 1;
     return true;
@@ -423,6 +473,7 @@ void NetSession::leave() {
     delayed_.clear();
     role_ = NetRole::None;
     status_ = NetStatus::Off;
+    dedicated_ = false;
     hostState_ = clientState_ = nullptr;
     pendingInputs_.clear();
     samples_.clear();
@@ -430,6 +481,11 @@ void NetSession::leave() {
     token_ = 0;
     matchPending_ = false;
     wantTeam_ = -1;
+    interpDelay_ = kInterpDelay;
+    lastSnapArrive_ = -1.0;
+    jitterMs_ = 0.0f;
+    snapsSeen_ = snapsExpected_ = firstSnapTick_ = 0;
+    predOffset_ = {};
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -630,7 +686,13 @@ void NetSession::handleHost(const net::Address& from, const uint8_t* data, size_
     const auto measurePing = [&](float echoed) {
         const double rtt = (now - timeBase_) - static_cast<double>(echoed);
         if (rtt >= 0.0 && rtt < 5.0) {
-            peer->pingMs = (peer->pingMs * 3 + static_cast<int>(rtt * 1000.0)) / 4;
+            const double rttMs = rtt * 1000.0;
+            if (peer->lastRttMs >= 0.0) {
+                const float diff = static_cast<float>(std::fabs(rttMs - peer->lastRttMs));
+                peer->jitterMs += (diff - peer->jitterMs) * 0.125f;
+            }
+            peer->lastRttMs = rttMs;
+            peer->pingMs = (peer->pingMs * 3 + static_cast<int>(rttMs)) / 4;
             for (NetPlayerInfo& i : lobby_.players)
                 if (i.key == peer->key) i.pingMs = static_cast<uint16_t>(std::min(peer->pingMs, 9999));
         }
@@ -929,6 +991,11 @@ bool NetSession::takeMatchStart() {
     serverClock_ = 0.0;
     haveOwn_ = false;
     spawnSerialKnown_ = false;
+    interpDelay_ = kInterpDelay;
+    lastSnapArrive_ = -1.0;
+    jitterMs_ = 0.0f;
+    snapsSeen_ = snapsExpected_ = firstSnapTick_ = 0;
+    predOffset_ = {};
     return true;
 }
 
@@ -936,7 +1003,7 @@ GameState NetSession::buildMatch() const {
     std::vector<VersusSlot> slots;
     for (const NetPlayerInfo& i : lobby_.roster) slots.push_back({i.name, i.team});
     GameState s = createVersusMatch(lobby_.objective, lobby_.teamSize, lobby_.seed, slots);
-    s.localId = rosterPlayerId(s, lobby_.roster, localKey_);
+    s.localId = dedicated_ ? -1 : rosterPlayerId(s, lobby_.roster, localKey_);
     s.lagCompensation = role_ == NetRole::Host;
     return s;
 }
@@ -977,11 +1044,15 @@ void NetSession::hostTick(GameState& s, const PlayerInput& localInput, float dt,
             if (s.players[i].id == peer.playerId) index = i;
         if (index == s.players.size()) continue;
         Player& pl = s.players[index];
-        pl.lagTicks = std::clamp(static_cast<int>((peer.pingMs / 2000.0 + kInterpDelay) * 64.0), 0, kMaxLagTicks);
+        // Sub-tick lag compensation: half-RTT + adaptive client interpolation delay split into whole ticks + fraction.
+        const double adaptiveInterp = std::clamp(kInterpDelay + peer.jitterMs * 0.0015, 0.075, 0.16);
+        const double lagExact = std::clamp((peer.pingMs / 2000.0 + adaptiveInterp) * 64.0, 0.0, static_cast<double>(kMaxLagTicks));
+        pl.lagTicks = static_cast<int>(std::floor(lagExact));
+        pl.lagFrac = static_cast<float>(lagExact - std::floor(lagExact));
 
-        // One input per tick, whatever the client sends: playing faster than the clock is impossible. A short queue
-        // absorbs jitter; a long one is caught up on; when none has arrived the last one is held, without its one-shots.
-        while (peer.queue.size() > 6) {
+        // Adaptive jitter buffer queue ceiling: absorbs extra jitter without building excess latency.
+        const size_t maxQ = std::clamp<size_t>(4 + static_cast<size_t>(peer.jitterMs / 12.0f), 4, 10);
+        while (peer.queue.size() > maxQ) {
             const PlayerInput dropped = peer.queue.front().second;
             peer.queue.pop_front();
             carryOneShots(dropped, peer.queue.front().second);
@@ -1042,10 +1113,14 @@ void NetSession::sendSnapshots(GameState& s, double now) {
             writeVec(w, own->pos);
             writeVec(w, own->vel);
             w.f32(own->duck);
+            w.f32(own->duckSpeed);
             w.f32(own->prone);
             w.f32(own->stamina);
             w.f32(own->sprintRecover);
             w.f32(own->tagTimer);
+            w.f32(own->tagStrength);
+            w.f32(own->fireInaccuracy);
+            w.f32(own->landInaccuracy);
             w.u8(static_cast<uint8_t>((own->grounded ? 1 : 0) | (own->airDucked ? 2 : 0) | (own->jumpLatch ? 4 : 0) |
                                       (own->wantProne ? 8 : 0) | (own->proneLatch ? 16 : 0)));
             w.u8(static_cast<uint8_t>(own->primary));
@@ -1086,6 +1161,8 @@ void NetSession::sendSnapshots(GameState& s, double now) {
                                   p.lean < -0.35f, p.lean > 0.35f};
             for (size_t i = 0; i < std::size(flags); ++i) bits |= flags[i] ? static_cast<uint16_t>(1u << i) : 0;
             w.u16(bits);
+            const uint8_t moveBits = static_cast<uint8_t>((p.tacSprint ? 1u : 0u) | (p.sliding ? 2u : 0u) | (p.mantling ? 4u : 0u));
+            w.u8(moveBits);
             w.u8(static_cast<uint8_t>(p.activeSlot));
             w.u8(static_cast<uint8_t>(p.activeWeapon()));
             w.u8(packUnit(p.duck));
@@ -1208,24 +1285,46 @@ void NetSession::applyPlayers(net::Reader& r, double now) {
     const float hostTime = r.f32();
     const uint32_t ack = r.u32();
     if (!r.ok() || tick <= lastSnapTick_) return; // late or repeated
+    const uint32_t prevSnap = lastSnapTick_;
     lastSnapTick_ = tick;
+    // Track snapshot inter-arrival jitter & packet loss for adaptive interpolation delay.
+    if (lastSnapArrive_ >= 0.0 && prevSnap > 0) {
+        const double expectedDt = static_cast<double>(tick - prevSnap) / 64.0;
+        const double actualDt = now - lastSnapArrive_;
+        const float jit = static_cast<float>(std::fabs(actualDt - expectedDt) * 1000.0);
+        jitterMs_ += (jit - jitterMs_) * 0.125f;
+        const double targetInterp = std::clamp(0.075 + jitterMs_ * 0.0022, 0.075, 0.155);
+        interpDelay_ += (targetInterp - interpDelay_) * 0.08;
+    }
+    lastSnapArrive_ = now;
+    if (firstSnapTick_ == 0) firstSnapTick_ = tick;
+    ++snapsSeen_;
+    const uint32_t snapStep = lobby_.players.size() > 9 ? 3u : 2u;
+    snapsExpected_ = std::max(snapsSeen_, 1u + (tick - firstSnapTick_) / snapStep);
     hostTimeEcho_ = hostTime;
     hostTimeHeardAt_ = now;
     ackInput_ = ack;
     while (!pendingInputs_.empty() && pendingInputs_.front().first <= ack) pendingInputs_.pop_front();
 
     Player* me = findPlayer(s, s.localId);
+    const Vec3 preReconcilePos = me ? me->pos : Vec3{};
+    const bool hadOwnBefore = haveOwn_;
     bool ownSeen = false;
+    bool didRespawn = false;
     if (r.u8()) {
         Player own = me ? *me : Player{};
         own.pos = readVec(r);
         own.vel = readVec(r);
         own.duck = r.f32();
+        own.duckSpeed = clampf(r.f32(), 0.4f, 1.0f);
         own.prone = r.f32();
         own.isProne = own.prone > 0.5f;
         own.stamina = r.f32();
         own.sprintRecover = r.f32();
         own.tagTimer = r.f32();
+        own.tagStrength = clampf(r.f32(), 0.0f, 1.0f);
+        own.fireInaccuracy = clampf(r.f32(), 0.0f, 0.1f);
+        own.landInaccuracy = clampf(r.f32(), 0.0f, 0.1f);
         const uint8_t bits = r.u8();
         own.grounded = bits & 1;
         own.airDucked = bits & 2;
@@ -1276,6 +1375,8 @@ void NetSession::applyPlayers(net::Reader& r, double now) {
                 s.lookResetYaw = spawnYaw;
                 s.lookResetPitch = 0.0f;
                 pendingInputs_.clear(); // those moves belonged to the last life
+                predOffset_ = {};
+                didRespawn = true;
             }
             haveOwn_ = true;
             ownSeen = true;
@@ -1297,6 +1398,7 @@ void NetSession::applyPlayers(net::Reader& r, double now) {
         sample.vel.x = static_cast<float>(r.i16()) / 512.0f;
         sample.vel.z = static_cast<float>(r.i16()) / 512.0f;
         const uint16_t bits = r.u16();
+        const uint8_t moveBits = r.u8();
         const uint8_t slot = r.u8();
         const WeaponId held = readWeapon(r);
         const float duck = static_cast<float>(r.u8()) / 255.0f;
@@ -1316,6 +1418,9 @@ void NetSession::applyPlayers(net::Reader& r, double now) {
             p->crouch = bits & 2;
             p->walking = bits & 4;
             p->sprinting = bits & 8;
+            p->tacSprint = moveBits & 1;
+            p->sliding = moveBits & 2;
+            p->mantling = moveBits & 4;
             p->grounded = bits & 16;
             p->reloadLeft = bits & 32 ? std::max(p->reloadLeft, 0.1f) : 0.0f;
             p->helmet = bits & 128;
@@ -1345,7 +1450,18 @@ void NetSession::applyPlayers(net::Reader& r, double now) {
         p->spottedTimer = bits & 512 ? 0.3f : 0.0f;
         p->outOfLives = bits & 4096;
     }
-    if (ownSeen) reconcile();
+    if (ownSeen) {
+        reconcile();
+        if (hadOwnBefore && !didRespawn && me && me->alive && s.phase == Phase::Live) {
+            const Vec3 err = preReconcilePos - me->pos;
+            const float errLen = length(err);
+            if (errLen > 0.005f && errLen < 1.8f) {
+                predOffset_ = err;
+            } else {
+                predOffset_ = {};
+            }
+        }
+    }
 }
 
 // The host's answer is a little in the past: replay what we have pressed since.
@@ -1470,6 +1586,19 @@ void NetSession::applyWorld(net::Reader& r) {
             s.versus.flags[i].returnIn = flags[i].returnIn;
         }
         s.grenades = std::move(w.grenades);
+        // Preserve already flood-filled volumetric smoke voxels on the client; build volumes for newly popped smokes.
+        for (SmokeCloud& incoming : w.smokes) {
+            bool matched = false;
+            for (SmokeCloud& existing : s.smokes) {
+                if (existing.built && lengthSq(existing.center - incoming.center) < 0.09f) {
+                    incoming.voxels = std::move(existing.voxels);
+                    incoming.built = true;
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) buildSmokeVolume(getGameMap(), incoming);
+        }
         s.smokes = std::move(w.smokes);
         s.fires = std::move(w.fires);
         s.drops = std::move(w.drops);
@@ -1492,6 +1621,11 @@ void NetSession::applyWorld(net::Reader& r) {
                 s.killFeed.push_back(kf);
                 if (s.killFeed.size() > 6) s.killFeed.erase(s.killFeed.begin());
             }
+        }
+        if (e.kind == SimEventKind::Shot && !s.smokes.empty()) {
+            carveSmokeRay(s.smokes, e.pos, e.endPos, 0.72f);
+        } else if (e.kind == SimEventKind::HeExplode && !s.smokes.empty()) {
+            disperseSmokeBlast(s.smokes, e.pos, 4.4f);
         }
         incoming_.push_back(e);
     }
@@ -1537,7 +1671,10 @@ void NetSession::applySlow(net::Reader& r) {
 // Everyone else, a tenth of a second in the past, between the two snapshots either side of that moment.
 void NetSession::interpolate(GameState& s, float dt) {
     serverClock_ += dt;
-    const double at = serverClock_ - kInterpDelay;
+    const double at = serverClock_ - interpDelay_;
+    // Smoothly decay any small client prediction error offset over ~100 ms.
+    predOffset_ = predOffset_ * std::exp(-dt * 18.0f);
+    if (lengthSq(predOffset_) < 1e-6f) predOffset_ = {};
     for (Player& p : s.players) {
         if (p.id == s.localId || p.id >= static_cast<int>(samples_.size())) continue;
         p.prevPos = p.pos;
@@ -1593,8 +1730,14 @@ void NetSession::clientTick(GameState& s, const PlayerInput& localInput, float d
     }
     interpolate(s, dt);
 
-    // Thrown grenades coast between snapshots; the kill feed ages here (the host's clock doesn't send it).
+    // Thrown grenades coast between snapshots; volumetric smoke refills carved holes; the kill feed ages here.
     for (ActiveGrenade& g : s.grenades) g.pos += g.vel * dt;
+    for (SmokeCloud& sm : s.smokes) {
+        if (sm.ttl > 2.2f) {
+            for (SmokeVoxel& v : sm.voxels)
+                if (v.density < v.maxDensity) v.density = std::min(v.maxDensity, v.density + dt * 0.48f);
+        }
+    }
     for (int i = static_cast<int>(s.killFeed.size()) - 1; i >= 0; --i) {
         s.killFeed[i].age += dt;
         if (s.killFeed[i].age > 7.0f) s.killFeed.erase(s.killFeed.begin() + i);

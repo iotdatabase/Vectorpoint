@@ -1,0 +1,380 @@
+{
+ "asset": {
+  "generator": "Vectorpoint Blender Desert Kit",
+  "version": "2.0"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "name": "Scene",
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "mesh": 0,
+   "name": "desert_date_palm"
+  }
+ ],
+ "materials": [
+  {
+   "doubleSided": true,
+   "name": "Mat_Bark",
+   "normalTexture": {
+    "index": 0,
+    "scale": 0.8500000238418579
+   },
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 1
+    },
+    "metallicRoughnessTexture": {
+     "index": 2
+    }
+   }
+  },
+  {
+   "doubleSided": true,
+   "name": "Mat_Clay",
+   "normalTexture": {
+    "index": 3,
+    "scale": 0.8500000238418579
+   },
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 4
+    },
+    "metallicRoughnessTexture": {
+     "index": 5
+    }
+   }
+  },
+  {
+   "doubleSided": true,
+   "name": "Mat_Frond",
+   "normalTexture": {
+    "index": 6,
+    "scale": 0.8500000238418579
+   },
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 7
+    },
+    "metallicRoughnessTexture": {
+     "index": 8
+    }
+   }
+  }
+ ],
+ "meshes": [
+  {
+   "name": "trunk_0",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    },
+    {
+     "attributes": {
+      "POSITION": 4,
+      "NORMAL": 5,
+      "TEXCOORD_0": 6
+     },
+     "indices": 7,
+     "material": 1
+    },
+    {
+     "attributes": {
+      "POSITION": 8,
+      "NORMAL": 9,
+      "TEXCOORD_0": 10
+     },
+     "indices": 11,
+     "material": 2
+    }
+   ]
+  }
+ ],
+ "textures": [
+  {
+   "sampler": 0,
+   "source": 0
+  },
+  {
+   "sampler": 0,
+   "source": 1
+  },
+  {
+   "sampler": 0,
+   "source": 2
+  },
+  {
+   "sampler": 0,
+   "source": 3
+  },
+  {
+   "sampler": 0,
+   "source": 4
+  },
+  {
+   "sampler": 0,
+   "source": 5
+  },
+  {
+   "sampler": 0,
+   "source": 6
+  },
+  {
+   "sampler": 0,
+   "source": 7
+  },
+  {
+   "sampler": 0,
+   "source": 8
+  }
+ ],
+ "images": [
+  {
+   "mimeType": "image/png",
+   "name": "palm_bark_normal.png",
+   "uri": "tex/palm_bark_normal.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "palm_bark_albedo.png",
+   "uri": "tex/palm_bark_albedo.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "palm_bark_orm.png",
+   "uri": "tex/palm_bark_orm.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "terracotta_normal.png",
+   "uri": "tex/terracotta_normal.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "terracotta_albedo.png",
+   "uri": "tex/terracotta_albedo.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "terracotta_orm.png",
+   "uri": "tex/terracotta_orm.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "palm_frond_normal.png",
+   "uri": "tex/palm_frond_normal.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "palm_frond_albedo.png",
+   "uri": "tex/palm_frond_albedo.png"
+  },
+  {
+   "mimeType": "image/png",
+   "name": "palm_frond_orm.png",
+   "uri": "tex/palm_frond_orm.png"
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 732,
+   "max": [
+    0.14791101217269897,
+    5.610177993774414,
+    0.2600000500679016
+   ],
+   "min": [
+    -0.7936144471168518,
+    0,
+    -0.36609694361686707
+   ],
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 732,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 732,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5123,
+   "count": 1296,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 210,
+   "max": [
+    0.2878783941268921,
+    5.300178050994873,
+    0.3654024302959442
+   ],
+   "min": [
+    -0.43313053250312805,
+    4.9401774406433105,
+    -0.376295804977417
+   ],
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5126,
+   "count": 210,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5126,
+   "count": 210,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5123,
+   "count": 360,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 8,
+   "componentType": 5126,
+   "count": 5344,
+   "max": [
+    2.2666192054748535,
+    6.424777030944824,
+    2.3249094486236572
+   ],
+   "min": [
+    -2.2666192054748535,
+    5.248063087463379,
+    -2.3249094486236572
+   ],
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 9,
+   "componentType": 5126,
+   "count": 5344,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 10,
+   "componentType": 5126,
+   "count": 5344,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 11,
+   "componentType": 5123,
+   "count": 7560,
+   "type": "SCALAR"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteLength": 8784,
+   "byteOffset": 0,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 8784,
+   "byteOffset": 8784,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 5856,
+   "byteOffset": 17568,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 2592,
+   "byteOffset": 23424,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteLength": 2520,
+   "byteOffset": 26016,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 2520,
+   "byteOffset": 28536,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 1680,
+   "byteOffset": 31056,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 720,
+   "byteOffset": 32736,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteLength": 64128,
+   "byteOffset": 33456,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 64128,
+   "byteOffset": 97584,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 42752,
+   "byteOffset": 161712,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteLength": 15120,
+   "byteOffset": 204464,
+   "target": 34963
+  }
+ ],
+ "samplers": [
+  {
+   "magFilter": 9729,
+   "minFilter": 9987
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 219584,
+   "uri": "desert_date_palm.bin"
+  }
+ ]
+}

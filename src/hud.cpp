@@ -1,3 +1,4 @@
+#include "operators.h"
 #include "skins.h"
 #include "renderer.h"
 #include <algorithm>
@@ -152,10 +153,111 @@ void Renderer::drawHud(const FrameParams& fp, const Player* viewer, const Player
         float smokeAlpha = 0.0f;
         for (const auto& sm : s.smokes) {
             float d = length(camPos_ - sm.center) / sm.radius;
-            float grow = clampf((sm.maxTtl - sm.ttl) / 1.3f, 0.0f, 1.0f) * clampf(sm.ttl / 2.5f, 0.0f, 1.0f);
+            float grow = clampf((sm.maxTtl - sm.ttl) / 1.3f, 0.0f, 1.0f) * clampf(sm.ttl / 2.0f, 0.0f, 1.0f);
             if (d < 1.0f) smokeAlpha = std::max(smokeAlpha, clampf((1.0f - d) * 1.6f, 0.0f, 0.97f) * grow);
         }
         if (smokeAlpha > 0.0f) fillRect(0, 0, W, H, rgba(0.70f, 0.70f, 0.68f, smokeAlpha));
+
+        // Subtle red overhead "ENEMY" indicator (respects Settings -> Game & Audio -> Enemy labels: Off / Aim Only / Always).
+        // Aim Only (default): requires aiming within a ~7 deg crosshair cone (~4 deg scoped), inside 35 m (60 m scoped),
+        // with a 0.25 s acquisition delay and smooth fade so enemies still must be spotted with your own eyes.
+        const int labelMode = fp.settings ? std::clamp(fp.settings->enemyLabelMode, 0, 2) : 1;
+        if (labelMode > 0 && s.phase != Phase::MatchOver && !fp.buyOpen) {
+            const GameMap& map = getGameMap();
+            static const std::vector<PlayerHitbox> kNoPlayers;
+            const Team myTeam = viewer->team;
+            const bool aimOnly = (labelMode == 1);
+            const bool scoped = scopeBlend_ > 0.4f;
+            const float maxVisDist = aimOnly ? (scoped ? 60.0f : 35.0f) : (scoped ? 110.0f : 72.0f);
+            const float coneCos = std::cos((scoped ? 4.0f : 7.0f) * kPi / 180.0f);
+            const Vec3 camFwd = normalize(Vec3{camWorld_.m[2][0], camWorld_.m[2][1], camWorld_.m[2][2]});
+            const float ldt = clampf(fp.dt, 0.0f, 0.05f);
+
+            for (const Player& ep : s.players) {
+                const int eid = std::clamp(ep.id, 0, kMaxAnim - 1);
+                if (!ep.alive || ep.team == myTeam || ep.id == viewer->id) {
+                    enemyLabelHold_[eid] = 0.0f;
+                    enemyLabelVis_[eid] = 0.0f;
+                    continue;
+                }
+                const Vec3 ePos = ep.prevPos + (ep.pos - ep.prevPos) * fp.interp;
+                const float hullH = ep.dog ? StrikeConfig::kDogHeight
+                                           : lerpf(lerpf(MatchConfig::kStandHeight, MatchConfig::kCrouchHeight, ep.duck),
+                                                   MatchConfig::kProneHeight, ep.prone);
+                const Vec3 chest = ePos + Vec3{0.0f, hullH * 0.65f, 0.0f};
+                const Vec3 head = ePos + Vec3{0.0f, hullH * 0.92f, 0.0f};
+                const float dist = length(head - camPos_);
+
+                bool acquired = false;
+                if (dist >= 0.4f && dist <= maxVisDist) {
+                    bool inCone = !aimOnly;
+                    if (aimOnly) {
+                        const float dHead = dot(camFwd, normalize(head - camPos_));
+                        const float dChest = dot(camFwd, normalize(chest - camPos_));
+                        inCone = (dHead >= coneCos || dChest >= coneCos);
+                    }
+                    if (inCone) {
+                        auto segClear = [&](const Vec3& target) -> bool {
+                            const Vec3 d = target - camPos_;
+                            const float len = length(d);
+                            if (len < 0.05f) return true;
+                            const Vec3 dir = d * (1.0f / len);
+                            const RayHit rh = raycastWorld(map, camPos_, dir, len, kNoPlayers, -1, nullptr, true);
+                            if (rh.hit && rh.t < len - 0.18f) return false;
+                            for (const SmokeCloud& sm : s.smokes) {
+                                if (sm.ttl <= 0.3f) continue;
+                                const float grow = clampf((sm.maxTtl - sm.ttl) / 1.3f, 0.0f, 1.0f) * clampf(sm.ttl / 2.0f, 0.0f, 1.0f);
+                                const float sr = sm.radius * 0.85f * grow;
+                                if (sr <= 0.1f) continue;
+                                const float proj = clampf(dot(sm.center - camPos_, dir), 0.0f, len);
+                                const Vec3 closest = camPos_ + dir * proj;
+                                if (length(closest - sm.center) < sr) return false;
+                            }
+                            return true;
+                        };
+                        acquired = segClear(head) || segClear(chest);
+                    }
+                }
+
+                if (acquired) {
+                    enemyLabelHold_[eid] = std::min(1.0f, enemyLabelHold_[eid] + ldt);
+                    const bool ready = !aimOnly || enemyLabelHold_[eid] >= 0.25f;
+                    const float targetVis = ready ? 1.0f : 0.0f;
+                    enemyLabelVis_[eid] += (targetVis - enemyLabelVis_[eid]) * (1.0f - std::exp(-ldt * 10.0f));
+                } else {
+                    enemyLabelHold_[eid] = std::max(0.0f, enemyLabelHold_[eid] - ldt * 2.5f);
+                    enemyLabelVis_[eid] *= std::exp(-ldt * 6.0f);
+                }
+
+                if (enemyLabelVis_[eid] <= 0.02f) continue;
+
+                float sx, sy;
+                const Vec3 labelWorld = ePos + Vec3{0.0f, hullH + 0.22f, 0.0f};
+                if (!worldToScreen(labelWorld, sx, sy) || sx < sc(20) || sy < sc(20) || sx > W - sc(20) || sy > H - sc(20)) continue;
+
+                const float distFade = clampf((maxVisDist - dist) / 12.0f, 0.20f, 1.0f);
+                const float fade = enemyLabelVis_[eid] * distFade * (1.0f - smokeAlpha);
+                if (fade <= 0.03f) continue;
+
+                // Subtle box-free red text + small downward chevron; reveal compact health bar only once damaged or spotted.
+                const char* tag = "ENEMY";
+                const float tw = textWidth(tag, tfSmall_);
+                const float pw = tw + sc(8), ph = sc(16);
+                const float bx = sx - pw * 0.5f;
+                const float by = sy - ph - sc(6);
+                textS(tag, bx, by, pw, ph, tfSmall_, rgba(1.0f, 0.28f, 0.24f, 0.86f * fade), DWRITE_TEXT_ALIGNMENT_CENTER);
+                float cvY = by + ph + sc(1);
+                if (ep.health < 99.5f || ep.spottedTimer > 0.0f) {
+                    const float hpFrac = clampf(ep.health / 100.0f, 0.0f, 1.0f);
+                    const float hbW = sc(34), hbX = sx - hbW * 0.5f, hbY = by + ph + sc(1);
+                    fillRect(hbX, hbY, hbW, sc(2.2f), rgba(0.0f, 0.0f, 0.0f, 0.50f * fade));
+                    if (hpFrac > 0.0f) fillRect(hbX, hbY, hbW * hpFrac, sc(2.2f), rgba(1.0f, 0.24f, 0.20f, 0.88f * fade));
+                    cvY = hbY + sc(4);
+                }
+                line(sx - sc(3.5f), cvY, sx, cvY + sc(3.5f), rgba(1.0f, 0.26f, 0.22f, 0.85f * fade), sc(1.5f));
+                line(sx + sc(3.5f), cvY, sx, cvY + sc(3.5f), rgba(1.0f, 0.26f, 0.22f, 0.85f * fade), sc(1.5f));
+            }
+        }
 
         const bool useRedDot = gunUsesRedDot(viewer->activeWeapon());
         bool canScope = getWeaponSpec(viewer->activeWeapon()).hasScope;
@@ -308,7 +410,7 @@ void Renderer::drawHud(const FrameParams& fp, const Player* viewer, const Player
 
     if (fp.mode == ScreenMode::Paused)
         drawPauseMenu(*fp.settings, fp.muted, fp.editorTest, fp.mouse, fp.netClient, fp.settingsTab, false, fp.rebindAction,
-                      fp.keybindScroll);
+                      fp.keybindScroll, fp.levelName, fp.botBrainSummary);
 
     if (fp.settings && fp.settings->showFps) {
         char buf[32];
@@ -1341,13 +1443,15 @@ void Renderer::drawMatchOver(const GameState& s, POINT mouse) {
 }
 
 void Renderer::drawPauseMenu(const UiSettings& settings, bool muted, bool editorTest, POINT mouse, bool netClient,
-                             int settingsTab, bool fromMainMenu, int rebindAction, float keybindScroll) {
+                             int settingsTab, bool fromMainMenu, int rebindAction, float keybindScroll,
+                             const std::string& levelName, const std::string& botBrainSummary) {
     const float W = float(width_), H = float(height_);
-    fillRect(0, 0, W, H, rgba(0.01f, 0.012f, 0.018f, 0.68f));
-    fillGradient(0, 0, W, H * 0.5f, rgba(0, 0, 0, 0.35f), rgba(0, 0, 0, 0.0f), true);
+    // In Menu Design (tab 3) keep the surrounding backdrop lighter so changes to characters, wraps, blur & darkness are visible live!
+    fillRect(0, 0, W, H, rgba(0.008f, 0.010f, 0.012f, (fromMainMenu && settingsTab == 3) ? 0.36f : 0.80f));
+    fillGradient(0, 0, W, H * 0.5f, rgba(0, 0, 0, 0.30f), rgba(0, 0, 0, 0.0f), true);
     const float pw = sc(1080), ph = sc(740);
     const float px = W * 0.5f - pw * 0.5f, py = H * 0.5f - ph * 0.5f;
-    glass(px, py, pw, ph, sc(16), 0.92f);
+    glass(px, py, pw, ph, sc(14), 0.94f);
 
     // Left: the title and navigation buttons.
     const float lx = px + sc(38), lw = sc(300);
@@ -1384,13 +1488,15 @@ void Renderer::drawPauseMenu(const UiSettings& settings, bool muted, bool editor
     }
     fillRect(px + sc(374), py + sc(34), sc(1), ph - sc(68), kEdge);
 
-    // Right: tabbed settings (GRAPHICS | CONTROLS | GAME & AUDIO).
+    // Right: tabbed settings (GRAPHICS | CONTROLS | GAME & AUDIO | MENU DESIGN).
     const float rx = px + sc(404), rw = pw - sc(404) - sc(36);
-    const float tabGap = sc(8), tabW = (rw - tabGap * 2.0f) / 3.0f;
-    menuButton(rx, py + sc(28), tabW, sc(42), "GRAPHICS", {UiAction::SettingsTab, 1}, mouse, settingsTab == 1 ? 2 : 0, tfBody_);
-    menuButton(rx + tabW + tabGap, py + sc(28), tabW, sc(42), "CONTROLS", {UiAction::SettingsTab, 2}, mouse, settingsTab == 2 ? 2 : 0, tfBody_);
+    const float tabGap = sc(6), tabW = (rw - tabGap * 3.0f) / 4.0f;
+    menuButton(rx, py + sc(28), tabW, sc(42), "GRAPHICS", {UiAction::SettingsTab, 1}, mouse, settingsTab == 1 ? 2 : 0, tfSmall_);
+    menuButton(rx + (tabW + tabGap), py + sc(28), tabW, sc(42), "CONTROLS", {UiAction::SettingsTab, 2}, mouse, settingsTab == 2 ? 2 : 0, tfSmall_);
     menuButton(rx + (tabW + tabGap) * 2.0f, py + sc(28), tabW, sc(42), "GAME & AUDIO", {UiAction::SettingsTab, 0}, mouse, settingsTab == 0 ? 2 : 0,
-               tfBody_);
+               tfSmall_);
+    menuButton(rx + (tabW + tabGap) * 3.0f, py + sc(28), tabW, sc(42), "MENU DESIGN", {UiAction::SettingsTab, 3}, mouse, settingsTab == 3 ? 2 : 0,
+               tfSmall_);
 
     const float rowH = sc(48), gap = sc(7);
     float ry = py + sc(84);
@@ -1558,9 +1664,151 @@ void Renderer::drawPauseMenu(const UiSettings& settings, bool muted, bool editor
                                : "Click an action to rebind  \xC2\xB7  Scroll for all controls  \xC2\xB7  Conflicts auto-swap";
         text(hint, rx + sc(4), footY, rw - sc(184), sc(36), tfSmall_, rebindAction >= 0 ? kAmber : kFaintHud);
         menuButton(rx + rw - sc(172), footY, sc(172), sc(36), "RESET DEFAULTS", {UiAction::ResetKeybinds, 0}, mouse, 0, tfSmall_);
+    } else if (settingsTab == 3) {
+        // ---- Menu Design: Independent Menu Players, Weapons, Wraps, Poses, Rotation & Custom Backdrop ----
+        const float mRowH = sc(34), mGap = sc(4), mBsz = sc(28);
+        auto mRowBg = [&]() { fillRound(rx, ry, rw, mRowH, sc(7), rgba(1, 1, 1, 0.035f)); };
+        auto subHead = [&](const char* hdr) {
+            fillRect(rx + sc(4), ry + sc(7), sc(14), sc(2.5f), kAmber);
+            text(hdr, rx + sc(24), ry, rw - sc(24), sc(18), tfSmall_, kAmber);
+            ry += sc(21);
+        };
+        auto cycleStep = [&](const char* label, const std::string& val, UiAction prevAct, UiAction nextAct) {
+            mRowBg();
+            text(label, rx + sc(14), ry, sc(195), mRowH, tfSmall_, kWhite);
+            const float vw2 = sc(250);
+            const float px2 = re - mBsz;
+            const float vx2 = px2 - sc(6) - vw2;
+            const float mx2 = vx2 - sc(6) - mBsz;
+            menuButton(mx2, ry + (mRowH - mBsz) * 0.5f, mBsz, mBsz, "<", prevAct, mouse, 0, tfSmall_);
+            menuButton(px2, ry + (mRowH - mBsz) * 0.5f, mBsz, mBsz, ">", nextAct, mouse, 0, tfSmall_);
+            text(val, vx2, ry, vw2, mRowH, tfSmall_, kWhite, DWRITE_TEXT_ALIGNMENT_CENTER);
+            ry += mRowH + mGap;
+        };
+        auto poseYawRow = [&](int poseIdx, int yawDeg, UiAction poseAct, UiAction yawPrev, UiAction yawNext) {
+            static const char* kPoseNames[4] = {"STANDING", "CROUCH", "AIMING", "HIDDEN"};
+            mRowBg();
+            text("Pose & Angle", rx + sc(14), ry, sc(150), mRowH, tfSmall_, kWhite);
+            const float px2 = re - mBsz;
+            const float angW = sc(64);
+            const float angX = px2 - sc(4) - angW;
+            const float mx2 = angX - sc(4) - mBsz;
+            menuButton(mx2, ry + (mRowH - mBsz) * 0.5f, mBsz, mBsz, "<", yawPrev, mouse, 0, tfSmall_);
+            menuButton(px2, ry + (mRowH - mBsz) * 0.5f, mBsz, mBsz, ">", yawNext, mouse, 0, tfSmall_);
+            std::snprintf(buf, sizeof(buf), "%+d\xC2\xB0", yawDeg);
+            text(buf, angX, ry, angW, mRowH, tfSmall_, kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
+            // Compact 4-button pose bar
+            const float poseX = rx + sc(170), poseAvail = mx2 - poseX - sc(12);
+            const float pGap = sc(4), pW = (poseAvail - pGap * 3.0f) / 4.0f;
+            const int curPose = std::clamp(poseIdx, 0, 3);
+            for (int pi = 0; pi < 4; ++pi) {
+                menuButton(poseX + pi * (pW + pGap), ry + (mRowH - mBsz) * 0.5f, pW, mBsz, kPoseNames[pi],
+                           {poseAct.type, pi}, mouse, curPose == pi ? 2 : 0, tfSmall_);
+            }
+            ry += mRowH + mGap;
+        };
+        auto compactBar = [&](const char* label, const std::string& val, float frac, UiAction down, UiAction up) {
+            mRowBg();
+            text(label, rx + sc(14), ry, sc(195), mRowH, tfSmall_, kWhite);
+            const float px2 = re - mBsz;
+            const float vW2 = sc(170);
+            const float vx2 = px2 - sc(6) - vW2;
+            const float mx2 = vx2 - sc(6) - mBsz;
+            menuButton(mx2, ry + (mRowH - mBsz) * 0.5f, mBsz, mBsz, "\xE2\x88\x92", down, mouse, 0, tfSmall_);
+            menuButton(px2, ry + (mRowH - mBsz) * 0.5f, mBsz, mBsz, "+", up, mouse, 0, tfSmall_);
+            const float bw = vW2 - sc(52), by = ry + mRowH * 0.5f - sc(3);
+            fillRound(vx2 + sc(4), by, bw, sc(6), sc(3), rgba(1, 1, 1, 0.12f));
+            if (frac > 0.0f) fillRound(vx2 + sc(4), by, std::max(sc(6), bw * clampf(frac, 0.0f, 1.0f)), sc(6), sc(3), kAmber);
+            text(val, vx2 + bw + sc(6), ry, vW2 - bw - sc(6), mRowH, tfSmall_, kWhite, DWRITE_TEXT_ALIGNMENT_TRAILING);
+            ry += mRowH + mGap;
+        };
+        auto opLabel = [](int globalIdx, bool isFront) -> std::string {
+            Team s = Team::T;
+            int idx = 0;
+            resolveMenuOperator(globalIdx, isFront, s, idx);
+            return std::string(operatorDef(s, idx).name) + (s == Team::T ? " (A)" : " (B)");
+        };
+        auto gunLabel = [](WeaponId w) -> std::string {
+            return w == WeaponId::None ? std::string("UNARMED") : std::string(getWeaponSpec(w).name);
+        };
+
+        subHead("REAR MENU PLAYER (LOCKED INDEPENDENT OF PLAYABLE OPERATOR)");
+        cycleStep("Character", opLabel(settings.menuHeroRear, false), {UiAction::MenuHeroRear, -1}, {UiAction::MenuHeroRear, 1});
+        cycleStep("Weapon", gunLabel(settings.menuRearWeapon), {UiAction::MenuRearWeapon, -1}, {UiAction::MenuRearWeapon, 1});
+        cycleStep("Weapon wrap / skin", finishLabel(std::max(0, settings.menuRearSkin), settings.wraps),
+                  {UiAction::MenuRearSkin, -1}, {UiAction::MenuRearSkin, 1});
+        poseYawRow(settings.menuRearPose, settings.menuRearYaw, {UiAction::MenuRearPose, 0},
+                   {UiAction::MenuRearYaw, -15}, {UiAction::MenuRearYaw, 15});
+
+        ry += sc(5);
+        subHead("FRONT MENU PLAYER (LOCKED INDEPENDENT OF PLAYABLE OPERATOR)");
+        cycleStep("Character", opLabel(settings.menuHeroFront, true), {UiAction::MenuHeroFront, -1}, {UiAction::MenuHeroFront, 1});
+        cycleStep("Weapon", gunLabel(settings.menuFrontWeapon), {UiAction::MenuFrontWeapon, -1}, {UiAction::MenuFrontWeapon, 1});
+        cycleStep("Weapon wrap / skin", finishLabel(std::max(0, settings.menuFrontSkin), settings.wraps),
+                  {UiAction::MenuFrontSkin, -1}, {UiAction::MenuFrontSkin, 1});
+        poseYawRow(settings.menuFrontPose, settings.menuFrontYaw, {UiAction::MenuFrontPose, 0},
+                   {UiAction::MenuFrontYaw, -15}, {UiAction::MenuFrontYaw, 15});
+
+        ry += sc(5);
+        subHead("BACKGROUND IMAGE, BLUR & DARKNESS");
+        {
+            mRowBg();
+            text("Background image", rx + sc(14), ry, sc(165), mRowH, tfSmall_, kWhite);
+            std::string bgLabel = "DEFAULT BATTLEFIELD";
+            if (!settings.menuBgPath.empty()) {
+                size_t sl = settings.menuBgPath.find_last_of("\\/");
+                bgLabel = sl == std::string::npos ? settings.menuBgPath : settings.menuBgPath.substr(sl + 1);
+            }
+            text(bgLabel, rx + sc(180), ry, rw - sc(420), mRowH, tfSmall_, kDim);
+            menuButton(re - sc(222), ry + (mRowH - mBsz) * 0.5f, sc(130), mBsz, "CHOOSE IMAGE", {UiAction::MenuBgPick, 0}, mouse, 2, tfSmall_);
+            menuButton(re - sc(84), ry + (mRowH - mBsz) * 0.5f, sc(84), mBsz, "DEFAULT", {UiAction::MenuBgReset, 0}, mouse, 0, tfSmall_,
+                       !settings.menuBgPath.empty());
+            ry += mRowH + mGap;
+        }
+        std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(std::lround(clampf(settings.menuBgBlur, 0.0f, 1.0f) * 100.0f)));
+        compactBar("Background blur", buf, clampf(settings.menuBgBlur, 0.0f, 1.0f), {UiAction::MenuBgBlur, -1}, {UiAction::MenuBgBlur, 1});
+
+        const float darkNorm = clampf(settings.menuBgDarkness / 0.90f, 0.0f, 1.0f);
+        std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(std::lround(clampf(settings.menuBgDarkness, 0.0f, 0.90f) * 100.0f)));
+        compactBar("Background darkness", buf, darkNorm, {UiAction::MenuBgDark, -1}, {UiAction::MenuBgDark, 1});
+
+        const float footY = py + ph - sc(50);
+        fillRect(rx, footY - sc(8), rw, 1.0f, kEdge);
+        text("Menu players & weapons stay fixed when you change your playable operator", rx + sc(4), footY, rw - sc(200), sc(34),
+             tfSmall_, kFaintHud);
+        menuButton(rx + rw - sc(188), footY, sc(188), sc(34), "RESET MENU DESIGN", {UiAction::MenuDesignReset, 0}, mouse, 0, tfSmall_);
     } else {
+        const float gRowH = sc(40), gGap = sc(5), gBsz = sc(30);
+        auto gStepper = [&](const char* label, const std::string& value, float bar, UiAction down, UiAction up) {
+            fillRound(rx, ry, rw, gRowH, sc(7), rgba(1, 1, 1, 0.035f));
+            text(label, rx + sc(16), ry, sc(240), gRowH, tfBody_, kWhite);
+            const float px2 = re - gBsz, vx2 = px2 - sc(8) - valW, mx2 = vx2 - sc(8) - gBsz;
+            menuButton(mx2, ry + (gRowH - gBsz) * 0.5f, gBsz, gBsz, "\xE2\x88\x92", down, mouse, 0, tfMed_);
+            menuButton(px2, ry + (gRowH - gBsz) * 0.5f, gBsz, gBsz, "+", up, mouse, 0, tfMed_);
+            if (bar >= 0.0f) {
+                const float bw = valW - sc(58), by = ry + gRowH * 0.5f - sc(3);
+                fillRound(vx2 + sc(4), by, bw, sc(6), sc(3), rgba(1, 1, 1, 0.12f));
+                if (bar > 0.0f) fillRound(vx2 + sc(4), by, std::max(sc(6), bw * clampf(bar, 0.0f, 1.0f)), sc(6), sc(3), kAmber);
+                text(value, vx2 + bw + sc(8), ry, valW - bw - sc(8), gRowH, tfBody_, kWhite, DWRITE_TEXT_ALIGNMENT_TRAILING);
+            } else {
+                text(value, vx2, ry, valW, gRowH, tfMed_, kWhite, DWRITE_TEXT_ALIGNMENT_CENTER);
+            }
+            ry += gRowH + gGap;
+        };
+        auto gToggle = [&](const char* label, const char* value, bool on, UiAction action) {
+            const bool hover = mouse.x >= rx && mouse.x <= rx + rw && mouse.y >= ry && mouse.y <= ry + gRowH;
+            fillRound(rx, ry, rw, gRowH, sc(7), hover ? rgba(1, 1, 1, 0.08f) : rgba(1, 1, 1, 0.035f));
+            text(label, rx + sc(16), ry, sc(300), gRowH, tfBody_, kWhite);
+            const float vw = std::max(sc(96), textWidth(value, tfBody_) + sc(26)), vh = sc(28);
+            const float vx = re - vw, vy = ry + (gRowH - vh) * 0.5f;
+            fillRound(vx, vy, vw, vh, vh * 0.5f, on ? rgba(0.98f, 0.64f, 0.16f, 0.22f) : rgba(1, 1, 1, 0.08f));
+            strokeRound(vx + 0.5f, vy + 0.5f, vw - 1, vh - 1, vh * 0.5f, on ? kAmber : rgba(1, 1, 1, 0.25f));
+            text(value, vx, vy, vw, vh, tfBody_, on ? rgba(1.0f, 0.86f, 0.62f) : kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
+            clickTargets_.push_back({rx, ry, rw, gRowH, action});
+            ry += gRowH + gGap;
+        };
         std::snprintf(buf, sizeof(buf), "%.2f", settings.sensitivity);
-        stepper("Mouse sensitivity", buf, -1.0f, {UiAction::SensDown, 0}, {UiAction::SensUp, 0});
+        gStepper("Mouse sensitivity", buf, -1.0f, {UiAction::SensDown, 0}, {UiAction::SensUp, 0});
         const char* volNames[3] = {"Master volume", "Effects", "Interface"};
         const float volValues[3] = {settings.volume, settings.effectsVolume, settings.uiVolume};
         for (int ch = 0; ch < 3; ++ch) {
@@ -1568,13 +1816,34 @@ void Renderer::drawPauseMenu(const UiSettings& settings, bool muted, bool editor
             const bool off = ch == 0 && (muted || pct == 0);
             if (off) std::snprintf(buf, sizeof(buf), "OFF");
             else std::snprintf(buf, sizeof(buf), "%d%%", pct);
-            stepper(volNames[ch], buf, off ? 0.0f : volValues[ch], {UiAction::Volume, ch * 2}, {UiAction::Volume, ch * 2 + 1});
+            gStepper(volNames[ch], buf, off ? 0.0f : volValues[ch], {UiAction::Volume, ch * 2}, {UiAction::Volume, ch * 2 + 1});
         }
-        toggle("Scope", settings.scopeHold ? "TAP OR HOLD" : "TAP TO TOGGLE", settings.scopeHold, {UiAction::ToggleScopeMode, 0});
-        toggle("Gun position", settings.centredGun ? "CENTRE" : "RIGHT", settings.centredGun, {UiAction::ToggleGunPosition, 0});
-        toggle("Gun reflections", settings.gunReflections ? "ON" : "OFF", settings.gunReflections, {UiAction::ToggleGunReflections, 0});
-        toggle("VSync", settings.vsync ? "ON" : "OFF", settings.vsync, {UiAction::ToggleVsync, 0});
-        toggle("FPS counter", settings.showFps ? "ON" : "OFF", settings.showFps, {UiAction::ToggleFps, 0});
+        gToggle("Scope", settings.scopeHold ? "TAP OR HOLD" : "TAP TO TOGGLE", settings.scopeHold, {UiAction::ToggleScopeMode, 0});
+        gToggle("Gun position", settings.centredGun ? "CENTRE" : "RIGHT", settings.centredGun, {UiAction::ToggleGunPosition, 0});
+        gToggle("Corner slice", settings.cornerSlice ? "AUTO" : "OFF", settings.cornerSlice, {UiAction::ToggleCornerSlice, 0});
+        static const char* kEnemyLbls[3] = {"OFF", "AIM ONLY", "ALWAYS"};
+        const int elm = std::clamp(settings.enemyLabelMode, 0, 2);
+        gToggle("Enemy labels", kEnemyLbls[elm], elm > 0, {UiAction::CycleEnemyLabels, 0});
+
+        // ---- Bot AI Skill & Per-Map Bot Training ----
+        static const char* kBotSkills[4] = {"RECRUIT", "VETERAN", "ELITE", "SPEC OPS"};
+        gToggle("Bot skill tier", kBotSkills[std::clamp(settings.botSkill, 0, 3)], settings.botSkill >= 2, {UiAction::CycleBotSkill, 0});
+        {
+            const float cardH = sc(66);
+            fillRound(rx, ry, rw, cardH, sc(9), rgba(0.98f, 0.64f, 0.16f, 0.08f));
+            strokeRound(rx + 0.5f, ry + 0.5f, rw - 1, cardH - 1, sc(9), rgba(0.98f, 0.64f, 0.16f, 0.35f));
+            std::string mapLbl = levelName.empty() ? "ACTIVE MAP" : levelName;
+            for (char& c : mapLbl) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            text("BOT MAP TRAINING  \xC2\xB7  " + mapLbl, rx + sc(16), ry + sc(8), rw - sc(244), sc(20), tfSmall_, kAmber);
+            const std::string stats = botBrainSummary.empty() ? "Untrained \xE2\x80\x94 click TRAIN BOTS to teach lanes & cover"
+                                                              : botBrainSummary;
+            text(stats, rx + sc(16), ry + sc(30), rw - sc(244), sc(28), tfSmall_, kDim);
+            menuButton(rx + rw - sc(214), ry + sc(12), sc(198), sc(42), "TRAIN BOTS (+6 RDS)", {UiAction::TrainBotsOnMap, 0}, mouse, 1, tfSmall_);
+            ry += cardH + gGap;
+        }
+        gToggle("Gun reflections", settings.gunReflections ? "ON" : "OFF", settings.gunReflections, {UiAction::ToggleGunReflections, 0});
+        gToggle("VSync", settings.vsync ? "ON" : "OFF", settings.vsync, {UiAction::ToggleVsync, 0});
+        gToggle("FPS counter", settings.showFps ? "ON" : "OFF", settings.showFps, {UiAction::ToggleFps, 0});
     }
 }
 

@@ -12,30 +12,27 @@ namespace us {
 
 namespace {
 D2D1_COLOR_F rgba(float r, float g, float b, float a = 1.0f) { return D2D1::ColorF(r, g, b, a); }
-const D2D1_COLOR_F kWhite = rgba(1, 1, 1);
-const D2D1_COLOR_F kDim = rgba(0.72f, 0.75f, 0.80f);
-const D2D1_COLOR_F kFaint = rgba(0.50f, 0.54f, 0.60f);
-const D2D1_COLOR_F kAmber = rgba(0.98f, 0.64f, 0.16f);
-const D2D1_COLOR_F kGold = rgba(1.0f, 0.78f, 0.30f);
-const D2D1_COLOR_F kCyan = rgba(0.28f, 0.84f, 1.0f);
-const D2D1_COLOR_F kRed = rgba(0.94f, 0.28f, 0.24f);
-const D2D1_COLOR_F kGlass = rgba(0.055f, 0.065f, 0.088f, 0.78f);
-const D2D1_COLOR_F kGlassDeep = rgba(0.032f, 0.038f, 0.052f, 0.88f);
-const D2D1_COLOR_F kEdge = rgba(1, 1, 1, 0.11f);
+const D2D1_COLOR_F kWhite = rgba(0.90f, 0.91f, 0.92f);
+const D2D1_COLOR_F kDim = rgba(0.64f, 0.67f, 0.69f);
+const D2D1_COLOR_F kFaint = rgba(0.46f, 0.49f, 0.51f);
+const D2D1_COLOR_F kAmber = rgba(0.88f, 0.54f, 0.14f);
+const D2D1_COLOR_F kGold = rgba(0.92f, 0.70f, 0.28f);
+const D2D1_COLOR_F kCyan = rgba(0.28f, 0.74f, 0.88f);
+const D2D1_COLOR_F kRed = rgba(0.84f, 0.26f, 0.22f);
+const D2D1_COLOR_F kGlass = rgba(0.022f, 0.025f, 0.028f, 0.88f);
+const D2D1_COLOR_F kGlassDeep = rgba(0.014f, 0.016f, 0.019f, 0.92f);
+const D2D1_COLOR_F kEdge = rgba(1, 1, 1, 0.08f);
 
 std::string upperStr(std::string s) {
     for (char& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     return s;
 }
 
-// Where the two operators stand on the hangar dais, and which way they face (yaw 0 faces the camera).
-// (The camera looks down -Z, so +X is screen left: the player's operator stands slightly forward-left of the rival.)
-const Vec3 kSoldierAt{0.82f, 0.0f, 0.22f};
-const Vec3 kRobotAt{-0.88f, 0.0f, -0.42f};
-// The operator's rifle at the low ready: muzzle tipped down (radians, as Player::pitch: + looks up).
-const float kMenuGunPitch = -0.34f;
-// Half-turned toward the rival so the rifle shows heroically three-quarter side-on.
-const float kSoldierYaw = -0.72f;
+// Two-operator tactical stack framed compactly on the right side (camera looks down -Z, so -X is screen right).
+const Vec3 kStandHeroAt{-0.60f, 0.02f, -0.38f};
+const float kStandHeroYaw = 1.24f;
+const Vec3 kCrouchHeroAt{-0.08f, 0.00f, 0.42f};
+const float kCrouchHeroYaw = -0.58f;
 } // namespace
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -94,9 +91,9 @@ bool Renderer::menuButton(float x, float y, float w, float h, const char* label,
     return hover;
 }
 
-// A rounded glass panel (the menu's, pause menu's and HUD's boxes); alpha sets how see-through it is.
+// A rounded matte charcoal panel (the menu's, pause menu's and HUD's boxes); alpha sets how see-through it is.
 void Renderer::glass(float x, float y, float w, float h, float r, float alpha) {
-    fillRound(x, y, w, h, r, rgba(0.045f, 0.055f, 0.075f, alpha));
+    fillRound(x, y, w, h, r, rgba(0.018f, 0.020f, 0.023f, alpha));
     strokeRound(x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, r, kEdge);
 }
 
@@ -117,149 +114,128 @@ float Renderer::keyCap(float x, float cy, const std::string& key, IDWriteTextFor
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The 3D Tactical Hangar Staging Bay
+// Blurred Battlefield Map Backdrop (shared by Main Menu, Operators, Loadout & Multiplayer)
+// ---------------------------------------------------------------------------------------------------------------
+
+void Renderer::drawMenuBackdrop(float fov, float brightness, const UiSettings* settings) {
+    const std::string wantPath = (settings && !settings->menuBgPath.empty()) ? settings->menuBgPath : std::string();
+    const int wantBlur = settings ? static_cast<int>(std::lround(clampf(settings->menuBgBlur, 0.0f, 1.0f) * 24.0f)) : 0;
+    const float darkMul = settings ? clampf(1.22f - clampf(settings->menuBgDarkness, 0.0f, 0.90f) * 1.15f, 0.12f, 1.35f) : 1.0f;
+
+    if (!menuBgTried_ || wantPath != menuBgLoadedPath_ || wantBlur != menuBgLoadedBlur_) {
+        menuBgTried_ = true;
+        menuBgLoadedPath_ = wantPath;
+        menuBgLoadedBlur_ = wantBlur;
+        if (menuBg_.srv) {
+            menuBg_.srv->Release();
+            menuBg_ = {};
+        }
+        const unsigned maxDim = wantBlur > 0 ? 1280u : 1920u;
+        bool ok = false;
+        if (!wantPath.empty()) ok = loadImageFile(device_, wantPath, maxDim, 0, menuBg_, wantBlur);
+        if (!ok) {
+            if (!loadImageFile(device_, "textures\\menu_bg.png", maxDim, 0, menuBg_, wantBlur))
+                loadImageFile(device_, "..\\textures\\menu_bg.png", maxDim, 0, menuBg_, wantBlur);
+        }
+    }
+    if (!menuBg_.srv || !backdropQuad_.vb || !backdropQuad_.ib) return;
+
+    const float dist = 14.0f;
+    const float aspect = float(width_) / std::max(1.0f, float(height_));
+    const float imgAspect = (menuBg_.w > 0 && menuBg_.h > 0) ? float(menuBg_.w) / float(menuBg_.h) : (16.0f / 9.0f);
+    float halfH = dist * std::tan(fov * 0.5f) * 1.04f;
+    float halfW = halfH * aspect;
+    // Cover-fit: preserve the backdrop's 16:9 aspect without stretching on ultrawide or 4:3 viewports.
+    if (aspect > imgAspect) halfH = halfW / imgAspect;
+    else halfW = halfH * imgAspect;
+
+    const Mat4 world = Mat4::scale(halfW * 2.0f, halfH * 2.0f, 1.0f) * Mat4::translation(0.0f, 0.0f, dist) * camWorld_;
+    ctx_->OMSetDepthStencilState(dssNoWrite_, 0);
+    const float prevUnlit = unlitGain_;
+    unlitGain_ = brightness * darkMul;
+    uploadDrawTex(world, {1.0f, 1.0f, 1.0f}, 1.0f, true, menuBg_.srv, 1.0f, true);
+    UINT stride = sizeof(Vertex), off = 0;
+    ctx_->IASetInputLayout(layout_);
+    ctx_->VSSetShader(vs_, nullptr, 0);
+    ctx_->PSSetShader(ps_, nullptr, 0);
+    ctx_->IASetVertexBuffers(0, 1, &backdropQuad_.vb, &stride, &off);
+    ctx_->IASetIndexBuffer(backdropQuad_.ib, DXGI_FORMAT_R32_UINT, 0);
+    ctx_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx_->DrawIndexed(backdropQuad_.indexCount, 0, 0);
+    unlitGain_ = prevUnlit;
+    ctx_->OMSetDepthStencilState(dssDefault_, 0);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The 3D Matte Tactical Battlefield Menu Stage
 // ---------------------------------------------------------------------------------------------------------------
 
 void Renderer::renderMenuScene(const FrameParams& fp) {
     ID3D11RenderTargetView* rtv = msaaRtv_ ? msaaRtv_ : hdrRtv_;
     D3D11_VIEWPORT vp{0, 0, float(sceneW_), float(sceneH_), 0, 1};
     const float t = fp.time;
-    const float dt = clampf(fp.dt > 0.0f ? fp.dt : 0.016f, 0.001f, 0.05f);
 
-    // Smooth damped mouse-parallax layered onto slow cinematic breathing & dolly.
-    const float nx = clampf(float(fp.mouse.x) / std::max(1.0f, float(width_)) - 0.5f, -0.5f, 0.5f);
-    const float ny = clampf(float(fp.mouse.y) / std::max(1.0f, float(height_)) - 0.5f, -0.5f, 0.5f);
-    const float kPar = 1.0f - std::exp(-dt * 4.5f);
-    menuCamX_ += (nx * 0.32f - menuCamX_) * kPar;
-    menuCamY_ += (-ny * 0.14f - menuCamY_) * kPar;
-
-    // Frame the two operators cleanly on the right two-thirds of the viewport beside the command card.
-    const float fov = 0.48f;
-    const Vec3 target{0.08f, 1.04f, -0.18f};
-    const float dist = 6.25f;
-    const float freeCentre = float(width_) * 0.665f;
-    const float offsetNdc = (freeCentre / float(width_)) * 2.0f - 1.0f;
-    const float aspect = float(width_) / std::max(1.0f, float(height_));
-    const float side = offsetNdc * std::tan(fov * 0.5f) * aspect * dist;
-    const float drift = std::sin(t * 0.12f) * 0.36f + menuCamX_;
-    const float breathe = 0.06f * std::sin(t * 0.18f) + 0.025f * std::cos(t * 0.35f) + menuCamY_;
-    const float dolly = std::sin(t * 0.08f) * 0.20f;
-    const Vec3 eye = target + Vec3{side + drift, 0.06f + breathe, dist + dolly};
-    const Vec3 look = target + Vec3{side, 0.0f, 0.0f} - eye;
+    // Pulled-back tactical showcase camera: characters sit smaller & cleanly framed on the right without cropping.
+    const float fov = 0.45f;
+    const Vec3 eye{0.42f, 1.24f, 3.85f};
+    const Vec3 target{0.36f, 1.04f, -0.25f};
+    const Vec3 look = target - eye;
     setCamera(eye, std::atan2(look.x, look.z), std::asin(std::clamp(look.y / std::max(1e-4f, length(look)), -1.0f, 1.0f)), fov,
               0.05f, 80.0f);
 
-    // Rich studio 3-point lighting: warm tungsten-amber key from left, tactical ice-cyan rim from right, crisp overhead fill.
+    // Balanced neutral studio/overcast tactical lighting so human skin reads naturally with zero red color cast.
     const Vec3 savedSun = sunDir_;
     Vec3 savedAmb[6];
     for (int i = 0; i < 6; ++i) savedAmb[i] = ambCube_[i];
-    sunDir_ = normalize(Vec3{-0.52f, 0.66f, 0.54f});
-    const Vec3 amb[6] = {{0.10f, 0.28f, 0.42f}, {0.42f, 0.25f, 0.10f}, {0.34f, 0.36f, 0.40f},
-                         {0.04f, 0.05f, 0.07f}, {0.26f, 0.28f, 0.33f}, {0.10f, 0.18f, 0.30f}};
+    sunDir_ = normalize(Vec3{0.26f, 0.72f, 0.64f});
+    const Vec3 amb[6] = {
+        {0.18f, 0.175f, 0.165f}, // +X (neutral warm daylight fill — avoids reddening the front operator's face)
+        {0.11f, 0.125f, 0.145f}, // -X (cool twilight steel edge rim on right)
+        {0.24f, 0.255f, 0.275f}, // +Y (overcast sky fill)
+        {0.055f, 0.058f, 0.056f}, // -Y (matte dark asphalt bounce)
+        {0.185f, 0.185f, 0.19f}, // +Z (clean balanced front fill)
+        {0.09f, 0.10f, 0.11f},   // -Z (subtle background edge separation)
+    };
     for (int i = 0; i < 6; ++i) ambCube_[i] = amb[i];
     useShadowMap_ = false;
     aoUse_ = false;
 
-    float clear[4] = {0.012f, 0.016f, 0.025f, 1.0f};
+    float clear[4] = {0.014f, 0.016f, 0.017f, 1.0f};
     ctx_->ClearRenderTargetView(rtv, clear);
     ctx_->ClearDepthStencilView(dsv_, D3D11_CLEAR_DEPTH, 1.0f, 0);
     ctx_->OMSetRenderTargets(1, &rtv, dsv_);
     ctx_->RSSetViewports(1, &vp);
 
-    // Hangar floor deck + stepped two-tier tactical briefing dais.
-    const Mat4 up = Mat4::rotationX(kPi * 0.5f);
-    setMaterial({0.36f, 48.0f, 0.05f, 1.0f});
-    drawMesh(cyl_, Mat4::scale(34.0f, 34.0f, 0.02f) * up * Mat4::translation(0.0f, -0.07f, 0.0f), {0.026f, 0.030f, 0.038f});
-    // Outer metallic plinth lip + inner brushed tactical pad.
-    drawMesh(cyl_, Mat4::scale(6.8f, 6.8f, 0.04f) * up * Mat4::translation(0.0f, -0.04f, -0.25f), {0.052f, 0.058f, 0.070f});
-    drawMesh(cyl_, Mat4::scale(5.6f, 5.6f, 0.045f) * up * Mat4::translation(0.0f, -0.022f, -0.25f), {0.078f, 0.085f, 0.100f});
-    resetMaterial();
+    // Blurred battlefield map backdrop (supports live custom background, blur & darkness from Settings -> Menu Design).
+    drawMenuBackdrop(fov, 0.92f, fp.settings);
 
-    // Split glowing perimeter trim around the staging dais (amber on player's side, cyan on rival's side).
-    {
-        const int segs = 56;
-        const float r = 2.84f;
-        for (int k = 0; k < segs; ++k) {
-            const float a = (k + 0.5f) * kTwoPi / segs;
-            const float sx = std::sin(a) * r, sz = -0.25f + std::cos(a) * r;
-            const float mix = clampf(0.5f - sx * 0.25f, 0.0f, 1.0f);
-            const Vec3 col{lerpf(1.0f, 0.22f, mix), lerpf(0.60f, 0.80f, mix), lerpf(0.14f, 1.0f, mix)};
-            const float segL = kTwoPi * r / segs * 0.72f;
-            drawMesh(cube_, Mat4::scale(segL, 0.012f, 0.024f) * Mat4::rotationY(a) * Mat4::translation(sx, 0.002f, sz), col * 0.42f, 1.0f, true);
-        }
-    }
-
-    // Subtle floor tactical alignment strips leading toward the dais.
-    for (int sideSign : {-1, 1}) {
-        const Vec3 stripCol = sideSign > 0 ? Vec3{1.0f, 0.58f, 0.14f} * 0.26f : Vec3{0.22f, 0.78f, 1.0f} * 0.26f;
-        drawMesh(cube_, Mat4::scale(0.022f, 0.006f, 5.2f) * Mat4::translation(sideSign * 3.15f, -0.052f, -1.6f), stripCol, 1.0f, true);
-    }
-
-    // Architectural hangar rear bay wall + vertical structural steel buttresses + overhead gantry truss.
-    setMaterial({0.14f, 18.0f, 0.03f, 1.0f});
-    drawMesh(cube_, Mat4::scale(44.0f, 15.0f, 0.3f) * Mat4::translation(0.0f, 6.2f, -6.6f), {0.024f, 0.028f, 0.036f});
-    for (int p = -2; p <= 2; ++p) {
-        const float px = p * 2.45f;
-        drawMesh(cube_, Mat4::scale(0.36f, 7.6f, 0.55f) * Mat4::translation(px, 3.6f, -6.22f), {0.044f, 0.050f, 0.062f});
-        drawMesh(cube_, Mat4::scale(0.46f, 0.28f, 0.72f) * Mat4::translation(px, 0.14f, -6.14f), {0.058f, 0.064f, 0.078f});
-    }
-    // Overhead lighting gantry beam spanning the bay.
-    drawMesh(cube_, Mat4::scale(16.0f, 0.24f, 0.36f) * Mat4::translation(0.0f, 3.85f, -4.6f), {0.040f, 0.046f, 0.058f});
-    drawMesh(cube_, Mat4::scale(16.0f, 0.12f, 0.22f) * Mat4::translation(0.0f, 4.35f, -4.6f), {0.034f, 0.040f, 0.050f});
-    // Low-profile armored equipment monoliths flanking the mid-background for strong 3D depth parallax.
-    drawMesh(cube_, Mat4::scale(1.15f, 0.85f, 0.65f) * Mat4::rotationY(0.32f) * Mat4::translation(2.85f, 0.40f, -2.95f), {0.048f, 0.052f, 0.060f});
-    drawMesh(cube_, Mat4::scale(0.75f, 0.55f, 0.55f) * Mat4::rotationY(0.22f) * Mat4::translation(3.55f, 0.25f, -2.25f), {0.042f, 0.046f, 0.054f});
-    drawMesh(cube_, Mat4::scale(1.20f, 0.90f, 0.70f) * Mat4::rotationY(-0.38f) * Mat4::translation(-2.95f, 0.42f, -3.15f), {0.045f, 0.052f, 0.064f});
-    drawMesh(cube_, Mat4::scale(0.72f, 0.52f, 0.55f) * Mat4::rotationY(-0.24f) * Mat4::translation(-3.65f, 0.24f, -2.40f), {0.038f, 0.044f, 0.056f});
-    resetMaterial();
-
-    // Emissive architectural light strips: dual-tone vertical blades, overhead gantry fixtures, and crisp horizon bar.
-    for (int k = 0; k < 7; ++k) {
-        const float sx = 0.75f + k * 0.92f;
-        const float hgt = 3.55f - (k % 3) * 0.68f;
-        const float b = (0.58f + 0.22f * std::sin(t * 0.85f + k * 1.25f)) * (1.0f - k * 0.095f);
-        drawMesh(cube_, Mat4::scale(0.045f, hgt, 0.02f) * Mat4::translation(sx, 0.42f + hgt * 0.5f, -6.38f), Vec3{1.0f, 0.58f, 0.14f} * b, 1.0f, true);
-        drawMesh(cube_, Mat4::scale(0.045f, hgt, 0.02f) * Mat4::translation(-sx, 0.42f + hgt * 0.5f, -6.38f), Vec3{0.20f, 0.76f, 1.0f} * b, 1.0f, true);
-    }
-    // Overhead gantry light bars (amber left, cyan right).
-    drawMesh(cube_, Mat4::scale(1.6f, 0.04f, 0.10f) * Mat4::translation(1.3f, 3.71f, -4.55f), Vec3{1.0f, 0.74f, 0.38f} * 0.95f, 1.0f, true);
-    drawMesh(cube_, Mat4::scale(1.6f, 0.04f, 0.10f) * Mat4::translation(-1.3f, 3.71f, -4.55f), Vec3{0.35f, 0.85f, 1.0f} * 0.95f, 1.0f, true);
-    drawMesh(cube_, Mat4::scale(15.0f, 0.025f, 0.02f) * Mat4::translation(0.0f, 0.28f, -6.38f), Vec3{0.55f, 0.60f, 0.68f} * 0.38f, 1.0f, true);
-
-    // Double concentric counter-rotating Vectorpoint floor reticles under both operators.
-    auto ring = [&](const Vec3& c, float r, const Vec3& col, float strength, int n, float fillFrac, float rot) {
-        for (int k = 0; k < n; ++k) {
-            const float a = rot + (k + 0.5f) * kTwoPi / n;
-            const float seg = kTwoPi * r / n * fillFrac;
-            drawMesh(cube_, Mat4::scale(seg, 0.011f, 0.028f) * Mat4::rotationY(a) * Mat4::translation(c.x + std::sin(a) * r, 0.006f, c.z + std::cos(a) * r),
-                     col * strength, 1.0f, true);
-        }
-    };
-    const float pulse = 0.5f + 0.5f * std::sin(t * 1.6f);
-    ring(kSoldierAt, 0.54f, {1.0f, 0.64f, 0.18f}, 0.65f + 0.22f * pulse, 36, 0.65f, t * 0.08f);
-    ring(kSoldierAt, 0.70f, {1.0f, 0.64f, 0.18f}, 0.28f + 0.10f * pulse, 12, 0.26f, -t * 0.14f);
-    ring(kRobotAt, 0.58f, {0.26f, 0.84f, 1.0f}, 0.65f + 0.22f * (1.0f - pulse), 36, 0.65f, -t * 0.08f);
-    ring(kRobotAt, 0.74f, {0.26f, 0.84f, 1.0f}, 0.28f + 0.10f * (1.0f - pulse), 12, 0.26f, t * 0.14f);
-
-    // The two live 3D operators idling at the low ready: your operator with your equipped rifle & custom skin/wrap,
-    // and the OPFOR rival holding a contrasting factory-finish rifle so your custom loadout stands out as the centerpiece.
+    // Two-operator tactical stack driven exclusively by Menu Design settings (decoupled from gameplay character/loadout).
     menuTag_[0].ok = menuTag_[1].ok = false;
-    const WeaponId myGun = fp.settings->primaryPick;
-    const int mySkin = fp.settings->skins[static_cast<int>(myGun)];
-    const WeaponId rivalGun = (myGun == WeaponId::M4A4) ? WeaponId::M4A1S : WeaponId::M4A4;
-    auto stand = [&](int slot, const Vec3& at, float yaw, int team, int tag, WeaponId w, int skin) {
-        if (slot < 0 || !models_.hasCharacter(slot)) return;
+    const WeaponId rearGun = fp.settings->menuRearWeapon;
+    const WeaponId frontGun = fp.settings->menuFrontWeapon;
+    const int rearSkin = std::max(0, fp.settings->menuRearSkin);
+    const int frontSkin = std::max(0, fp.settings->menuFrontSkin);
+    const int rearPose = std::clamp(fp.settings->menuRearPose, 0, 3);
+    const int frontPose = std::clamp(fp.settings->menuFrontPose, 0, 3);
+    const float rearYaw = kStandHeroYaw + static_cast<float>(fp.settings->menuRearYaw) * kPi / 180.0f;
+    const float frontYaw = kCrouchHeroYaw + static_cast<float>(fp.settings->menuFrontYaw) * kPi / 180.0f;
+    auto poseHero = [&](int slot, const Vec3& at, float yaw, int poseMode, float pitch, Team side, int tag, WeaponId w, int skin) {
+        if (poseMode == 3 || slot < 0 || !models_.hasCharacter(slot)) return; // 3 = Hidden
         CharacterAnim anim;
-        anim.time = t + tag * 1.7f;
-        const Team side = team == 0 ? Team::T : Team::CT;
+        anim.time = 0.0f; // completely still menu showcase pose (no breathing or idle sway)
+        const float duck = (poseMode == 1) ? 1.0f : (poseMode == 2 ? (tag == 1 ? 0.85f : 0.0f) : 0.0f);
+        const float aim = (poseMode == 2) ? 0.92f : 0.0f;
+        anim.duck = duck;
+        anim.aim = aim;
+        const int teamIdx = sideIndex(side);
         bool armed = w != WeaponId::None && models_.weapon(w, side);
         anim.armed = armed;
         Mat4 gunLocal = Mat4::identity();
         if (armed) {
-            anim.pitch = kMenuGunPitch;
+            anim.pitch = pitch;
             const CharacterMotion motion = computeCharacterMotion(anim);
             const WeaponHold hold =
-                computeWeaponHold(weaponRig(w, side), getWeaponSpec(w).category, motion, anim.pitch, 0.0f, 0.0f, 0.0f, 0.0f);
+                computeWeaponHold(weaponRig(w, side), getWeaponSpec(w).category, motion, anim.pitch, aim, 0.0f, 0.0f, 0.0f);
             gunLocal = hold.gun;
             anim.ikRight = true;
             anim.handR = hold.handR;
@@ -273,60 +249,36 @@ void Renderer::renderMenuScene(const FrameParams& fp) {
         const float scl = models_.characterScale(slot);
         const float lift = -std::min(0.0f, models_.characterFoot(slot));
         const Mat4 world = Mat4::translation(0, lift, 0) * Mat4::scale(scl, scl, scl) * Mat4::rotationY(yaw) * Mat4::translation(at.x, at.y, at.z);
-        setMaterial({0.10f, 16.0f, 0.08f, 1.08f});
-        drawModelParts(models_.characterParts(slot), world, bones, boneCount, 1.0f, team);
+        // Natural matte tactical lighting with balanced key shadow (0.58) so skin never picks up a red shadow-terminator cast.
+        setMaterial({0.02f, 5.0f, 0.02f, 0.66f});
+        activeMod_ = fp.modLoadout[teamIdx];
+        activeModSlot_ = slot;
+        drawModelParts(models_.characterParts(slot), world, bones, boneCount, 0.58f, teamIdx);
+        activeMod_ = nullptr;
+        activeModSlot_ = -1;
         resetMaterial();
-        if (armed) drawWeaponModel(w, gunLocal * world, 1.0f, false, {}, side, skin);
-        queueAlpha(Mat4::scale(0.64f, 0.004f, 0.50f) * Mat4::translation(at.x, 0.004f, at.z), {0, 0, 0}, 0.55f, true, true, at);
+        if (armed) drawWeaponModel(w, gunLocal * world, 0.55f, false, {}, side, skin);
         float sx, sy;
-        if (worldToScreen(at + Vec3{0.0f, -0.06f, 0.52f}, sx, sy)) menuTag_[tag] = {sx, sy, true};
+        if (worldToScreen(at + Vec3{0.0f, 1.4f, 0.0f}, sx, sy)) menuTag_[tag] = {sx, sy, true};
     };
-    stand(fp.menuHero[0], kSoldierAt, kSoldierYaw, 0, 0, myGun, mySkin);
-    stand(fp.menuHero[1], kRobotAt, -0.42f, 1, 1, rivalGun, 0);
-
-    // Soft feathered studio backlight halos behind each operator (layered ultra-low-alpha spheres -> smooth volumetric falloff, zero hard edges).
-    for (int layer = 0; layer < 5; ++layer) {
-        const float r = 1.05f + layer * 0.42f;
-        const float a = 0.011f / (1.0f + layer * 0.25f);
-        queueAlpha(Mat4::scale(r * 0.95f, r * 1.45f, r * 0.5f) * Mat4::translation(0.95f, 1.65f, -3.4f),
-                   {1.0f, 0.62f, 0.18f}, a, true, true, {0.95f, 1.65f, -3.4f - layer * 0.05f});
-        queueAlpha(Mat4::scale(r * 0.95f, r * 1.45f, r * 0.5f) * Mat4::translation(-1.05f, 1.65f, -3.6f),
-                   {0.22f, 0.80f, 1.0f}, a, true, true, {-1.05f, 1.65f, -3.6f - layer * 0.05f});
-    }
-
-    // Floating atmospheric light-shaft dust motes tinted warm amber on the operator side and cool cyan on the rival side.
-    auto menuHash = [](int a, int b) -> float {
-        uint32_t h = static_cast<uint32_t>(a) * 747796405u + static_cast<uint32_t>(b) * 2891336453u + 277803737u;
-        h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
-        h ^= h >> 22u;
-        return float(h & 0xFFFFu) / 65535.0f;
-    };
-    for (int i = 0; i < 52; ++i) {
-        const float s0 = menuHash(i, 71);
-        const float s1 = menuHash(i, 137);
-        const float s2 = menuHash(i, 211);
-        const float px = (s0 - 0.5f) * 8.0f + std::sin(t * (0.26f + 0.20f * s1) + i * 1.7f) * 0.45f;
-        const float py = 0.20f + std::fmod(s1 * 3.4f + t * (0.048f + 0.042f * s2), 3.4f);
-        const float pz = -4.6f + s2 * 6.8f + std::cos(t * (0.20f + 0.16f * s0) + i * 2.1f) * 0.35f;
-        const float sz = 0.012f + 0.015f * menuHash(i, 313);
-        const float tw = 0.18f + 0.26f * (0.5f + 0.5f * std::sin(t * (1.0f + s2 * 1.4f) + i * 2.7f));
-        const float sideMix = clampf(0.5f - px * 0.22f, 0.0f, 1.0f);
-        const Vec3 col = Vec3{lerpf(1.0f, 0.30f, sideMix), lerpf(0.68f, 0.85f, sideMix), lerpf(0.24f, 1.0f, sideMix)} * 1.40f;
-        queueAlpha(Mat4::scale(sz, sz, sz) * Mat4::translation(px, py, pz), col, tw, true, true, {px, py, pz});
-    }
+    // Standing upper-right operator slot
+    poseHero(fp.menuHero[0], kStandHeroAt, rearYaw, rearPose, 0.04f, fp.menuHeroTeam[0], 0, rearGun, rearSkin);
+    // Foreground lower-right operator slot
+    poseHero(fp.menuHero[1], kCrouchHeroAt, frontYaw, frontPose, 0.16f, fp.menuHeroTeam[1], 1, frontGun, frontSkin);
 
     flushAlpha();
 
     sunDir_ = savedSun;
     for (int i = 0; i < 6; ++i) ambCube_[i] = savedAmb[i];
-    fixedExposure_ = 1.0f;
+    fixedExposure_ = 0.68f;
     postProcess(fp.dt);
     fixedExposure_ = 0.0f;
 
     beginHud();
     if (fp.mode == ScreenMode::Multiplayer && fp.net) drawMultiplayer(fp);
     else if (fp.menuSettingsOpen && fp.settings)
-        drawPauseMenu(*fp.settings, fp.muted, false, fp.mouse, false, fp.settingsTab, true, fp.rebindAction, fp.keybindScroll);
+        drawPauseMenu(*fp.settings, fp.muted, false, fp.mouse, false, fp.settingsTab, true, fp.rebindAction, fp.keybindScroll,
+                      fp.levelName, fp.botBrainSummary);
     else drawMainMenu(fp);
     endHud();
     captureIfRequested();
@@ -500,7 +452,7 @@ void Renderer::drawMultiplayer(const FrameParams& fp) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// AAA Vectorpoint Main Menu
+// Minimalist Tactical Main Menu (Floating Typography, Glowing Gold Rail, Optional Match Setup Flyout)
 // ---------------------------------------------------------------------------------------------------------------
 
 void Renderer::drawMainMenu(const FrameParams& fp) {
@@ -508,366 +460,418 @@ void Renderer::drawMainMenu(const FrameParams& fp) {
     const POINT mouse = fp.mouse;
     const float W = float(width_), H = float(height_);
 
-    // Cinematic edge vignettes: smooth left command backdrop, subtle right vignette, top & bottom framing.
-    fillRect(0, 0, W * 0.19f, H, rgba(0.010f, 0.013f, 0.020f, 0.88f));
-    fillGradient(W * 0.19f, 0, W * 0.36f, H, rgba(0.010f, 0.013f, 0.020f, 0.88f), rgba(0.010f, 0.013f, 0.020f, 0.0f), false);
-    fillGradient(W * 0.84f, 0, W * 0.16f, H, rgba(0.010f, 0.013f, 0.020f, 0.0f), rgba(0.010f, 0.013f, 0.020f, 0.42f), false);
-    fillGradient(0, H - sc(120), W, sc(120), rgba(0.0f, 0.0f, 0.0f, 0.0f), rgba(0.008f, 0.010f, 0.016f, 0.82f), true);
+    // Soft matte atmospheric scrim so left text stays effortlessly legible while the blurred battlefield,
+    // burning jeep embers, and ruined skyline remain rich and visible behind the matte foreground operators.
+    fillRect(0, 0, W * 0.06f, H, rgba(0.012f, 0.014f, 0.015f, 0.72f));
+    fillGradient(W * 0.06f, 0, W * 0.34f, H, rgba(0.012f, 0.014f, 0.015f, 0.72f), rgba(0.012f, 0.014f, 0.015f, 0.0f), false);
+    fillGradient(0, 0, W, H * 0.16f, rgba(0.010f, 0.012f, 0.013f, 0.56f), rgba(0.010f, 0.012f, 0.013f, 0.0f), true);
+    fillGradient(0, H * 0.78f, W, H * 0.22f, rgba(0.010f, 0.012f, 0.013f, 0.0f), rgba(0.010f, 0.012f, 0.013f, 0.72f), true);
 
-    // -------------------------------------------------------------------------
-    // 1. AAA Full-Width Top Navigation Bar (PLAY | LOADOUT | OPERATORS | MAP BUILDER | SETTINGS)
-    // -------------------------------------------------------------------------
-    const float navH = sc(66);
-    fillRect(0, 0, W, navH, rgba(0.024f, 0.029f, 0.042f, 0.88f));
-    fillRect(0, navH - 1.0f, W, 1.0f, rgba(1, 1, 1, 0.12f));
+    const D2D1_COLOR_F kGoldMute = rgba(0.80f, 0.60f, 0.28f, 0.88f);
+    const D2D1_COLOR_F kSilver = rgba(0.78f, 0.80f, 0.82f, 0.90f);
+    const D2D1_COLOR_F kStatus = rgba(0.64f, 0.67f, 0.66f, 0.68f);
 
-    // Geometric Vectorpoint emblem (precision angled chevron converging on a cyan vector dot) + header wordmark.
-    {
-        const float ex = sc(34), ey = navH * 0.5f;
-        const float r = sc(11);
-        // Angled tactical chevron '>' pointing to the precision target dot.
-        line(ex, ey - r, ex + sc(12), ey, kAmber, sc(3.0f));
-        line(ex, ey + r, ex + sc(12), ey, kAmber, sc(3.0f));
-        line(ex - sc(5), ey - r * 0.55f, ex + sc(2), ey, rgba(0.98f, 0.64f, 0.16f, 0.45f), sc(2.0f));
-        line(ex - sc(5), ey + r * 0.55f, ex + sc(2), ey, rgba(0.98f, 0.64f, 0.16f, 0.45f), sc(2.0f));
-        fillCircle(ex + sc(19), ey, sc(3.6f), kCyan);
-        strokeRound(ex + sc(13), ey - sc(6), sc(12), sc(12), sc(6), rgba(0.28f, 0.84f, 1.0f, 0.35f), sc(1.2f));
-
-        const float wx = ex + sc(34);
-        const float vw = textWidth("VECTOR", tfMed_);
-        text("VECTOR", wx, 0, vw + sc(6), navH, tfMed_, kWhite);
-        text("POINT", wx + vw - sc(1), 0, sc(120), navH, tfMed_, kAmber);
-    }
-
-    // Center-left primary navigation tabs.
-    {
-        struct NavItem { const char* label; UiAction action; bool active; };
-        const NavItem nav[] = {
-            {"PLAY",        {UiAction::None, 0},           true},
-            {"LOADOUT",     {UiAction::OpenLoadout, 0},    false},
-            {"OPERATORS",   {UiAction::OpenCharacters, 0}, false},
-            {"MAP BUILDER", {UiAction::OpenEditor, 0},     false},
-            {"SETTINGS",    {UiAction::OpenSettings, 0},   false},
+    // Helper: tiny crisp D2D vector icons for minimalist menu items
+    auto drawIcon = [&](int kind, float cx, float cy, float r, D2D1_COLOR_F col) {
+        brush_->SetColor(col);
+        const float sw = std::max(1.2f, sc(1.45f));
+        auto line = [&](float x0, float y0, float x1, float y1) {
+            d2dRt_->DrawLine(D2D1::Point2F(x0, y0), D2D1::Point2F(x1, y1), brush_, sw);
         };
-        float nx = sc(310);
-        for (const NavItem& it : nav) {
-            const float tw = std::max(sc(104), textWidth(it.label, tfBody_) + sc(42));
-            const bool hov = mouse.x >= nx && mouse.x <= nx + tw && mouse.y >= 0 && mouse.y <= navH;
-            if (it.active) {
-                fillGradient(nx, 0, tw, navH, rgba(0.98f, 0.64f, 0.16f, 0.16f), rgba(0.98f, 0.64f, 0.16f, 0.03f), true);
-                fillRect(nx + sc(10), navH - sc(3), tw - sc(20), sc(3), kAmber);
-            } else if (hov) {
-                fillRect(nx, 0, tw, navH, rgba(1, 1, 1, 0.055f));
-                fillRect(nx + sc(14), navH - sc(2), tw - sc(28), sc(2), rgba(1, 1, 1, 0.45f));
+        auto circle = [&](float x, float y, float rad) {
+            d2dRt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(x, y), rad, rad), brush_, sw);
+        };
+        switch (kind) {
+        case 0: // Reticle / Play
+            circle(cx, cy, r * 0.78f);
+            line(cx - r * 1.15f, cy, cx - r * 0.45f, cy);
+            line(cx + r * 0.45f, cy, cx + r * 1.15f, cy);
+            line(cx, cy - r * 1.15f, cx, cy - r * 0.45f);
+            line(cx, cy + r * 0.45f, cx, cy + r * 1.15f);
+            break;
+        case 1: // Create Match (card / sliders)
+            d2dRt_->DrawRectangle(D2D1::RectF(cx - r * 0.75f, cy - r * 0.85f, cx + r * 0.75f, cy + r * 0.85f), brush_, sw);
+            line(cx - r * 0.35f, cy - r * 0.25f, cx + r * 0.35f, cy - r * 0.25f);
+            line(cx - r * 0.35f, cy + r * 0.25f, cx + r * 0.35f, cy + r * 0.25f);
+            break;
+        case 2: // Multiplayer (globe)
+            circle(cx, cy, r * 0.85f);
+            line(cx - r * 0.85f, cy, cx + r * 0.85f, cy);
+            d2dRt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r * 0.40f, r * 0.85f), brush_, sw);
+            break;
+        case 3: // Loadout (rifle/crate)
+            d2dRt_->DrawRectangle(D2D1::RectF(cx - r * 0.90f, cy - r * 0.45f, cx + r * 0.90f, cy + r * 0.55f), brush_, sw);
+            line(cx - r * 0.45f, cy - r * 0.45f, cx - r * 0.45f, cy - r * 0.82f);
+            line(cx + r * 0.45f, cy - r * 0.45f, cx + r * 0.45f, cy - r * 0.82f);
+            line(cx - r * 0.45f, cy - r * 0.82f, cx + r * 0.45f, cy - r * 0.82f);
+            break;
+        case 4: // Operators (helmet / operator silhouette)
+            circle(cx, cy - r * 0.32f, r * 0.44f);
+            line(cx - r * 0.80f, cy + r * 0.82f, cx - r * 0.55f, cy + r * 0.25f);
+            line(cx - r * 0.55f, cy + r * 0.25f, cx + r * 0.55f, cy + r * 0.25f);
+            line(cx + r * 0.55f, cy + r * 0.25f, cx + r * 0.80f, cy + r * 0.82f);
+            break;
+        case 5: // Map Builder (grid)
+            d2dRt_->DrawRectangle(D2D1::RectF(cx - r * 0.80f, cy - r * 0.80f, cx + r * 0.80f, cy + r * 0.80f), brush_, sw);
+            line(cx, cy - r * 0.80f, cx, cy + r * 0.80f);
+            line(cx - r * 0.80f, cy, cx + r * 0.80f, cy);
+            break;
+        case 6: // Options (gear)
+            circle(cx, cy, r * 0.42f);
+            for (int k = 0; k < 8; ++k) {
+                const float a = k * (kTwoPi / 8.0f);
+                line(cx + std::cos(a) * r * 0.58f, cy + std::sin(a) * r * 0.58f,
+                     cx + std::cos(a) * r * 0.95f, cy + std::sin(a) * r * 0.95f);
             }
-            text(it.label, nx, 0, tw, navH, tfBody_, it.active ? kWhite : (hov ? kWhite : kDim), DWRITE_TEXT_ALIGNMENT_CENTER);
-            if (!it.active) clickTargets_.push_back({nx, 0, tw, navH, it.action});
-            nx += tw + sc(4);
+            break;
+        case 7: // Practice (target)
+            circle(cx, cy, r * 0.85f);
+            circle(cx, cy, r * 0.36f);
+            break;
+        case 8: // Quit (power)
+            circle(cx, cy + r * 0.08f, r * 0.72f);
+            line(cx, cy - r * 0.95f, cx, cy + r * 0.05f);
+            break;
         }
+    };
+
+    // 1. Top-Left Subtle Operation Status (matching "◎ OPÉRATION EN COURS · STAND BY")
+    {
+        static const char* kModeTag[3] = {"CAPTURE FLAG", "BOMB", "100 POINTS"};
+        const int pick = std::clamp(settings.objective, 0, 2);
+        const int n = std::clamp(settings.teamSize, 1, VersusConfig::kMaxTeam);
+        const float sx = sc(44), sy = sc(32);
+        drawIcon(0, sx + sc(8), sy + sc(10), sc(8), kStatus);
+        text("OPERATION ACTIVE  \xC2\xB7  STANDBY", sx + sc(26), sy, sc(380), sc(20), tfSmall_, kStatus);
+        char cfg[128];
+        std::snprintf(cfg, sizeof(cfg), "%s  \xC2\xB7  %s  \xC2\xB7  %dV%d", upperStr(fp.levelName).c_str(), kModeTag[pick], n, n);
+        text(cfg, sx + sc(26), sy + sc(21), sc(420), sc(18), tfSmall_, rgba(0.56f, 0.59f, 0.56f, 0.55f));
     }
 
-    // Right side of top bar: Quit button + Callsign & Graphics Tier badge.
+    // 2. Top-Right Bold Metallic Tactical Game Logo (matching "COUNTER-STRIKE / SOURCE")
     {
-        const float qW = sc(84), qH = sc(34), qX = W - sc(28) - qW, qY = (navH - qH) * 0.5f;
-        const bool qHov = mouse.x >= qX && mouse.x <= qX + qW && mouse.y >= qY && mouse.y <= qY + qH;
-        fillRound(qX, qY, qW, qH, sc(6), qHov ? rgba(0.92f, 0.24f, 0.20f, 0.26f) : rgba(1, 1, 1, 0.05f));
-        strokeRound(qX + 0.5f, qY + 0.5f, qW - 1, qH - 1, sc(6), qHov ? kRed : rgba(1, 1, 1, 0.16f));
-        text("QUIT", qX, qY, qW, qH, tfSmall_, qHov ? rgba(1.0f, 0.72f, 0.70f) : kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
-        clickTargets_.push_back({qX, qY, qW, qH, {UiAction::QuitGame, 0}});
-
-        static const char* kPresets[] = {"LOW", "MED", "HIGH", "ULTRA"};
-        const char* pTxt = (settings.graphicsPreset >= 0 && settings.graphicsPreset <= 3) ? kPresets[settings.graphicsPreset] : "CUSTOM";
-        const std::string callsign = upperStr(settings.netName.empty() ? "OPERATOR" : settings.netName);
-        const std::string badge = callsign + "   \xC2\xB7   " + pTxt + " DX11";
-        const float bW = textWidth(badge, tfSmall_) + sc(40);
-        const float bX = qX - sc(12) - bW;
-        const bool bHov = mouse.x >= bX && mouse.x <= bX + bW && mouse.y >= qY && mouse.y <= qY + qH;
-        fillRound(bX, qY, bW, qH, sc(6), bHov ? rgba(1, 1, 1, 0.09f) : rgba(1, 1, 1, 0.045f));
-        strokeRound(bX + 0.5f, qY + 0.5f, bW - 1, qH - 1, sc(6), bHov ? kCyan : kEdge);
-        fillCircle(bX + sc(15), navH * 0.5f, sc(3.5f), kCyan);
-        text(badge, bX + sc(22), qY, bW - sc(30), qH, tfSmall_, kWhite);
-        clickTargets_.push_back({bX, qY, bW, qH, {UiAction::OpenSettings, 0}});
+        const float padR = sc(46), topY = sc(24);
+        const float lw = sc(520);
+        const float lx = W - padR - lw;
+        // Subtle drop shadow + metallic silver-white wordmark
+        text("VECTORPOINT", lx + sc(2), topY + sc(2), lw, sc(56), tfHuge_, rgba(0, 0, 0, 0.72f), DWRITE_TEXT_ALIGNMENT_TRAILING);
+        text("VECTORPOINT", lx, topY, lw, sc(56), tfHuge_, kSilver, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        // Subtle gold tactical accent hairline + right-aligned subtitle
+        const float subW = sc(210);
+        fillGradient(W - padR - subW, topY + sc(56), subW, sc(1.5f),
+                     rgba(0.86f, 0.64f, 0.26f, 0.0f), rgba(0.86f, 0.64f, 0.26f, 0.65f), false);
+        text("T A C T I C A L   O P S", lx, topY + sc(60), lw, sc(24), tfSmall_, rgba(0.76f, 0.79f, 0.80f, 0.78f),
+             DWRITE_TEXT_ALIGNMENT_TRAILING);
     }
 
-    // -------------------------------------------------------------------------
-    // 2. Left Tactical Deployment Column
-    // -------------------------------------------------------------------------
-    const float x = sc(54), w = sc(476);
-    const float footH = sc(46);
-    const float availH = H - navH - footH;
-    const float contentH = sc(730);
-    float y = navH + std::max(sc(22), (availH - contentH) * 0.46f);
+    // 3. Left-Middle Minimalist Floating Vertical Menu with Glowing Amber Accent Rail
+    const float railX = sc(44);
+    const float menuX = sc(62);
+    const float menuW = sc(230);
+    const float itemH = sc(38);
+    const float gapDiv = sc(22);
 
-    // Hero Brand Lockup: micro-kicker + monumental two-tone VECTORPOINT wordmark.
-    {
-        fillRect(x, y + sc(7), sc(36), sc(3.5f), kAmber);
-        fillRect(x + sc(41), y + sc(7), sc(10), sc(3.5f), kCyan);
-        text("TACTICAL OPERATIONS  \xC2\xB7  SECTOR BRIEFING", x + sc(60), y - sc(1), sc(420), sc(20), tfSmall_, kDim);
-        y += sc(20);
-        const float vw = textWidth("VECTOR", tfTitle_);
-        textS("VECTOR", x - sc(4), y, vw + sc(16), sc(104), tfTitle_, kWhite);
-        textS("POINT", x - sc(4) + vw - sc(2), y, sc(340), sc(104), tfTitle_, kAmber);
-        y += sc(106);
-        // Thin glowing horizontal accent divider under the hero lockup.
-        fillRect(x, y, sc(84), sc(2.5f), kAmber);
-        fillRect(x + sc(88), y, sc(18), sc(2.5f), kCyan);
-        fillRect(x + sc(112), y + sc(0.5f), w - sc(112), sc(1.0f), rgba(1, 1, 1, 0.12f));
-        y += sc(16);
+    struct MenuItem { const char* label; int icon; UiAction action; bool active; bool dividerBefore; };
+    const MenuItem items[] = {
+        {"PLAY",          0, {UiAction::StartMatch, 0},       false,                  false},
+        {"CREATE MATCH",  1, {UiAction::ToggleMatchSetup, 0}, fp.menuMatchSetupOpen,  false},
+        {"MULTIPLAYER",   2, {UiAction::OpenMultiplayer, 0},  false,                  false},
+        {"LOADOUT",       3, {UiAction::OpenLoadout, 0},      false,                  false},
+        {"OPERATORS",     4, {UiAction::OpenCharacters, 0},   false,                  false},
+        {"MAP BUILDER",   5, {UiAction::OpenEditor, 0},       false,                  false},
+        {"OPTIONS",       6, {UiAction::OpenSettings, 0},     false,                  false},
+        {"PRACTICE",      7, {UiAction::StartTestPlay, 0},    false,                  true},
+        {"QUIT",          8, {UiAction::QuitGame, 0},         false,                  false},
+    };
+    const int itemCount = static_cast<int>(std::size(items));
+    const float listH = itemCount * itemH + gapDiv;
+    const float listTop = std::max(sc(140), H * 0.50f - listH * 0.44f);
+
+    // Tracked gold header above the rail ("MAIN MENU")
+    text("M A I N   M E N U", menuX, listTop - sc(32), menuW, sc(22), tfSmall_, kGoldMute);
+
+    // Vertical glowing gold rail fading cleanly at top and bottom (exact reference signature!)
+    const float railTop = listTop - sc(4), railH = listH + sc(16), railMid = railH * 0.5f;
+    fillGradient(railX, railTop, sc(2), railMid, rgba(0.92f, 0.62f, 0.18f, 0.0f), rgba(0.92f, 0.62f, 0.18f, 0.85f), true);
+    fillGradient(railX, railTop + railMid, sc(2), railMid, rgba(0.92f, 0.62f, 0.18f, 0.85f), rgba(0.92f, 0.62f, 0.18f, 0.0f), true);
+    // Soft warm ambient halo on the rail
+    fillGradient(railX - sc(3), railTop + sc(24), sc(8), railH - sc(48),
+                 rgba(0.92f, 0.62f, 0.18f, 0.08f), rgba(0.92f, 0.62f, 0.18f, 0.0f), false);
+
+    float iy = listTop;
+    for (const MenuItem& it : items) {
+        if (it.dividerBefore) {
+            fillGradient(menuX, iy + gapDiv * 0.48f, menuW * 0.72f, sc(1),
+                         rgba(1, 1, 1, 0.14f), rgba(1, 1, 1, 0.0f), false);
+            iy += gapDiv;
+        }
+        const bool hov = mouse.x >= railX && mouse.x <= menuX + menuW && mouse.y >= iy && mouse.y <= iy + itemH;
+        const bool lit = hov || it.active;
+        if (lit) {
+            // Soft horizontal warm fade highlight on hover / active
+            fillGradient(railX + sc(2), iy + sc(3), menuW + sc(16), itemH - sc(6),
+                         rgba(0.92f, 0.62f, 0.18f, it.active ? 0.16f : 0.10f), rgba(0.92f, 0.62f, 0.18f, 0.0f), false);
+            fillRect(railX, iy + sc(6), sc(2.5f), itemH - sc(12), kAmber);
+        }
+        const D2D1_COLOR_F iconCol = lit ? kGold : rgba(0.70f, 0.72f, 0.70f, 0.78f);
+        const D2D1_COLOR_F txtCol = lit ? kWhite : rgba(0.84f, 0.86f, 0.85f, 0.90f);
+        drawIcon(it.icon, menuX + sc(10), iy + itemH * 0.5f, sc(7.5f), iconCol);
+        text(it.label, menuX + sc(28), iy, menuW - sc(28), itemH, tfBody_, txtCol);
+        clickTargets_.push_back({railX, iy, menuW + sc(20), itemH, it.action});
+        iy += itemH;
     }
 
-    // Unified Frosted Glass Deployment Card with crisp tactical corner brackets.
-    {
-        const float cardY = y;
-        const float cardH = sc(420);
-        fillRound(x, cardY, w, cardH, sc(12), kGlassDeep);
-        strokeRound(x + 0.5f, cardY + 0.5f, w - 1, cardH - 1, sc(12), rgba(1, 1, 1, 0.11f));
-        // Subtle glowing corner L-brackets (modern AAA tactical frame signature).
-        const float bl = sc(16), bt = sc(2.2f);
-        fillRect(x, cardY, bl, bt, kAmber);
-        fillRect(x, cardY, bt, bl, kAmber);
-        fillRect(x + w - bl, cardY, bl, bt, kCyan);
-        fillRect(x + w - bt, cardY, bt, bl, kCyan);
-        fillRect(x, cardY + cardH - bt, bl, bt, rgba(0.98f, 0.64f, 0.16f, 0.45f));
-        fillRect(x, cardY + cardH - bl, bt, bl, rgba(0.98f, 0.64f, 0.16f, 0.45f));
-        fillRect(x + w - bl, cardY + cardH - bt, bl, bt, rgba(0.28f, 0.84f, 1.0f, 0.45f));
-        fillRect(x + w - bt, cardY + cardH - bl, bt, bl, rgba(0.28f, 0.84f, 1.0f, 0.45f));
+    // 4. Optional Clean Translucent "CREATE MATCH" Flyout (opens smoothly beside the menu when clicked)
+    if (fp.menuMatchSetupOpen) {
+        const float px = menuX + menuW + sc(24);
+        const float pw = sc(390);
+        const float ph = sc(450);
+        const float py = std::clamp(listTop - sc(10), sc(90), H - ph - sc(40));
+        fillRound(px, py, pw, ph, sc(6), rgba(0.014f, 0.017f, 0.015f, 0.90f));
+        strokeRound(px + 0.5f, py + 0.5f, pw - 1, ph - 1, sc(6), rgba(1, 1, 1, 0.10f));
+        fillGradient(px + sc(1), py, pw - sc(2), sc(2), kAmber, rgba(0.92f, 0.62f, 0.18f, 0.05f), false);
 
-        const float ix = x + sc(18), iw = w - sc(36);
-        float iy = cardY + sc(16);
+        const float ix = px + sc(20), iw = pw - sc(40);
+        float cy = py + sc(18);
+        text("MATCH SETUP", ix, cy, iw, sc(20), tfSmall_, kGoldMute);
+        cy += sc(28);
 
-        // ---- Section A: Game Mode / Objective
+        // Mode
         {
-            static const char* kModes[3] = {"CAPTURE THE FLAG", "BOMB", "100 POINTS"};
-            static const char* kMeans[3] = {"Seize the enemy flag & hold your base circle for 7s. First to 3.",
-                                            "Plant or defuse at Sites A & B. First to 3 rounds.",
-                                            "High-tempo elimination combat. First squad to 100."};
+            static const char* kModes[3] = {"CAPTURE FLAG", "BOMB", "100 POINTS"};
             const int pick = std::clamp(settings.objective, 0, 2);
-            text("GAME MODE", ix, iy, sc(200), sc(20), tfSmall_, kFaint);
-            iy += sc(22);
-            const float mh = sc(44);
-            fillRound(ix, iy, iw, mh, sc(7), rgba(1, 1, 1, 0.04f));
-            strokeRound(ix + 0.5f, iy + 0.5f, iw - 1, mh - 1, sc(7), kEdge);
-            const float widths[3] = {iw * 0.44f, iw * 0.24f, iw * 0.32f};
+            text("MODE", ix, cy, sc(120), sc(18), tfSmall_, kFaint);
+            cy += sc(20);
+            const float mh = sc(36);
+            fillRound(ix, cy, iw, mh, sc(5), rgba(1, 1, 1, 0.04f));
+            strokeRound(ix + 0.5f, cy + 0.5f, iw - 1, mh - 1, sc(5), kEdge);
+            const float widths[3] = {iw * 0.40f, iw * 0.25f, iw * 0.35f};
             float bx = ix;
             for (int i = 0; i < 3; ++i) {
                 const float seg = widths[i];
                 const bool sel = pick == i;
-                const bool hov = mouse.x >= bx && mouse.x <= bx + seg && mouse.y >= iy && mouse.y <= iy + mh;
-                if (sel) fillRound(bx + sc(3), iy + sc(3), seg - sc(6), mh - sc(6), sc(5), kAmber);
-                else if (hov) fillRound(bx + sc(3), iy + sc(3), seg - sc(6), mh - sc(6), sc(5), rgba(1, 1, 1, 0.08f));
-                text(kModes[i], bx, iy, seg, mh, tfBody_, sel ? rgba(0.07f, 0.05f, 0.03f) : (hov ? kWhite : kDim),
+                const bool hov = mouse.x >= bx && mouse.x <= bx + seg && mouse.y >= cy && mouse.y <= cy + mh;
+                if (sel) fillRound(bx + sc(3), cy + sc(3), seg - sc(6), mh - sc(6), sc(4), kAmber);
+                else if (hov) fillRound(bx + sc(3), cy + sc(3), seg - sc(6), mh - sc(6), sc(4), rgba(1, 1, 1, 0.08f));
+                text(kModes[i], bx, cy, seg, mh, tfSmall_, sel ? rgba(0.06f, 0.05f, 0.03f) : (hov ? kWhite : kDim),
                      DWRITE_TEXT_ALIGNMENT_CENTER);
-                clickTargets_.push_back({bx, iy, seg, mh, {UiAction::SelectObjective, i}});
+                clickTargets_.push_back({bx, cy, seg, mh, {UiAction::SelectObjective, i}});
                 bx += seg;
             }
-            iy += mh + sc(5);
-            text(kMeans[pick], ix + sc(2), iy, iw, sc(20), tfSmall_, kDim);
-            iy += sc(28);
+            cy += mh + sc(16);
         }
 
-        fillRect(ix, iy, iw, 1.0f, rgba(1, 1, 1, 0.07f));
-        iy += sc(12);
-
-        // ---- Section B: Deployment Sector (Map) + Live Lighting Mood Chip
+        // Map & Lighting Mood
         {
-            text("DEPLOYMENT MAP", ix, iy, sc(200), sc(20), tfSmall_, kFaint);
-            static const char* kMoodNames[] = {"DAYLIGHT", "GOLDEN HOUR", "OVERCAST", "NIGHT OPS"};
+            text("MAP", ix, cy, sc(120), sc(18), tfSmall_, kFaint);
+            static const char* kMoodNames[] = {"DAYLIGHT", "GOLDEN", "OVERCAST", "NIGHT"};
             const int mIdx = std::clamp(settings.lightingMood, 0, 3);
-            const std::string moodStr = std::string("MOOD: ") + kMoodNames[mIdx];
-            const float mw = textWidth(moodStr, tfSmall_) + sc(20), mh = sc(22);
-            const float mx = ix + iw - mw, my = iy - sc(1);
+            const std::string moodStr = kMoodNames[mIdx];
+            const float mw = textWidth(moodStr, tfSmall_) + sc(16), mh = sc(19);
+            const float mx = ix + iw - mw, my = cy - sc(1);
             const bool mHov = mouse.x >= mx && mouse.x <= mx + mw && mouse.y >= my && mouse.y <= my + mh;
-            fillRound(mx, my, mw, mh, sc(11), mHov ? rgba(0.28f, 0.84f, 1.0f, 0.24f) : rgba(0.28f, 0.84f, 1.0f, 0.11f));
-            strokeRound(mx + 0.5f, my + 0.5f, mw - 1, mh - 1, sc(11), mHov ? kCyan : rgba(0.28f, 0.84f, 1.0f, 0.35f));
-            text(moodStr, mx, my, mw, mh, tfSmall_, kCyan, DWRITE_TEXT_ALIGNMENT_CENTER);
+            fillRound(mx, my, mw, mh, sc(4), mHov ? rgba(1, 1, 1, 0.12f) : rgba(1, 1, 1, 0.045f));
+            strokeRound(mx + 0.5f, my + 0.5f, mw - 1, mh - 1, sc(4), mHov ? rgba(1, 1, 1, 0.30f) : kEdge);
+            text(moodStr, mx, my, mw, mh, tfSmall_, mHov ? kWhite : kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
             clickTargets_.push_back({mx, my, mw, mh, {UiAction::CycleLightingMood, 0}});
-            iy += sc(24);
+            cy += sc(20);
 
-            const float bh = sc(44);
-            fillRound(ix, iy, iw, bh, sc(7), rgba(1, 1, 1, 0.04f));
-            strokeRound(ix + 0.5f, iy + 0.5f, iw - 1, bh - 1, sc(7), kEdge);
-            text(upperStr(fp.levelName), ix + sc(48), iy, iw - sc(96), bh, tfMed_, kWhite, DWRITE_TEXT_ALIGNMENT_CENTER);
+            const float bh = sc(38);
+            fillRound(ix, cy, iw, bh, sc(5), rgba(1, 1, 1, 0.04f));
+            strokeRound(ix + 0.5f, cy + 0.5f, iw - 1, bh - 1, sc(5), kEdge);
+            text(upperStr(fp.levelName), ix + sc(40), cy, iw - sc(80), bh, tfBody_, kWhite, DWRITE_TEXT_ALIGNMENT_CENTER);
             auto arrow = [&](float ax, const char* s, UiAction a) {
-                const bool hov = mouse.x >= ax && mouse.x <= ax + sc(46) && mouse.y >= iy && mouse.y <= iy + bh;
-                if (hov) fillRound(ax + sc(3), iy + sc(3), sc(40), bh - sc(6), sc(5), rgba(1, 1, 1, 0.08f));
-                text(s, ax, iy - sc(3), sc(46), bh, tfLarge_, hov ? kAmber : kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
-                clickTargets_.push_back({ax, iy, sc(46), bh, a});
+                const bool hov = mouse.x >= ax && mouse.x <= ax + sc(38) && mouse.y >= cy && mouse.y <= cy + bh;
+                if (hov) fillRound(ax + sc(3), cy + sc(3), sc(32), bh - sc(6), sc(4), rgba(1, 1, 1, 0.08f));
+                text(s, ax, cy - sc(2), sc(38), bh, tfMed_, hov ? kAmber : kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
+                clickTargets_.push_back({ax, cy, sc(38), bh, a});
             };
             arrow(ix + sc(2), "\xE2\x80\xB9", {UiAction::LevelPrev, 0});
-            arrow(ix + iw - sc(48), "\xE2\x80\xBA", {UiAction::LevelNext, 0});
-            iy += bh + sc(14);
+            arrow(ix + iw - sc(40), "\xE2\x80\xBA", {UiAction::LevelNext, 0});
+            cy += bh + sc(8);
+            menuButton(ix, cy, iw, sc(32), "IMPORT VPK MAP...", {UiAction::ImportVpk, 0}, mouse, 0, tfSmall_);
+            cy += sc(32) + sc(14);
         }
 
-        fillRect(ix, iy, iw, 1.0f, rgba(1, 1, 1, 0.07f));
-        iy += sc(12);
-
-        // ---- Section C: Squad Size (1..12 per side)
+        // Bots / Team Size
         {
             const int n = std::clamp(settings.teamSize, 1, VersusConfig::kMaxTeam);
-            char lineBuf[96];
-            std::snprintf(lineBuf, sizeof(lineBuf), "%dv%d  \xC2\xB7  2 RESPAWNS EACH", n, n);
-            text("SQUAD SIZE", ix, iy, sc(180), sc(20), tfSmall_, kFaint);
-            text(lineBuf, ix, iy, iw, sc(20), tfSmall_, kAmber, DWRITE_TEXT_ALIGNMENT_TRAILING);
-            iy += sc(24);
-            const float bh = sc(40);
+            const int bots = std::max(0, n * 2 - 1);
+            char lineBuf[64];
+            std::snprintf(lineBuf, sizeof(lineBuf), "%d vs %d  (%d bots)", n, n, bots);
+            text("BOTS / TEAM SIZE", ix, cy, sc(170), sc(18), tfSmall_, kFaint);
+            text(lineBuf, ix, cy, iw, sc(18), tfSmall_, kDim, DWRITE_TEXT_ALIGNMENT_TRAILING);
+            cy += sc(20);
+            const float bh = sc(34);
             const float seg = iw / static_cast<float>(VersusConfig::kMaxTeam);
-            fillRound(ix, iy, iw, bh, sc(7), rgba(1, 1, 1, 0.04f));
-            strokeRound(ix + 0.5f, iy + 0.5f, iw - 1, bh - 1, sc(7), kEdge);
+            fillRound(ix, cy, iw, bh, sc(5), rgba(1, 1, 1, 0.04f));
+            strokeRound(ix + 0.5f, cy + 0.5f, iw - 1, bh - 1, sc(5), kEdge);
             for (int i = 0; i < VersusConfig::kMaxTeam; ++i) {
                 const float bx = ix + i * seg;
                 const bool sel = n == i + 1;
-                const bool hov = mouse.x >= bx && mouse.x <= bx + seg && mouse.y >= iy && mouse.y <= iy + bh;
-                if (sel) fillRound(bx + sc(2.5f), iy + sc(3), seg - sc(5), bh - sc(6), sc(5), kAmber);
-                else if (hov) fillRound(bx + sc(2.5f), iy + sc(3), seg - sc(5), bh - sc(6), sc(5), rgba(1, 1, 1, 0.08f));
-                text(std::to_string(i + 1), bx, iy, seg, bh, tfBody_, sel ? rgba(0.07f, 0.05f, 0.03f) : (hov ? kWhite : kDim),
+                const bool hov = mouse.x >= bx && mouse.x <= bx + seg && mouse.y >= cy && mouse.y <= cy + bh;
+                if (sel) fillRound(bx + sc(2), cy + sc(3), seg - sc(4), bh - sc(6), sc(4), kAmber);
+                else if (hov) fillRound(bx + sc(2), cy + sc(3), seg - sc(4), bh - sc(6), sc(4), rgba(1, 1, 1, 0.08f));
+                text(std::to_string(i + 1), bx, cy, seg, bh, tfSmall_, sel ? rgba(0.06f, 0.05f, 0.03f) : (hov ? kWhite : kDim),
                      DWRITE_TEXT_ALIGNMENT_CENTER);
-                clickTargets_.push_back({bx, iy, seg, bh, {UiAction::SelectTeamSize, i + 1}});
+                clickTargets_.push_back({bx, cy, seg, bh, {UiAction::SelectTeamSize, i + 1}});
             }
-            iy += bh + sc(14);
+            cy += bh + sc(18);
         }
 
-        fillRect(ix, iy, iw, 1.0f, rgba(1, 1, 1, 0.07f));
-        iy += sc(12);
-
-        // ---- Section D: Equipped Loadout Quick Card
+        // Active Loadout summary row
         {
-            const float bh = sc(60);
-            const bool hov = mouse.x >= ix && mouse.x <= ix + iw && mouse.y >= iy && mouse.y <= iy + bh;
-            fillRound(ix, iy, iw, bh, sc(8), hov ? rgba(0.13f, 0.16f, 0.21f, 0.92f) : rgba(1, 1, 1, 0.045f));
-            strokeRound(ix + 0.5f, iy + 0.5f, iw - 1, bh - 1, sc(8), hov ? rgba(0.98f, 0.64f, 0.16f, 0.65f) : kEdge);
-            fillRound(ix, iy + sc(10), sc(3), bh - sc(20), sc(1.5f), kAmber);
-            text("ACTIVE LOADOUT", ix + sc(14), iy + sc(7), sc(180), sc(18), tfSmall_, kFaint);
+            const float bh = sc(44);
+            const bool hov = mouse.x >= ix && mouse.x <= ix + iw && mouse.y >= cy && mouse.y <= cy + bh;
+            fillRound(ix, cy, iw, bh, sc(5), hov ? rgba(1, 1, 1, 0.08f) : rgba(1, 1, 1, 0.035f));
+            strokeRound(ix + 0.5f, cy + 0.5f, iw - 1, bh - 1, sc(5), hov ? rgba(1, 1, 1, 0.24f) : kEdge);
             const std::string loLabel = std::string(getWeaponSpec(settings.primaryPick).name) + "  \xC2\xB7  " +
                                         getWeaponSpec(settings.secondaryPick).name;
-            text(loLabel, ix + sc(14), iy + sc(25), iw - sc(72), sc(28), tfMed_, kWhite);
-            const int sk = settings.skins[static_cast<int>(settings.primaryPick)];
-            if (sk > 0) {
-                const std::string fin = finishLabel(sk, settings.wraps);
-                const float fw = textWidth(fin, tfSmall_) + sc(18);
-                fillRound(ix + iw - sc(46) - fw, iy + sc(18), fw, sc(24), sc(12), rgba(0.98f, 0.64f, 0.16f, 0.16f));
-                text(fin, ix + iw - sc(46) - fw, iy + sc(18), fw, sc(24), tfSmall_, kAmber, DWRITE_TEXT_ALIGNMENT_CENTER);
-            }
-            text("\xE2\x80\xBA", ix + iw - sc(38), iy, sc(28), bh, tfLarge_, hov ? kAmber : kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
-            clickTargets_.push_back({ix, iy, iw, bh, {UiAction::OpenLoadout, 0}});
+            text("LOADOUT", ix + sc(12), cy + sc(4), sc(100), sc(15), tfSmall_, kFaint);
+            text(loLabel, ix + sc(12), cy + sc(19), iw - sc(40), sc(20), tfSmall_, kWhite);
+            text("\xE2\x80\xBA", ix + iw - sc(28), cy, sc(20), bh, tfMed_, hov ? kAmber : kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
+            clickTargets_.push_back({ix, cy, iw, bh, {UiAction::OpenLoadout, 0}});
+            cy += bh + sc(18);
         }
 
-        y = cardY + cardH + sc(18);
+        // Launch buttons
+        const float gap = sc(10), bw = (iw - gap) * 0.5f;
+        menuButton(ix, cy, bw, sc(44), "START MATCH", {UiAction::StartMatch, 0}, mouse, 1, tfBody_);
+        menuButton(ix + bw + gap, cy, bw, sc(44), "PRACTICE", {UiAction::StartTestPlay, 0}, mouse, 0, tfBody_);
     }
 
-    // -------------------------------------------------------------------------
-    // 3. Hero DEPLOY Action Cluster
-    // -------------------------------------------------------------------------
+    // 5. Always-Visible Minimalist Bottom-Left Match Bar (Map, Bots, Mode, Import VPK)
     {
-        const float bh = sc(70);
-        const bool hov = mouse.x >= x && mouse.x <= x + w && mouse.y >= y && mouse.y <= y + bh;
-        const float glow = 0.5f + 0.5f * std::sin(fp.time * 2.5f);
-        for (int k = 3; k >= 1; --k)
-            strokeRound(x - sc(2.2f * k), y - sc(2.2f * k), w + sc(4.4f * k), bh + sc(4.4f * k), sc(10.0f + 2.0f * k),
-                        rgba(0.98f, 0.64f, 0.16f, (0.11f + 0.10f * glow) / k), sc(2));
-        fillRound(x, y, w, bh, sc(9), hov ? kGold : kAmber);
-        fillRound(x + sc(2), y + sc(2), w - sc(4), sc(3), sc(1.5f), rgba(1.0f, 0.96f, 0.82f, hov ? 0.62f : 0.42f));
-        strokeRound(x + 0.5f, y + 0.5f, w - 1, bh - 1, sc(9), rgba(1.0f, 0.90f, 0.64f, hov ? 0.95f : 0.65f), sc(1.5f));
-        text("DEPLOY", x, y + sc(4), w, sc(42), tfLarge_, rgba(0.06f, 0.05f, 0.03f), DWRITE_TEXT_ALIGNMENT_CENTER);
-        char sub[64];
-        std::snprintf(sub, sizeof(sub), "LAUNCH %d VS %d MATCH", settings.teamSize, settings.teamSize);
-        text(sub, x, y + sc(44), w, sc(20), tfSmall_, rgba(0.14f, 0.10f, 0.04f, 0.85f), DWRITE_TEXT_ALIGNMENT_CENTER);
-        clickTargets_.push_back({x, y, w, bh, {UiAction::StartMatch, 0}});
-        y += bh + sc(12);
-    }
-    // Secondary match modes: MULTIPLAYER & TEST PLAY.
-    {
-        const float bh = sc(46), gap = sc(10), bw = (w - gap) * 0.5f;
-        const bool mpHov = menuButton(x, y, bw, bh, "MULTIPLAYER", {UiAction::OpenMultiplayer, 0}, mouse, 0, tfMed_);
-        fillCircle(x + sc(22), y + bh * 0.5f, sc(4.0f), mpHov ? kCyan : rgba(0.28f, 0.84f, 1.0f, 0.72f));
-        menuButton(x + bw + gap, y, bw, bh, "TEST PLAY", {UiAction::StartTestPlay, 0}, mouse, 0, tfMed_);
-    }
+        const float barY = H - sc(74);
+        const float bh = sc(38);
+        const float gap = sc(12);
+        float bx = railX;
 
-    // -------------------------------------------------------------------------
-    // 4. Right-Side Live 3D Stage Framing & Operator Dossier Plaques
-    // -------------------------------------------------------------------------
-    {
-        // Minimalist top-right tactical telemetry readout.
-        const float tx = W - sc(282), ty = navH + sc(20), tw = sc(248);
-        fillRect(tx + tw - sc(26), ty, sc(26), sc(2), rgba(0.28f, 0.84f, 1.0f, 0.55f));
-        fillRect(tx + tw - sc(2), ty, sc(2), sc(26), rgba(0.28f, 0.84f, 1.0f, 0.55f));
-        text("HANGAR BAY 04  \xC2\xB7  LIVE FEED", tx, ty + sc(6), tw - sc(12), sc(18), tfSmall_, kFaint, DWRITE_TEXT_ALIGNMENT_TRAILING);
-        if (!gpuName_.empty()) {
-            char gbuf[64];
-            std::snprintf(gbuf, sizeof(gbuf), "%ux MSAA  \xC2\xB7  %dx%d", msaaSamples_, sceneW_, sceneH_);
-            text(gbuf, tx, ty + sc(24), tw - sc(12), sc(18), tfSmall_, rgba(0.28f, 0.84f, 1.0f, 0.72f), DWRITE_TEXT_ALIGNMENT_TRAILING);
+        // MAP selector (< DE_DUST2 >)
+        {
+            const float mw = sc(240);
+            text("MAP", bx + sc(2), barY - sc(20), mw, sc(16), tfSmall_, kFaint);
+            fillRound(bx, barY, mw, bh, sc(5), rgba(0.018f, 0.020f, 0.023f, 0.86f));
+            strokeRound(bx + 0.5f, barY + 0.5f, mw - 1, bh - 1, sc(5), kEdge);
+            text(upperStr(fp.levelName), bx + sc(34), barY, mw - sc(68), bh, tfSmall_, kWhite, DWRITE_TEXT_ALIGNMENT_CENTER);
+            auto arrow = [&](float ax, const char* s, UiAction a) {
+                const bool hov = mouse.x >= ax && mouse.x <= ax + sc(34) && mouse.y >= barY && mouse.y <= barY + bh;
+                if (hov) fillRound(ax + sc(2), barY + sc(3), sc(30), bh - sc(6), sc(4), rgba(1, 1, 1, 0.08f));
+                text(s, ax, barY - sc(2), sc(34), bh, tfMed_, hov ? kAmber : kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
+                clickTargets_.push_back({ax, barY, sc(34), bh, a});
+            };
+            arrow(bx + sc(2), "\xE2\x80\xB9", {UiAction::LevelPrev, 0});
+            arrow(bx + mw - sc(36), "\xE2\x80\xBA", {UiAction::LevelNext, 0});
+            bx += mw + gap;
+        }
+
+        // BOTS / TEAM SIZE selector (- 5v5 · 9 BOTS +)
+        {
+            const float bw = sc(196);
+            const int n = std::clamp(settings.teamSize, 1, VersusConfig::kMaxTeam);
+            const int bots = std::max(0, n * 2 - 1);
+            char bbuf[48];
+            std::snprintf(bbuf, sizeof(bbuf), "%dv%d  \xC2\xB7  %d BOTS", n, n, bots);
+            text("BOTS", bx + sc(2), barY - sc(20), bw, sc(16), tfSmall_, kFaint);
+            fillRound(bx, barY, bw, bh, sc(5), rgba(0.018f, 0.020f, 0.023f, 0.86f));
+            strokeRound(bx + 0.5f, barY + 0.5f, bw - 1, bh - 1, sc(5), kEdge);
+            text(bbuf, bx + sc(32), barY, bw - sc(64), bh, tfSmall_, kWhite, DWRITE_TEXT_ALIGNMENT_CENTER);
+            auto stepBtn = [&](float ax, const char* s, int nextVal, bool enabled) {
+                const bool hov = enabled && mouse.x >= ax && mouse.x <= ax + sc(32) && mouse.y >= barY && mouse.y <= barY + bh;
+                if (hov) fillRound(ax + sc(2), barY + sc(3), sc(28), bh - sc(6), sc(4), rgba(1, 1, 1, 0.08f));
+                text(s, ax, barY - sc(1), sc(32), bh, tfBody_, !enabled ? kFaint : (hov ? kAmber : kDim),
+                     DWRITE_TEXT_ALIGNMENT_CENTER);
+                if (enabled) clickTargets_.push_back({ax, barY, sc(32), bh, {UiAction::SelectTeamSize, nextVal}});
+            };
+            stepBtn(bx + sc(2), "\xE2\x88\x92", std::max(1, n - 1), n > 1);
+            stepBtn(bx + bw - sc(34), "+", std::min(VersusConfig::kMaxTeam, n + 1), n < VersusConfig::kMaxTeam);
+            bx += bw + gap;
+        }
+
+        // MODE quick toggle
+        {
+            static const char* kModes[3] = {"CAPTURE FLAG", "BOMB", "100 POINTS"};
+            const int pick = std::clamp(settings.objective, 0, 2);
+            const float mw = sc(142);
+            text("MODE", bx + sc(2), barY - sc(20), mw, sc(16), tfSmall_, kFaint);
+            const bool hov = mouse.x >= bx && mouse.x <= bx + mw && mouse.y >= barY && mouse.y <= barY + bh;
+            fillRound(bx, barY, mw, bh, sc(5), hov ? rgba(0.08f, 0.09f, 0.10f, 0.92f) : rgba(0.018f, 0.020f, 0.023f, 0.86f));
+            strokeRound(bx + 0.5f, barY + 0.5f, mw - 1, bh - 1, sc(5), hov ? rgba(0.88f, 0.54f, 0.14f, 0.60f) : kEdge);
+            text(kModes[pick], bx, barY, mw, bh, tfSmall_, hov ? kWhite : kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
+            clickTargets_.push_back({bx, barY, mw, bh, {UiAction::SelectObjective, (pick + 1) % 3}});
+            bx += mw + gap;
+        }
+
+        // IMPORT VPK quick action
+        {
+            const float iw = sc(124);
+            const bool hov = mouse.x >= bx && mouse.x <= bx + iw && mouse.y >= barY && mouse.y <= barY + bh;
+            fillRound(bx, barY, iw, bh, sc(5), hov ? rgba(0.08f, 0.09f, 0.10f, 0.92f) : rgba(0.018f, 0.020f, 0.023f, 0.86f));
+            strokeRound(bx + 0.5f, barY + 0.5f, iw - 1, bh - 1, sc(5), hov ? rgba(0.88f, 0.54f, 0.14f, 0.60f) : kEdge);
+            text("IMPORT VPK", bx, barY, iw, bh, tfSmall_, hov ? kGold : kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
+            clickTargets_.push_back({bx, barY, iw, bh, {UiAction::ImportVpk, 0}});
         }
     }
+}
 
-    auto operatorCard = [&](int i, const char* kicker, const std::string& name, const std::string& sub, D2D1_COLOR_F c, bool clickable) {
-        if (!menuTag_[i].ok || name.empty()) return;
-        const float cw = std::max(sc(196), std::max(textWidth(name, tfMed_), textWidth(sub, tfSmall_)) + sc(48));
-        const float ch = sub.empty() ? sc(54) : sc(72);
-        const float cx = clampf(menuTag_[i].x - cw * 0.5f, x + w + sc(24), W - cw - sc(24));
-        const float cy = std::min(menuTag_[i].y + sc(6), H - footH - ch - sc(14));
-        const bool hov = clickable && mouse.x >= cx && mouse.x <= cx + cw && mouse.y >= cy && mouse.y <= cy + ch;
-        fillRound(cx, cy, cw, ch, sc(8), hov ? rgba(0.10f, 0.12f, 0.16f, 0.92f) : rgba(0.032f, 0.039f, 0.055f, 0.86f));
-        strokeRound(cx + 0.5f, cy + 0.5f, cw - 1, ch - 1, sc(8), hov ? c : rgba(c.r, c.g, c.b, 0.36f));
-        fillRound(cx, cy + sc(8), sc(3.5f), ch - sc(16), sc(2), c);
-        text(kicker, cx + sc(14), cy + sc(7), cw - sc(20), sc(16), tfSmall_, c);
-        textS(name, cx + sc(14), cy + sc(23), cw - sc(20), sc(28), tfMed_, kWhite);
-        if (!sub.empty()) text(sub, cx + sc(14), cy + sc(49), cw - sc(20), sc(16), tfSmall_, kDim);
-        if (clickable) clickTargets_.push_back({cx, cy, cw, ch, {UiAction::OpenCharacters, 0}});
-    };
-    operatorCard(0, "YOUR OPERATOR", fp.menuHeroName[0], getWeaponSpec(settings.primaryPick).name, kAmber, true);
-    operatorCard(1, "OPFOR RIVAL", fp.menuHeroName[1], "SQUAD LEADER", kCyan, false);
+void Renderer::renderLoadingScreen(const char* title, const char* stage, float progress) {
+    if (!device_ || !ctx_ || !backRtv_ || !d2dRt_ || !swapChain_) return;
+    const float p = clampf(progress, 0.0f, 1.0f);
+    const float W = static_cast<float>(width_);
+    const float H = static_cast<float>(height_);
 
-    // -------------------------------------------------------------------------
-    // 5. Edge-to-Edge Frosted Bottom Key-Hint Dock (live custom keybindings)
-    // -------------------------------------------------------------------------
-    {
-        const float fy = H - footH;
-        fillRect(0, fy, W, footH, rgba(0.020f, 0.024f, 0.034f, 0.84f));
-        fillRect(0, fy, W, 1.0f, rgba(1, 1, 1, 0.10f));
+    // Clear back buffer to deep matte tactical charcoal
+    const float clearCol[4] = {0.024f, 0.027f, 0.031f, 1.0f};
+    ctx_->OMSetRenderTargets(1, &backRtv_, nullptr);
+    ctx_->ClearRenderTargetView(backRtv_, clearCol);
+    ctx_->OMSetRenderTargets(0, nullptr, nullptr);
 
-        const KeyBinds defBinds;
-        const KeyBinds& kb = fp.settings ? fp.settings->binds : defBinds;
-        const std::string moveKeys = keyName(kb.key(BindAction::MoveForward)) + keyName(kb.key(BindAction::MoveLeft)) +
-                                     keyName(kb.key(BindAction::MoveBack)) + keyName(kb.key(BindAction::MoveRight));
-        const std::string leanKeys = keyName(kb.key(BindAction::LeanLeft)) + "/" + keyName(kb.key(BindAction::LeanRight));
-        const std::string gearKeys = keyName(kb.key(BindAction::Flashlight)) + "/" + keyName(kb.key(BindAction::Laser)) + "/" +
-                                     keyName(kb.key(BindAction::NightVision));
-        const std::pair<std::string, const char*> kKeys[] = {
-            {moveKeys, "Move"},
-            {keyName(kb.key(BindAction::Sprint)), "Sprint"},
-            {keyName(kb.key(BindAction::Prone)), "Prone"},
-            {keyName(kb.key(BindAction::Jump)), "Jump / Mantle"},
-            {leanKeys, "Lean"},
-            {keyName(kb.key(BindAction::Use)), "Use"},
-            {keyName(kb.key(BindAction::Aim)), "Scope"},
-            {keyName(kb.key(BindAction::Reload)), "Reload"},
-            {keyName(kb.key(BindAction::Inspect)), "Inspect"},
-            {gearKeys, "Gear"},
-            {keyName(kb.key(BindAction::Ping)), "Ping"},
-            {keyName(kb.key(BindAction::Loadout)), "Loadout"},
-            {keyName(kb.key(BindAction::Scoreboard)), "Scores"},
-        };
-        const float kh = sc(24), ky = fy + (footH - kh) * 0.5f;
-        float kx = sc(34);
-        const float fsW = sc(122);
-        const float right = W - sc(34) - fsW;
-        for (const auto& k : kKeys) {
-            const float capW = std::max(kh, textWidth(k.first, tfSmall_) + sc(12));
-            const float lw = textWidth(k.second, tfSmall_);
-            if (kx + capW + sc(7) + lw > right) break;
-            fillRound(kx, ky, capW, kh, sc(4), rgba(1, 1, 1, 0.08f));
-            strokeRound(kx + 0.5f, ky + 0.5f, capW - 1, kh - 1, sc(4), rgba(1, 1, 1, 0.26f));
-            text(k.first, kx, ky, capW, kh, tfSmall_, kWhite, DWRITE_TEXT_ALIGNMENT_CENTER);
-            text(k.second, kx + capW + sc(7), ky, lw + sc(4), kh, tfSmall_, kDim);
-            kx += capW + sc(7) + lw + sc(20);
-        }
-        // Right-aligned F11 Fullscreen pill.
-        const float fx = W - sc(28) - fsW;
-        const float fcW = textWidth("F11", tfSmall_) + sc(12);
-        fillRound(fx, ky, fcW, kh, sc(4), rgba(1, 1, 1, 0.08f));
-        strokeRound(fx + 0.5f, ky + 0.5f, fcW - 1, kh - 1, sc(4), rgba(1, 1, 1, 0.26f));
-        text("F11", fx, ky, fcW, kh, tfSmall_, kWhite, DWRITE_TEXT_ALIGNMENT_CENTER);
-        text("Fullscreen", fx + fcW + sc(7), ky, fsW - fcW, kh, tfSmall_, kFaint);
+    beginHud();
+    // Subtle dark gradient atmosphere + top-right warm radial glow
+    fillGradient(0, 0, W, H, rgba(0.035f, 0.039f, 0.045f, 1.0f), rgba(0.015f, 0.017f, 0.020f, 1.0f), true);
+    fillGradient(0, H * 0.55f, W, H * 0.45f, rgba(0.0f, 0.0f, 0.0f, 0.0f), rgba(0.0f, 0.0f, 0.0f, 0.55f), true);
+
+    // Top-left branding & status
+    text("VECTORPOINT  \xC2\xB7  DEPLOYMENT", sc(48), sc(36), sc(420), sc(22), tfSmall_, rgba(0.88f, 0.62f, 0.22f, 0.85f));
+    text("VECTORPOINT", W - sc(468), sc(26), sc(420), sc(48), tfHuge_, rgba(0.86f, 0.88f, 0.90f, 0.22f),
+         DWRITE_TEXT_ALIGNMENT_TRAILING);
+
+    // Centered sleek glass deployment progress card
+    const float cardW = std::min(W - sc(96), sc(680));
+    const float cardH = sc(164);
+    const float cx = (W - cardW) * 0.5f;
+    const float cy = H * 0.50f - cardH * 0.5f;
+    fillRound(cx, cy, cardW, cardH, sc(8), rgba(0.020f, 0.023f, 0.027f, 0.94f));
+    strokeRound(cx + 0.5f, cy + 0.5f, cardW - 1.0f, cardH - 1.0f, sc(8), rgba(1, 1, 1, 0.09f));
+    // Left amber accent rail on the card
+    fillGradient(cx, cy + sc(16), sc(3), cardH - sc(32), rgba(0.92f, 0.60f, 0.16f, 0.95f),
+                 rgba(0.92f, 0.60f, 0.16f, 0.25f), true);
+
+    const std::string mapHeading = std::string("LOADING  ") + upperStr(title ? title : "MAP");
+    text(mapHeading, cx + sc(28), cy + sc(24), cardW - sc(130), sc(36), tfLarge_, kWhite);
+
+    char pctBuf[16];
+    std::snprintf(pctBuf, sizeof(pctBuf), "%d%%", static_cast<int>(std::round(p * 100.0f)));
+    text(pctBuf, cx + cardW - sc(116), cy + sc(26), sc(88), sc(34), tfLarge_, kGold, DWRITE_TEXT_ALIGNMENT_TRAILING);
+
+    // Progress bar track + glowing amber fill
+    const float barX = cx + sc(28);
+    const float barY = cy + sc(82);
+    const float barW = cardW - sc(56);
+    const float barH = sc(12);
+    fillRound(barX, barY, barW, barH, sc(6), rgba(1.0f, 1.0f, 1.0f, 0.07f));
+    strokeRound(barX + 0.5f, barY + 0.5f, barW - 1.0f, barH - 1.0f, sc(6), rgba(1.0f, 1.0f, 1.0f, 0.08f));
+    const float fillW = std::max(p > 0.005f ? sc(12) : 0.0f, barW * p);
+    if (fillW > 0.0f) {
+        fillGradient(barX, barY, fillW, barH, kAmber, kGold, false);
+        fillRect(barX, barY, fillW, sc(2), rgba(1.0f, 0.95f, 0.80f, 0.45f));
     }
+
+    // Live stage description
+    text(stage && *stage ? stage : "Preparing match...", barX, barY + sc(24), barW, sc(24), tfSmall_, kDim);
+    endHud();
+
+    swapChain_->Present(0, 0);
 }
 
 } // namespace us

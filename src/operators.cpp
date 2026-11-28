@@ -26,9 +26,6 @@ const OperatorDef kT[] = {
     {"Medic", "Combat medic",
      "An olive uniform, a medic's chest rig and a pack full of dressings. Keeps the squad on its feet.",
      "medic\\medic.gltf", "STRIKE COMPANY"},
-    {"Rifleman", "Line infantry",
-     "Woodland camouflage, a headset and a full chest rig of magazines. The backbone of every assault.",
-     "rifleman\\rifleman.gltf", "STRIKE COMPANY"},
     // Recon platoon
     {"Marksman", "Recon sniper",
      "A ghillie hood and shaggy camouflage over a plate carrier. Waits for hours for the one shot that matters.",
@@ -36,6 +33,14 @@ const OperatorDef kT[] = {
     {"Ghost", "Recon scout",
      "Draped in a leafy ghillie suit with the face masked. Unseen in the scrub until it is far too late.",
      "ghillie\\ghillie.gltf", "RECON PLATOON"},
+    // Imperial Corps
+    {"Stormtrooper", "Armored shock trooper",
+     "Glossy white plastoid composite armor, sealed full-face helmet, black bodyglove and reinforced gauntlets. Built for breach operations.",
+     "stormtrooper\\stormtrooper.gltf", "IMPERIAL CORPS"},
+    // Customize Character
+    {"Nomad", "Customize Character",
+     "Fully customizable Special Forces operator: swap 12 camos, helmets, NVGs, masks, eyewear, armor, chest rigs, packs and comms live.",
+     "elite_a\\elite_a.gltf", "CUSTOMIZE CHARACTER", true},
 };
 
 const OperatorDef kCT[] = {
@@ -56,6 +61,10 @@ const OperatorDef kCT[] = {
     {"Frost", "Arctic warfare",
      "White winter camouflage, a padded jacket, goggles and a face mask. Fights on where others freeze.",
      "arctic\\arctic.gltf", "MOUNTAIN DETACHMENT"},
+    // Customize Character
+    {"Specter", "Customize Character",
+     "Fully customizable tactical operator: swap 12 camos, helmets, NVGs, masks, eyewear, armor, chest rigs, packs and comms live.",
+     "elite_b\\elite_b.gltf", "CUSTOMIZE CHARACTER", true},
 };
 
 const OperatorDef* roster(Team side) { return side == Team::T ? kT : kCT; }
@@ -108,6 +117,97 @@ float operatorRowTop(Team side, int index) {
 
 float operatorListHeight(Team side) { return operatorRowTop(side, operatorCount(side) - 1) + kOpListRow; }
 
+ModularLoadout ModularLoadout::defaultFor(Team side) {
+    ModularLoadout m;
+    if (side == Team::T) {
+        // Multicam Special Forces preset
+        m.slot[0] = 0; // Multicam
+        m.slot[1] = 1; // Ops-Core Helmet
+        m.slot[2] = 1; // Dual NVG Up
+        m.slot[3] = 2; // Half Mask
+        m.slot[4] = 1; // Tactical Goggles
+        m.slot[5] = 0; // Plate Carrier
+        m.slot[6] = 0; // Full Assault Rig
+        m.slot[7] = 1; // Assault Pack
+        m.slot[8] = 0; // Tactical Headset
+        m.slot[9] = 0; // Full Tactical
+    } else {
+        // Black Ops Night Spec preset
+        m.slot[0] = 1; // Black Ops
+        m.slot[1] = 2; // Recon Helmet
+        m.slot[2] = 4; // Quad GPNVG Down
+        m.slot[3] = 3; // Balaclava
+        m.slot[4] = 0; // None (clean under Quad NVG)
+        m.slot[5] = 1; // Heavy Armor
+        m.slot[6] = 0; // Full Assault Rig
+        m.slot[7] = 0; // None
+        m.slot[8] = 1; // Helmet Comms
+        m.slot[9] = 0; // Full Tactical
+    }
+    return m;
+}
+
+bool ModularLoadout::operator==(const ModularLoadout& o) const {
+    return std::memcmp(slot, o.slot, sizeof(slot)) == 0;
+}
+
+const char* modSlotLabel(ModSlot s) {
+    static const char* kLabels[kModSlotCount] = {
+        "Camo", "Headgear", "NVG", "Face / Mask", "Eyewear",
+        "Armor", "Chest Rig", "Backpack", "Comms", "Lower Gear"
+    };
+    const int i = std::clamp(static_cast<int>(s), 0, kModSlotCount - 1);
+    return kLabels[i];
+}
+
+int modOptionCount(ModSlot s) {
+    static const int kCounts[kModSlotCount] = {12, 6, 5, 6, 3, 3, 3, 3, 3, 3};
+    const int i = std::clamp(static_cast<int>(s), 0, kModSlotCount - 1);
+    return kCounts[i];
+}
+
+const char* modOptionName(ModSlot s, int option) {
+    static const char* kCamo[] = {"Multicam", "Black Ops", "Night Multicam", "Desert Digital", "Arid Multicam", "Sandstorm",
+                                  "Woodland", "Flecktarn", "Forest EMR", "Arctic Snow", "Urban Digital", "Ranger Green"};
+    static const char* kHeadgear[] = {"None", "Ops-Core Helmet", "Recon Helmet", "Tactical Cap", "Boonie Hat", "Beanie"};
+    static const char* kNvg[] = {"None", "Dual NVG Up", "Dual NVG Down", "Quad GPNVG Up", "Quad GPNVG Down"};
+    static const char* kFace[] = {"Open Face", "Beard", "Half Mask", "Balaclava", "Neck Gaiter", "Gas Mask"};
+    static const char* kEyewear[] = {"None", "Tactical Goggles", "Ballistic Glasses"};
+    static const char* kArmor[] = {"Plate Carrier", "Heavy Armor", "Light Recon"};
+    static const char* kRig[] = {"Full Assault", "Rifleman", "Clean Vest"};
+    static const char* kPack[] = {"None", "Assault Pack", "Heavy Pack"};
+    static const char* kComms[] = {"Headset", "Helmet Comms", "None"};
+    static const char* kLower[] = {"Full Tactical", "Pads & Holster", "Light"};
+    static const char* const* kTables[kModSlotCount] = {kCamo, kHeadgear, kNvg, kFace, kEyewear, kArmor, kRig, kPack, kComms, kLower};
+    const int si = std::clamp(static_cast<int>(s), 0, kModSlotCount - 1);
+    const int n = modOptionCount(s);
+    const int oi = std::clamp(option, 0, n - 1);
+    return kTables[si][oi];
+}
+
+void cycleModOption(ModularLoadout& m, ModSlot s, int dir) {
+    const int si = std::clamp(static_cast<int>(s), 0, kModSlotCount - 1);
+    const int n = modOptionCount(s);
+    m.slot[si] = static_cast<uint8_t>((static_cast<int>(m.slot[si]) + (dir >= 0 ? 1 : n - 1)) % n);
+}
+
+void randomizeModLoadout(ModularLoadout& m, uint32_t seed) {
+    uint32_t x = seed ? seed : 0x9E3779B9u;
+    auto next = [&]() {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        return x;
+    };
+    for (int i = 0; i < kModSlotCount; ++i) {
+        const int n = modOptionCount(static_cast<ModSlot>(i));
+        m.slot[i] = static_cast<uint8_t>(next() % static_cast<uint32_t>(n));
+    }
+    // Only attach NVGs when wearing a helmet.
+    if (m.slot[static_cast<int>(ModSlot::Headgear)] != 1 && m.slot[static_cast<int>(ModSlot::Headgear)] != 2)
+        m.slot[static_cast<int>(ModSlot::Nvg)] = 0;
+}
+
 void OperatorChoice::set(Team t, int index) { pick[sideIndex(t)] = clampIndex(t, index); }
 
 std::string OperatorChoice::defaultPath() { return levelsDirectory() + "..\\operators.txt"; }
@@ -120,12 +220,23 @@ bool OperatorChoice::load(const std::string& path) {
     int carried[2] = {-1, -1};
     while (std::getline(f, line)) {
         std::istringstream in(line);
-        std::string key, sideName, value;
-        if (!(in >> key >> sideName >> value) || key != "operator") continue;
+        std::string key, sideName;
+        if (!(in >> key >> sideName)) continue;
         Team side;
         if (sideName == "T") side = Team::T;
         else if (sideName == "CT") side = Team::CT;
         else continue;
+        if (key == "modular") {
+            ModularLoadout& m = modular[sideIndex(side)];
+            for (int i = 0; i < kModSlotCount; ++i) {
+                int v = 0;
+                if (!(in >> v)) break;
+                m.slot[i] = static_cast<uint8_t>(std::clamp(v, 0, modOptionCount(static_cast<ModSlot>(i)) - 1));
+            }
+            continue;
+        }
+        std::string value;
+        if (key != "operator" || !(in >> value)) continue;
         // Picks are saved by model name; one that is no longer on the roster (older files named other models, or
         // saved an index) leaves the side's first operator. One now on the other side's roster (files from before the
         // sides became Vectorpoint and the Humanoids) moves across unless that side names its own.
@@ -144,6 +255,11 @@ bool OperatorChoice::save(const std::string& path) const {
     f << "# Vectorpoint operators (written by the game's operator screen)\n";
     f << "operator T " << operatorKey(operatorDef(Team::T, pick[0])) << "\n";
     f << "operator CT " << operatorKey(operatorDef(Team::CT, pick[1])) << "\n";
+    for (int s = 0; s < 2; ++s) {
+        f << "modular " << (s == 0 ? "T" : "CT");
+        for (int i = 0; i < kModSlotCount; ++i) f << " " << static_cast<int>(modular[s].slot[i]);
+        f << "\n";
+    }
     return static_cast<bool>(f);
 }
 
