@@ -1,4 +1,5 @@
 #include "sim.h"
+#include "props.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -37,7 +38,7 @@ static void strikeGrenadeBounce(GameState& state, ActiveGrenade& g);
 static float strikeSpeedMul(const GameState& state, const Player& p);
 static StrikeOrder strikeBotOrder(GameState& state, Player& p, bool visible, const Player* target, float dt);
 static void robotCallouts(GameState& state, float dt);
-static void versusOnDeath(GameState& state, Player& victim, const Player* attacker);
+static void versusOnDeath(GameState& state, Player& victim, Player* attacker, WeaponId weapon);
 static void versusTick(GameState& state, float dt);
 static bool versusMatchDecided(GameState& state);
 static StrikeOrder versusBotOrder(GameState& state, Player& p, bool visible, const Player* target, float dt);
@@ -120,11 +121,13 @@ bool isInBuyZone(const Player& p) {
 
 bool canPlayerBuy(const GameState& state, const Player& p) {
     if (!p.alive) return false;
+    if (state.mode == GameMode::Versus && state.versus.objective == Objective::GunGame) return false;
     if (state.phase == Phase::Freeze) return true;
     return state.phase == Phase::Live && state.roundElapsed < MatchConfig::kBuyTime && isInBuyZone(p);
 }
 
 bool canChooseWeapons(const GameState& state, const Player& p) {
+    if (state.mode == GameMode::Versus && state.versus.objective == Objective::GunGame) return false;
     if (state.freeArsenal) return p.alive && state.phase != Phase::MatchOver;
     return canPlayerBuy(state, p);
 }
@@ -134,12 +137,13 @@ static WeaponId defaultPistolFor(Team) { return WeaponId::UspS; }
 
 // The gun the player spawns holding on either side until one is picked in the weapon menu (the main menu's WEAPON row
 // picks it for the match): the M4A1-S. The SG 553 and SCAR-20 are still owned and one press of 1 away.
-static constexpr WeaponId kPlayerStartRifle = WeaponId::M4A4;
+static constexpr WeaponId kPlayerStartRifle = WeaponId::M4A1S;
 
 static int wIdx(WeaponId w) { return static_cast<int>(w); }
 
-// The bots spread over the six primaries (one or two snipers a match).
-static constexpr WeaponId kBotGuns[] = {WeaponId::M4A4, WeaponId::Sg553, WeaponId::M4A1S, WeaponId::Mp9, WeaponId::Mac10, WeaponId::Awp};
+// The bots spread over the eight primaries (one or two snipers a match).
+static constexpr WeaponId kBotGuns[] = {WeaponId::M4A4, WeaponId::Sg553, WeaponId::M4A1S, WeaponId::SilverStrike,
+                                        WeaponId::Mp9,  WeaponId::Mac10, WeaponId::Cv9k,  WeaponId::Awp};
 
 // The AI soldiers filling places in a Versus match. Measured over batches of full matches: at full strength a 12-a-side
 // team spent all its lives in about a minute, before either side could do anything with the objective.
@@ -196,8 +200,9 @@ static void grantArsenal(Player& p) {
     p.ownedPrimaries.clear();
     p.ownedSecondaries.clear();
     for (int i = 1; i < static_cast<int>(WeaponId::Count); ++i) {
-        const WeaponSpec& spec = getWeaponSpec(static_cast<WeaponId>(i));
-        p.stashMag[i] = spec.magSize;
+        const WeaponId wi = static_cast<WeaponId>(i);
+        const WeaponSpec& spec = getWeaponSpec(wi);
+        p.stashMag[i] = p.effectiveMagSize(wi);
         p.stashReserve[i] = spec.reserveMax;
     }
     // Survivors keep what they hold; after a death the gun picked in the weapon menu comes back.
@@ -219,9 +224,8 @@ static void grantArsenal(Player& p) {
     loadArsenalWeapon(p, prim);
     loadArsenalWeapon(p, sec);
     p.grenades = {WeaponId::HeGrenade, WeaponId::SmokeGrenade};
-    if (p.human) // and every grenade: frag, flashbang, smoke and the side's fire bomb
-        p.grenades = {WeaponId::HeGrenade, WeaponId::Flashbang, WeaponId::SmokeGrenade,
-                      p.team == Team::T ? WeaponId::Molotov : WeaponId::Incendiary};
+    if (p.human) // frag, flashbang, and smoke grenades
+        p.grenades = {WeaponId::HeGrenade, WeaponId::Flashbang, WeaponId::SmokeGrenade};
     p.activeGrenadeIdx = 0;
     p.hasKnife = true;
     if (p.dog) {
@@ -249,7 +253,7 @@ static bool cycleArsenalSlot(Player& p, WeaponSlot slot) {
 
 static void giveWeaponToPlayer(Player& p, WeaponId w, int customMag = -1, int customReserve = -1) {
     const WeaponSpec& spec = getWeaponSpec(w);
-    int mag = (customMag >= 0) ? customMag : spec.magSize;
+    int mag = (customMag >= 0) ? customMag : p.effectiveMagSize(w);
     int res = (customReserve >= 0) ? customReserve : spec.reserveMax;
     if (p.arsenal && (spec.slot == WeaponSlot::Primary || spec.slot == WeaponSlot::Secondary)) {
         // One gun per slot: picking a gun up replaces the current one in that slot.
@@ -311,7 +315,9 @@ static void dropSlotWeapon(GameState& state, Player& p, WeaponSlot slot, bool th
         item.mag = p.primaryMag;
         item.reserve = p.primaryReserve;
         item.pos = dropPos;
-        item.vel = throwForward ? (forward * 6.5f + Vec3{0, 2.0f, 0}) : Vec3{(state.rng.nextFloat() - 0.5f) * 2.0f, 2.2f, (state.rng.nextFloat() - 0.5f) * 2.0f};
+        item.vel = throwForward
+                       ? (forward * 6.5f + Vec3{p.vel.x * 0.75f, 2.0f + std::max(0.0f, p.vel.y) * 0.65f, p.vel.z * 0.75f})
+                       : Vec3{(state.rng.nextFloat() - 0.5f) * 2.0f, 2.2f, (state.rng.nextFloat() - 0.5f) * 2.0f};
         item.pickupCooldown = throwForward ? 0.65f : 0.2f;
         state.drops.push_back(item);
         WeaponId dropped = p.primary;
@@ -336,7 +342,9 @@ static void dropSlotWeapon(GameState& state, Player& p, WeaponSlot slot, bool th
         item.mag = p.secondaryMag;
         item.reserve = p.secondaryReserve;
         item.pos = dropPos;
-        item.vel = throwForward ? (forward * 6.5f + Vec3{0, 2.0f, 0}) : Vec3{(state.rng.nextFloat() - 0.5f) * 2.0f, 2.2f, (state.rng.nextFloat() - 0.5f) * 2.0f};
+        item.vel = throwForward
+                       ? (forward * 6.5f + Vec3{p.vel.x * 0.75f, 2.0f + std::max(0.0f, p.vel.y) * 0.65f, p.vel.z * 0.75f})
+                       : Vec3{(state.rng.nextFloat() - 0.5f) * 2.0f, 2.2f, (state.rng.nextFloat() - 0.5f) * 2.0f};
         item.pickupCooldown = throwForward ? 0.65f : 0.2f;
         state.drops.push_back(item);
         WeaponId dropped = p.secondary;
@@ -380,7 +388,7 @@ bool tryBuyWeapon(GameState& state, Player& p, WeaponId w) {
         std::vector<WeaponId>& list = s.slot == WeaponSlot::Primary ? p.ownedPrimaries : p.ownedSecondaries;
         if (!ownsWeapon(list, w)) {
             list = {w};
-            p.stashMag[wIdx(w)] = s.magSize;
+            p.stashMag[wIdx(w)] = p.effectiveMagSize(w);
             p.stashReserve[wIdx(w)] = s.reserveMax;
         }
         loadArsenalWeapon(p, w);
@@ -620,8 +628,25 @@ static void beginRound(GameState& state, bool forceResetLoadouts) {
     state.fires.clear();
     state.doors.clear();
     state.drums.clear();
+    state.flares.clear();
     state.brokenLights.clear();
     state.boxHealth.clear();
+    state.slowMoTimer = 0.0f;
+    state.slowMoHeadline.clear();
+    state.replayRing.clear();
+    state.pendingReplayShots.clear();
+    state.lastKillKillerId = -1;
+    state.lastKillVictimId = -1;
+    state.killcam = {};
+    state.uavTimer[0] = state.uavTimer[1] = 0.0f;
+    state.supplyCrates.clear();
+    state.artilleryStrikes.clear();
+    state.firstBloodAwarded = false;
+    state.squadOrders[0] = {};
+    state.squadOrders[1] = {};
+    state.radioFeed.clear();
+    state.claymores.clear();
+    state.vehicles.clear();
     resetActiveMapBroken();
     state.roundCallSite = state.rng.nextInt(0, 1);
 
@@ -693,6 +718,7 @@ static void beginRound(GameState& state, bool forceResetLoadouts) {
         p.fireLatch = false;
         p.altFireLatch = false;
         p.recoilShots = 0;
+        p.recoilIndex = 0.0f;
         p.recoilResetTimer = 0.0f;
         p.fireInaccuracy = 0.0f;
         p.landInaccuracy = 0.0f;
@@ -702,6 +728,15 @@ static void beginRound(GameState& state, bool forceResetLoadouts) {
         p.tagStrength = 0.0f;
         p.spottedTimer = 0.0f;
         p.blindTimer = 0.0f;
+        p.flares = 2;
+        p.flareLatch = false;
+        p.claymores = 1;
+        p.claymoreLatch = false;
+        p.medStims = 1;
+        p.stimLatch = false;
+        p.stimHealLeft = 0.0f;
+        p.adrenalineTimer = 0.0f;
+        p.suppressorLatch = false;
         p.boughtThisRound.clear();
         std::fill(std::begin(p.damageDealtTo), std::end(p.damageDealtTo), 0.0f);
         for (int i = 0; i < kMaxPlayerSlots; ++i) {
@@ -807,6 +842,17 @@ static void endRound(GameState& state, Team winner, RoundEndReason reason) {
 
     awardEconomy(state, winner, reason);
     state.roundHistory.push_back({state.round, winner, reason});
+    if (reason == RoundEndReason::TEliminated || reason == RoundEndReason::CTEliminated ||
+        reason == RoundEndReason::SquadWiped || reason == RoundEndReason::ScoreReached) {
+        const bool matchWon = (state.scoreT >= state.roundsToWin || state.scoreCT >= state.roundsToWin);
+        state.slowMoTimer = state.slowMoMax = 2.4f;
+        state.slowMoHeadline = matchWon ? "FINAL KILL" : "ROUND WINNING KILL";
+        if (state.lastKillKillerId >= 0) {
+            startKillcamReplay(state, state.lastKillKillerId, state.lastKillVictimId, state.lastKillWeapon,
+                               state.lastKillHeadshot, state.lastKillDist, true);
+            if (state.killcam.active) state.phaseTime = std::max(state.phaseTime, 4.4f);
+        }
+    }
 
     char buf[128];
     std::snprintf(buf, sizeof(buf), "%s %s — %s", teamName(winner), teamWinsWord(), reasonLabel(reason));
@@ -868,7 +914,48 @@ void syncTeamNames(const GameState& state) {
     gTeamsSwapped = state.mode == GameMode::Versus && !state.players.empty() && state.players.front().team == Team::CT;
 }
 
+static void equipGunGameTier(Player& p) {
+    const int tier = std::clamp(p.gunGameTier, 0, VersusConfig::kGunGameTiers - 1);
+    const WeaponId w = kGunGameLadder[tier];
+    const WeaponSpec& sp = getWeaponSpec(w);
+    p.arsenal = false;
+    p.ownedPrimaries.clear();
+    p.ownedSecondaries.clear();
+    p.grenades.clear();
+    p.hasC4 = false;
+    p.hasKnife = true;
+    p.reloadLeft = 0.0f;
+    p.scopeLevel = 0;
+    p.reScopeLevel = 0;
+    p.primary = WeaponId::None;
+    p.primaryMag = p.primaryReserve = 0;
+    p.secondary = WeaponId::None;
+    p.secondaryMag = p.secondaryReserve = 0;
+    if (w == WeaponId::Knife) {
+        p.activeSlot = WeaponSlot::Knife;
+    } else if (sp.slot == WeaponSlot::Secondary) {
+        p.secondary = w;
+        p.secondaryMag = p.effectiveMagSize(w);
+        p.secondaryReserve = sp.reserveMax;
+        p.activeSlot = WeaponSlot::Secondary;
+    } else {
+        p.primary = w;
+        p.primaryMag = p.effectiveMagSize(w);
+        p.primaryReserve = sp.reserveMax;
+        p.activeSlot = WeaponSlot::Primary;
+    }
+    p.lastSlot = WeaponSlot::Knife;
+}
+
 void enableFreeArsenal(GameState& state) {
+    if (state.mode == GameMode::Versus && state.versus.objective == Objective::GunGame) {
+        state.freeArsenal = false;
+        for (auto& p : state.players) {
+            equipGunGameTier(p);
+            p.bot.bought = true;
+        }
+        return;
+    }
     state.freeArsenal = true;
     for (auto& p : state.players) {
         grantArsenal(p);
@@ -884,24 +971,29 @@ void enablePracticeMode(GameState& state) {
     if (state.phase == Phase::Freeze && state.phaseTime > 1.0f) state.phaseTime = 1.0f;
 }
 
-std::vector<Vec3> predictGrenadeTrajectory(const GameMap& map, const Player& p, bool underhand) {
+std::vector<Vec3> predictGrenadeTrajectory(const GameMap& map, const Player& p, bool underhand, bool medium) {
     std::vector<Vec3> pts;
-    pts.reserve(64);
+    pts.reserve(72);
     const WeaponId gType = p.activeWeapon();
     const Vec3 eye = playerEyePos(p);
     const Vec3 dir = anglesToDir(p.yaw, clampf(p.pitch + 0.08f, -1.35f, 1.35f));
-    const float speed = underhand ? 8.5f : 18.5f;
+    const float speed = medium ? 13.2f : (underhand ? 8.2f : 18.5f);
+    const float upBoost = medium ? 1.65f : (underhand ? 1.10f : 2.15f);
     Vec3 pos = eye + dir * 0.45f;
-    Vec3 vel = dir * speed + Vec3{p.vel.x * 0.35f, 2.2f, p.vel.z * 0.35f};
-    float fuse = (gType == WeaponId::Molotov || gType == WeaponId::Incendiary) ? 2.2f : 1.55f;
+    // CS2-style velocity inheritance: 75% horizontal run speed + 125% upward jump-throw boost!
+    Vec3 vel = dir * speed + Vec3{p.vel.x * 0.75f, upBoost + std::max(0.0f, p.vel.y) * 1.25f, p.vel.z * 0.75f};
+    float fuse = (gType == WeaponId::SmokeGrenade) ? 3.60f : 1.55f;
+    float life = 0.0f;
     const float dt = 1.0f / 64.0f;
     pts.push_back(pos);
-    for (int tick = 0; tick < 160 && fuse > 0.0f; ++tick) {
+    for (int tick = 0; tick < 240 && fuse > 0.0f; ++tick) {
+        life += dt;
         fuse -= dt;
         float stepDist = length(vel) * dt;
         int sub = std::clamp(static_cast<int>(std::ceil(stepDist / 0.12f)), 1, 6);
         float sdt = dt / static_cast<float>(sub);
         bool exploded = false;
+        bool onFloor = false;
         for (int s = 0; s < sub; ++s) {
             Vec3 next = pos + vel * sdt;
             vel.y -= MatchConfig::kGravity * 0.85f * sdt;
@@ -917,11 +1009,7 @@ std::vector<Vec3> predictGrenadeTrajectory(const GameMap& map, const Player& p, 
             float floorY = sampleSupportY(map, next.x, next.z, 0.12f, pos.y);
             if (next.y <= floorY + 0.12f) {
                 next.y = floorY + 0.12f;
-                if (gType == WeaponId::Molotov || gType == WeaponId::Incendiary) {
-                    pos = next;
-                    exploded = true;
-                    break;
-                }
+                onFloor = true;
                 SurfacePhys sp = surfacePhys(map.ground);
                 if (vel.y < -1.5f) {
                     vel.x *= sp.friction;
@@ -934,17 +1022,35 @@ std::vector<Vec3> predictGrenadeTrajectory(const GameMap& map, const Player& p, 
                     vel.z *= rollDamp;
                 }
             }
-            Vec2 res = resolvePlayerXZ(map, next.x, next.z, next.y - 0.12f, 0.25f, 0.14f);
-            if (std::fabs(res.x - next.x) > 0.002f) {
-                vel.x = -vel.x * 0.55f;
-                next.x = res.x;
+            // Predicted grenade arc passes cleanly through intact glass windows when thrown fast (> 2.2 m/s).
+            bool hitGlassOnly = false;
+            if (length(vel) > 2.2f) {
+                for (const MapBox& bx : map.boxes) {
+                    if (bx.broken || bx.mat != SurfaceMat::Glass) continue;
+                    if (next.x + 0.14f > bx.minX && next.x - 0.14f < bx.maxX &&
+                        next.z + 0.14f > bx.minZ && next.z - 0.14f < bx.maxZ &&
+                        next.y + 0.13f > bx.minY && next.y - 0.12f < bx.maxY) {
+                        hitGlassOnly = true;
+                        break;
+                    }
+                }
             }
-            if (std::fabs(res.z - next.z) > 0.002f) {
-                vel.z = -vel.z * 0.55f;
-                next.z = res.z;
+            if (hitGlassOnly) {
+                vel = vel * 0.84f;
+            } else {
+                Vec2 res = resolvePlayerXZ(map, next.x, next.z, next.y - 0.12f, 0.25f, 0.14f);
+                if (std::fabs(res.x - next.x) > 0.002f) {
+                    vel.x = -vel.x * 0.55f;
+                    next.x = res.x;
+                }
+                if (std::fabs(res.z - next.z) > 0.002f) {
+                    vel.z = -vel.z * 0.55f;
+                    next.z = res.z;
+                }
             }
             pos = next;
         }
+        if (gType == WeaponId::SmokeGrenade && life >= 1.05f && onFloor && length(vel) < 1.85f) exploded = true;
         if ((tick % 2) == 0 || exploded || fuse <= 0.0f) pts.push_back(pos);
         if (exploded) break;
     }
@@ -960,7 +1066,7 @@ bool rethrowLastGrenade(GameState& state, Player& p) {
     g.ownerTeam = p.team;
     g.pos = state.practice.lastThrowPos;
     g.vel = state.practice.lastThrowVel;
-    g.fuse = (g.type == WeaponId::Molotov || g.type == WeaponId::Incendiary) ? 2.2f : 1.55f;
+    g.fuse = 1.55f;
     state.grenades.push_back(g);
     state.events.push_back({SimEventKind::GrenadeThrow, p.id, -1, g.type, g.pos});
     return true;
@@ -1057,12 +1163,24 @@ float computeWeaponSpread(const Player& p) {
         // AWP noscope inaccuracy
         base += 0.055f;
     }
-    // Counter-strafe feel: below ~0.85 m/s gives crisp standing accuracy, ramping quadratically with speed.
-    float moveNorm = clampf((p.speed - 0.85f) / std::max(0.5f, spec.runSpeed - 0.85f), 0.0f, 1.0f);
+    // Counter-strafe sweet spot (CS2 34% runSpeed accuracy window): below 34% of weapon runSpeed yields crisp
+    // standing accuracy; above 34% spread ramps quadratically (SMGs stay more agile on the move than rifles).
+    const float deadzone = std::max(0.85f, spec.runSpeed * 0.34f);
+    float moveNorm = clampf((p.speed - deadzone) / std::max(0.5f, spec.runSpeed - deadzone), 0.0f, 1.0f);
     if (!p.grounded) {
-        base += spec.airSpread;
+        // Jump-apex air accuracy curve (CS2 sqrt(|vel.y|) interpolation):
+        // Near peak jump apex (|vel.y| -> 0), spread tightens toward getWeaponJumpApexSpread; high ascent/descent hits full airSpread.
+        const float apexSpread = getWeaponJumpApexSpread(wid);
+        const float vSpeed = std::fabs(p.vel.y);
+        const float airT = clampf((std::sqrt(std::max(0.0f, vSpeed)) - std::sqrt(0.35f)) /
+                                      (std::sqrt(4.5f) - std::sqrt(0.35f)),
+                                  0.0f, 1.0f);
+        base += lerpf(apexSpread, spec.airSpread, airT);
     } else {
-        base += spec.moveSpread * moveNorm * moveNorm;
+        const float moveClassMul = (spec.category == WeaponCategory::SMG)    ? 0.72f
+                                 : (spec.category == WeaponCategory::Pistol) ? 0.80f
+                                                                             : 1.0f;
+        base += spec.moveSpread * moveClassMul * moveNorm * moveNorm;
         base += p.landInaccuracy;
     }
     base += p.fireInaccuracy;
@@ -1070,6 +1188,7 @@ float computeWeaponSpread(const Player& p) {
         base += std::min(0.020f, static_cast<float>(p.recoilShots) * 0.0008f);
     }
     if (hasRedDot(spec) && p.scopeLevel > 0) base *= kRedDotSpreadMul;
+    base *= attachmentSpreadMul(p.attachmentsFor(wid), p.scopeLevel > 0);
     if (!p.human) {
         base += 0.016f;
     }
@@ -1097,6 +1216,7 @@ static void equipSlot(Player& p, WeaponSlot slot) {
         p.reScopeLevel = 0;
         p.shootCooldown = std::max(p.shootCooldown, kWeaponSwitchTime);
         p.recoilShots = 0;
+        p.recoilIndex = 0.0f;
         p.fireInaccuracy = 0.0f;
     }
 }
@@ -1114,6 +1234,7 @@ static void selectGun(Player& p, WeaponId w) {
         if (p.activeSlot == spec.slot) {
             p.shootCooldown = std::max(p.shootCooldown, kWeaponSwitchTime);
             p.recoilShots = 0;
+            p.recoilIndex = 0.0f;
         }
     }
     if (p.activeSlot != spec.slot) equipSlot(p, spec.slot);
@@ -1368,12 +1489,12 @@ static void movePlayer(const GameMap& map, GameState& state, Player& p, const Pl
         p.duck = 0.0f;
     }
     if (p.grounded) p.airDucked = false;
-    // Anti-crouch-spam fatigue: normal single crouch/uncrouch stays crisp, rapid spamming slows down and recovers.
+    // Anti-crouch-spam fatigue (CS2 exponential curve): single crouch stays crisp; repeated rapid taps slow smoothly.
     if (!wantDuck && p.prevWantDuck && p.grounded) {
-        p.duckSpeed = std::max(0.42f, p.duckSpeed - 0.18f);
+        p.duckSpeed = std::max(0.36f, p.duckSpeed * 0.78f - 0.05f);
     }
     p.prevWantDuck = wantDuck;
-    p.duckSpeed = std::min(1.0f, p.duckSpeed + 0.85f * dt);
+    p.duckSpeed = std::min(1.0f, p.duckSpeed + 0.80f * dt);
     float duckStep = (dt / MatchConfig::kDuckTime) * p.duckSpeed;
     // When dropping from crouch into prone, keep duck held until nearly flat so the camera descends monotonically.
     if (!(effWantProne && p.prone < 0.85f)) {
@@ -1439,6 +1560,9 @@ static void movePlayer(const GameMap& map, GameState& state, Player& p, const Pl
     if (p.tagTimer > 0.0f) {
         float tagMul = p.tagStrength > 0.0f ? clampf(1.0f - p.tagStrength * 0.72f, 0.48f, 0.78f) : 0.58f;
         maxSpeed *= tagMul;
+    }
+    if (p.adrenalineTimer > 0.0f) {
+        maxSpeed *= 1.16f;
     }
     if (state.mode == GameMode::Strike) maxSpeed *= strikeSpeedMul(state, p);
     if (state.mode == GameMode::Versus && (state.versus.flags[0].carrier == p.id || state.versus.flags[1].carrier == p.id))
@@ -1596,6 +1720,11 @@ static void movePlayer(const GameMap& map, GameState& state, Player& p, const Pl
             float scale = std::max(0.0f, spd - drop) / spd;
             p.vel.x *= scale;
             p.vel.z *= scale;
+            // Crisp sub-threshold stop snap: prevents lingering micro-drift after counter-strafing.
+            if (wishLen <= 0.01f && !p.sliding && (spd * scale) < 0.04f) {
+                p.vel.x = 0.0f;
+                p.vel.z = 0.0f;
+            }
         }
     }
 
@@ -1606,7 +1735,18 @@ static void movePlayer(const GameMap& map, GameState& state, Player& p, const Pl
                 acceleratePlayer(p, wishX, wishZ, 3.2f, 3.2f, MatchConfig::kGroundAccel * 0.18f, dt);
             } else {
                 const float strafeAccel = lerpf(1.0f, 1.45f, strafeFrac);
-                acceleratePlayer(p, wishX, wishZ, maxSpeed, maxSpeed, MatchConfig::kGroundAccel * strafeAccel * cutAccelMul, dt);
+                // Walk-cap acceleration feathering: taper acceleration cleanly right below the walk speed cap
+                // so silent micro-peeks settle smoothly without overshooting.
+                float walkFeather = 1.0f;
+                if (p.walking && cutAccelMul <= 1.01f) {
+                    const float curAlong = p.vel.x * wishX + p.vel.z * wishZ;
+                    const float margin = maxSpeed - curAlong;
+                    if (margin > 0.0f && margin < 0.45f) {
+                        walkFeather = lerpf(0.55f, 1.0f, margin / 0.45f);
+                    }
+                }
+                acceleratePlayer(p, wishX, wishZ, maxSpeed, maxSpeed,
+                                 MatchConfig::kGroundAccel * strafeAccel * cutAccelMul * walkFeather, dt);
             }
         } else {
             acceleratePlayer(p, wishX, wishZ, maxSpeed, std::min(maxSpeed, MatchConfig::kAirWishCap), MatchConfig::kAirAccel, dt);
@@ -1737,8 +1877,9 @@ static void applyPlayerDamage(
     if (!victim.alive) return;
     const WeaponSpec& spec = getWeaponSpec(weapon);
     bool armored = headshot ? victim.helmet : (hitGroup != HitLegs && victim.armor > 0.0f);
+    const bool hadArmor = armored && victim.armor > 0.0f;
     float finalDamage = rawDamage;
-    if (armored && victim.armor > 0.0f) {
+    if (hadArmor) {
         float pen = spec.armorRatio;
         float dealt = rawDamage * pen;
         float armorCost = (rawDamage - dealt) * 0.5f;
@@ -1750,14 +1891,25 @@ static void applyPlayerDamage(
         }
         finalDamage = std::max(1.0f, dealt);
     }
+    const uint8_t armorHitState = hadArmor ? (victim.armor <= 0.01f ? 2 : 1) : 0;
 
     victim.health -= finalDamage;
-    victim.tagTimer = std::max(victim.tagTimer, clampf(0.28f + finalDamage / 140.0f, 0.28f, 0.52f));
-    victim.tagStrength = std::max(victim.tagStrength, clampf(0.32f + finalDamage / 110.0f, 0.32f, 0.65f));
+    // Weapon-weighted tagging (CS2 FlinchVelocityModifier): heavy rifles/shotguns tag decisively, Kevlar softens flinch.
+    const float wpnTag = getWeaponTagging(weapon, hadArmor);
+    const float hitTag = clampf(wpnTag * (0.72f + finalDamage / 115.0f), 0.24f, 0.76f);
+    victim.tagTimer = std::max(victim.tagTimer, clampf(0.28f + finalDamage / 135.0f, 0.28f, 0.56f));
+    victim.tagStrength = std::max(victim.tagStrength, hitTag);
     if (victim.grounded) {
-        const float tagDamp = 1.0f - 0.32f * victim.tagStrength;
+        const float tagDamp = 1.0f - 0.34f * victim.tagStrength;
         victim.vel.x *= tagDamp;
         victim.vel.z *= tagDamp;
+    }
+    // Unarmored directional aim-punch flinch: Kevlar absorbs aim-punch; unarmored torso/head hits jar aim cleanly.
+    if (!hadArmor && finalDamage >= 8.0f && !victim.dog) {
+        const float punchMag = clampf(finalDamage / 65.0f, 0.18f, 1.0f) * (headshot ? 0.055f : 0.032f);
+        victim.aimPunchPitch = clampf(victim.aimPunchPitch + punchMag, -0.25f, 0.28f);
+        const float sideSign = ((static_cast<int>(state.tickCount) + victim.id) & 1) ? 1.0f : -1.0f;
+        victim.aimPunchYaw = clampf(victim.aimPunchYaw + sideSign * punchMag * 0.45f, -0.22f, 0.22f);
     }
     victim.spottedTimer = std::max(victim.spottedTimer, 1.2f);
     const int grp = std::clamp(hitGroup, 0, 4);
@@ -1782,6 +1934,12 @@ static void applyPlayerDamage(
         victim.bot.threatId = attacker->id;
         victim.bot.threatPos = attacker->pos;
         victim.bot.threatTimer = 3.2f;
+        // CS2 bt_attack_damage_inflictor_smoke: when tagged through smoke, memorize incoming shooter vector & return burst fire!
+        if (throughSmoke) {
+            victim.bot.smokeReturnPos = playerChestPos(*attacker);
+            victim.bot.smokeReturnTimer = 1.65f;
+            victim.bot.smokeReturnBurst = 4;
+        }
     }
 
     bool killed = victim.health <= 0.0f;
@@ -1804,12 +1962,34 @@ static void applyPlayerDamage(
         ev.targetId = victim.id;
         ev.flag = headshot;
         ev.flag2 = killed;
+        ev.mat = armorHitState; // 0 flesh, 1 Kevlar absorbed, 2 Kevlar cracked!
+        ev.scalar = finalDamage;
         state.events.push_back(ev);
+
+        if (state.firingRange) {
+            auto& rs = state.rangeStats;
+            if (rs.idleResetT > 2.2f) {
+                rs.windowDmg = 0.0f;
+                rs.windowTime = 0.0f;
+            }
+            rs.shotsHit += 1;
+            if (headshot) rs.headshots += 1;
+            if (killed) rs.kills += 1;
+            rs.lastDmg = finalDamage;
+            rs.lastDistM = length(victim.pos - attacker->pos);
+            rs.lastHeadshot = headshot;
+            rs.totalDmg += finalDamage;
+            rs.windowDmg += finalDamage;
+            rs.idleResetT = 0.0f;
+            rs.dps = rs.windowDmg / std::max(0.35f, rs.windowTime);
+        }
     }
 
     if (killed) {
         victim.alive = false;
         victim.deaths += 1;
+        const int victimStreakBefore = victim.killStreak;
+        victim.killStreak = 0;
         victim.vel = {};
         victim.scopeLevel = 0;
         victim.reScopeLevel = 0;
@@ -1827,9 +2007,28 @@ static void applyPlayerDamage(
             }
         }
 
-        // Drop primary weapon & defuse kit & C4 (not in the strike mode: everyone respawns armed, nothing to pick up)
+        // Drop primary weapon & defuse kit & C4.
+        // In Versus/Strike, leave a ground weapon copy (keeping victim.primary intact for respawn loadout memory)
+        // so players who run out of bullets can walk/run over a fallen combatant's loaded gun to pick it up!
         if (state.mode == GameMode::Strike || state.mode == GameMode::Versus) {
-            // nothing dropped
+            const bool isGunGame = (state.mode == GameMode::Versus && state.versus.objective == Objective::GunGame);
+            if (!isGunGame && !victim.dog && victim.primary != WeaponId::None &&
+                (victim.primaryMag + victim.primaryReserve) > 0) {
+                if (state.drops.size() >= 16) {
+                    for (auto it = state.drops.begin(); it != state.drops.end(); ++it) {
+                        if (!it->isDefuseKit) { state.drops.erase(it); break; }
+                    }
+                }
+                DroppedItem item;
+                item.id = state.nextEntityId++;
+                item.weapon = victim.primary;
+                item.mag = victim.primaryMag;
+                item.reserve = victim.primaryReserve;
+                item.pos = {victim.pos.x, victim.pos.y + 0.6f, victim.pos.z};
+                item.vel = {0.0f, 1.4f, 0.0f};
+                item.pickupCooldown = 0.25f;
+                state.drops.push_back(item);
+            }
         } else if (victim.primary != WeaponId::None) {
             dropSlotWeapon(state, victim, WeaponSlot::Primary, false);
         }
@@ -1864,10 +2063,61 @@ static void applyPlayerDamage(
 
         if (attacker && attacker->team != victim.team) {
             attacker->kills += 1;
+            if (!state.firingRange && state.replayLog.kills.size() < 256) {
+                state.replayLog.kills.push_back({state.time, attacker->pos, victim.pos, attacker->team, weapon, headshot});
+                state.replayLog.duration = std::max(state.replayLog.duration, state.time);
+            }
             attacker->score += 2;
             attacker->money = std::min(MatchConfig::kMaxMoney, attacker->money + spec.killReward);
             attacker->multiKillCount = (attacker->multiKillTimer > 0.0f) ? (attacker->multiKillCount + 1) : 1;
             attacker->multiKillTimer = 4.5f;
+            if (!state.firingRange) {
+                attacker->killStreak += 1;
+                auto unlock = [&](bool& flag, uint8_t matCode, const char* msg) {
+                    if (flag) return;
+                    flag = true;
+                    SimEvent sev{SimEventKind::ScorestreakCalled};
+                    sev.sourceId = attacker->id;
+                    sev.team = attacker->team;
+                    sev.mat = matCode;
+                    sev.pos = attacker->pos;
+                    sev.text = msg;
+                    state.events.push_back(sev);
+                };
+                if (attacker->killStreak == 3) unlock(attacker->uavReady, 11, "RECON UAV READY [6]");
+                else if (attacker->killStreak == 5) unlock(attacker->supplyReady, 12, "SUPPLY DROP READY [7]");
+                else if (attacker->killStreak == 7) unlock(attacker->artilleryReady, 13, "PRECISION ARTILLERY READY [8]");
+
+                // Live Tactical Medals (awarded on combat feats with XP & animated ribbons!)
+                auto emitMedal = [&](MedalKind mk) {
+                    const MedalInfo& mi = medalInfo(mk);
+                    SimEvent mev{SimEventKind::MedalEarned};
+                    mev.sourceId = attacker->id;
+                    mev.team = attacker->team;
+                    mev.mat = static_cast<uint8_t>(mk);
+                    mev.scalar = static_cast<float>(mi.xp);
+                    mev.text = mi.name;
+                    state.events.push_back(mev);
+                };
+                if (!state.firstBloodAwarded) {
+                    state.firstBloodAwarded = true;
+                    emitMedal(MedalKind::FirstBlood);
+                }
+                if (attacker->multiKillCount == 2) emitMedal(MedalKind::DoubleKill);
+                else if (attacker->multiKillCount >= 3) emitMedal(MedalKind::TripleKill);
+                if (headshot) emitMedal(MedalKind::Headhunter);
+                const float killDist = length(attacker->pos - victim.pos);
+                if (killDist >= 32.0f) emitMedal(MedalKind::Longshot);
+                if (victimStreakBefore >= 3) emitMedal(MedalKind::StreakStopper);
+                int teamAlive = 0, teamTotal = 0;
+                for (const Player& pl : state.players) {
+                    if (pl.team == attacker->team) {
+                        ++teamTotal;
+                        if (pl.alive) ++teamAlive;
+                    }
+                }
+                if (teamTotal >= 2 && teamAlive == 1) emitMedal(MedalKind::Clutch);
+            }
         }
 
         // Populate itemized DeathReport & Killcam tracking for the eliminated player.
@@ -1880,6 +2130,7 @@ static void applyPlayerDamage(
             dr.throughSmoke = throughSmoke;
             dr.killcamMax = 3.6f;
             dr.killcamT = 3.6f;
+            dr.reportT = 4.0f;
             if (attacker && attacker != &victim) {
                 dr.killerId = attacker->id;
                 dr.killerName = attacker->name;
@@ -1893,6 +2144,15 @@ static void applyPlayerDamage(
                         dr.taken[g] = victim.lifeTakenFrom[aIdx][g];
                         dr.dealt[g] = victim.lifeDealtTo[aIdx][g];
                     }
+                }
+                state.lastKillKillerId = attacker->id;
+                state.lastKillVictimId = victim.id;
+                state.lastKillWeapon = weapon;
+                state.lastKillHeadshot = headshot;
+                state.lastKillDist = dr.distanceM;
+                // Trigger true first-person Killer POV Replay Killcam when the local human player is eliminated!
+                if (victim.human && !state.killcam.isFinalKill) {
+                    startKillcamReplay(state, attacker->id, victim.id, weapon, headshot, dr.distanceM, false);
                 }
             } else {
                 dr.killerId = -1;
@@ -1921,11 +2181,18 @@ static void applyPlayerDamage(
         kev.targetId = victim.id;
         kev.weapon = weapon;
         kev.flag = headshot;
+        kev.scalar = attacker ? length(attacker->pos - victim.pos) : 0.0f;
         state.events.push_back(kev);
         recordMapDanger(victim.team, victim.pos, 1.0f);
         recordMapEngagement(victim.pos);
-        if (state.mode == GameMode::Strike) strikeOnDeath(state, victim);
-        if (state.mode == GameMode::Versus) versusOnDeath(state, victim, attacker);
+        if (state.firingRange) {
+            for (auto& tr : state.rangeTargets) {
+                if (tr.playerId == victim.id) tr.respawnLeft = 1.2f;
+            }
+        } else {
+            if (state.mode == GameMode::Strike) strikeOnDeath(state, victim);
+            if (state.mode == GameMode::Versus) versusOnDeath(state, victim, attacker, weapon);
+        }
     }
 }
 
@@ -2104,6 +2371,10 @@ static void fireKnife(GameState& state, Player& p, bool heavy) {
     }
 
     if (rh.hit && !rh.hitPlayer) {
+        if (rh.boxIndex >= 0 && rh.boxIndex < static_cast<int>(map.boxes.size()) &&
+            map.boxes[rh.boxIndex].mat == SurfaceMat::Glass) {
+            setActiveMapBoxBroken(static_cast<size_t>(rh.boxIndex), true);
+        }
         SimEvent imp{SimEventKind::BulletImpact};
         imp.pos = rh.point;
         imp.endPos = rh.normal;
@@ -2116,7 +2387,7 @@ static void fireKnife(GameState& state, Player& p, bool heavy) {
     }
 }
 
-static void throwGrenade(GameState& state, Player& p, bool underhand) {
+static void throwGrenade(GameState& state, Player& p, bool underhand, bool medium = false) {
     if (p.grenades.empty()) return;
     int idx = std::clamp(p.activeGrenadeIdx, 0, static_cast<int>(p.grenades.size()) - 1);
     WeaponId gType = p.grenades[idx];
@@ -2128,7 +2399,8 @@ static void throwGrenade(GameState& state, Player& p, bool underhand) {
 
     Vec3 eye = playerEyePos(p);
     Vec3 dir = anglesToDir(p.yaw, clampf(p.pitch + 0.08f, -1.35f, 1.35f));
-    float speed = underhand ? 8.5f : 18.5f;
+    const float speed = medium ? 13.2f : (underhand ? 8.2f : 18.5f);
+    const float upBoost = medium ? 1.65f : (underhand ? 1.10f : 2.15f);
 
     ActiveGrenade g;
     g.id = state.nextEntityId++;
@@ -2136,8 +2408,9 @@ static void throwGrenade(GameState& state, Player& p, bool underhand) {
     g.ownerId = p.id;
     g.ownerTeam = p.team;
     g.pos = eye + dir * 0.45f;
-    g.vel = dir * speed + Vec3{p.vel.x * 0.35f, 2.2f, p.vel.z * 0.35f};
-    g.fuse = (gType == WeaponId::Molotov || gType == WeaponId::Incendiary) ? 2.2f : 1.55f;
+    // CS2 velocity inheritance: 75% horizontal run speed + 125% upward jump-throw velocity.
+    g.vel = dir * speed + Vec3{p.vel.x * 0.75f, upBoost + std::max(0.0f, p.vel.y) * 1.25f, p.vel.z * 0.75f};
+    g.fuse = (gType == WeaponId::SmokeGrenade) ? 3.60f : 1.55f;
     state.grenades.push_back(g);
 
     // Practice mode: record last throw for instant rethrow & replenish thrown grenade for continuous utility drills.
@@ -2201,31 +2474,32 @@ static bool pointInSolidWorld(const GameMap& map, const Vec3& pt) {
     return false;
 }
 
-static bool isDestructibleCrate(const MapBox& b) {
-    if (b.kind != BoxKind::Crate || b.inModel || b.prop != 0) return false;
-    if (b.mat != SurfaceMat::WoodCrate && b.mat != SurfaceMat::DevWood) return false;
-    return (b.maxY - b.minY) <= 1.75f && (b.maxX - b.minX) <= 2.6f && (b.maxZ - b.minZ) <= 2.6f;
-}
+static void addExplosionShake(GameState& state, const Vec3& origin, float maxShake, float radius);
+static void applyBlastImpulse(const GameMap& map, GameState& state, const Vec3& origin, float radius, float strength);
 
 static void syncDynamicProps(GameState& state, const GameMap& map) {
     if (state.brokenLights.size() != map.lights.size()) state.brokenLights.assign(map.lights.size(), 0);
     if (state.boxHealth.size() != map.boxes.size()) {
         state.boxHealth.assign(map.boxes.size(), 0.0f);
         for (size_t bi = 0; bi < map.boxes.size(); ++bi)
-            if (isDestructibleCrate(map.boxes[bi]) && !map.boxes[bi].broken) state.boxHealth[bi] = 115.0f;
+            if (isDestructibleCrateBox(map.boxes[bi]) && !map.boxes[bi].broken) state.boxHealth[bi] = 115.0f;
     }
-    size_t doorCount = 0, drumCount = 0;
+    size_t doorCount = 0, drumCount = 0, vehCount = 0;
     for (const MapProp& pr : map.props) {
         if (pr.type == PropType::Door) ++doorCount;
         else if (pr.type == PropType::Drum) ++drumCount;
+        else if (pr.type == PropType::Model) {
+            if (const PropModelDef* pm = propModelOf(pr); pm && pm->category == "Vehicles") ++vehCount;
+        }
     }
-    if (state.doors.size() == doorCount && state.drums.size() == drumCount) return;
+    if (state.doors.size() == doorCount && state.drums.size() == drumCount && state.vehicles.size() == vehCount) return;
     state.doors.clear();
     state.drums.clear();
+    state.vehicles.clear();
     for (size_t i = 0; i < map.props.size(); ++i) {
         const MapProp& pr = map.props[i];
         if (pr.type == PropType::Door) {
-            state.doors.push_back({static_cast<int>(i), 0.0f, 1.0f, 0.0f});
+            state.doors.push_back({static_cast<int>(i), 0.0f, 1.0f, 0.0f, pr.variant == 1 ? 0.0f : 140.0f, false});
         } else if (pr.type == PropType::Drum) {
             int bi = -1;
             for (size_t k = 0; k < map.boxes.size(); ++k) {
@@ -2234,15 +2508,207 @@ static void syncDynamicProps(GameState& state, const GameMap& map) {
                     break;
                 }
             }
-            state.drums.push_back({static_cast<int>(i), bi, {pr.x, pr.y, pr.z}, {}, 0.0f, 0.0f, pr.yaw, false});
+            const bool isRedFuel = (pr.variant == 2);
+            state.drums.push_back({static_cast<int>(i), bi, {pr.x, pr.y, pr.z}, {}, 0.0f, 0.0f, pr.yaw, false,
+                                   isRedFuel, 60.0f, 0.0f, false, -1});
+        } else if (pr.type == PropType::Model) {
+            if (const PropModelDef* pm = propModelOf(pr); pm && pm->category == "Vehicles") {
+                int bi = -1;
+                for (size_t k = 0; k < map.boxes.size(); ++k) {
+                    if (map.boxes[k].prop == static_cast<uint16_t>(i + 1)) {
+                        bi = static_cast<int>(k);
+                        break;
+                    }
+                }
+                state.vehicles.push_back({static_cast<int>(i), bi, {pr.x, pr.y, pr.z}, 220.0f, 220.0f, 0.0f, false, -1});
+            }
         }
+    }
+}
+
+static void detonateVehicle(GameState& state, const GameMap& map, size_t vehIdx) {
+    if (vehIdx >= state.vehicles.size()) return;
+    auto& v = state.vehicles[vehIdx];
+    if (v.exploded) return;
+    v.exploded = true;
+    v.health = 0.0f;
+    v.burnTimer = 0.0f;
+    const int attackerId = v.lastAttackerId;
+    const Vec3 c = v.pos + Vec3{0.0f, 0.95f, 0.0f};
+
+    SimEvent ev{SimEventKind::HeExplode};
+    ev.sourceId = attackerId;
+    ev.pos = c;
+    state.events.push_back(ev);
+    SimEvent fev{SimEventKind::MolotovBurst};
+    fev.sourceId = attackerId;
+    fev.pos = {c.x, v.pos.y + 0.1f, c.z};
+    state.events.push_back(fev);
+    if (attackerId > 0 && !state.firingRange) {
+        if (const Player* ap = findPlayer(state, attackerId)) {
+            const MedalInfo& mi = medalInfo(MedalKind::Breacher);
+            SimEvent mev{SimEventKind::MedalEarned};
+            mev.sourceId = ap->id;
+            mev.team = ap->team;
+            mev.mat = static_cast<uint8_t>(MedalKind::Breacher);
+            mev.scalar = static_cast<float>(mi.xp);
+            mev.text = mi.name;
+            state.events.push_back(mev);
+        }
+    }
+
+    FireZone fz;
+    fz.center = {c.x, v.pos.y + 0.1f, c.z};
+    fz.radius = 3.6f;
+    fz.ttl = 9.0f;
+    fz.ownerId = attackerId;
+    state.fires.push_back(fz);
+    addExplosionShake(state, c, 0.62f, 38.0f);
+    disperseSmokeBlast(state.smokes, c, 5.8f);
+
+    Player* attacker = attackerId > 0 ? findPlayer(state, attackerId) : nullptr;
+    for (Player& victim : state.players) {
+        if (!victim.alive) continue;
+        const Vec3 chest = playerChestPos(victim);
+        const float dist = length(chest - c);
+        if (dist > 8.8f) continue;
+        const bool blocked = wallBetween(map, c + Vec3{0.0f, 0.35f, 0.0f}, chest);
+        const float scale = clampf(1.0f - dist / 8.8f, 0.0f, 1.0f);
+        const float dmg = 160.0f * scale * (blocked ? 0.35f : 1.0f);
+        if (dmg >= 2.0f) applyPlayerDamage(state, attacker, victim, dmg, WeaponId::HeGrenade, false, false);
+    }
+    // Chain-ignite nearby drums & vehicles!
+    for (size_t i = 0; i < state.vehicles.size(); ++i) {
+        if (i == vehIdx || state.vehicles[i].exploded) continue;
+        if (length(state.vehicles[i].pos - v.pos) < 8.5f && state.vehicles[i].burnTimer <= 0.0f) {
+            state.vehicles[i].health = std::min(state.vehicles[i].health, 30.0f);
+            state.vehicles[i].burnTimer = 1.4f;
+            state.vehicles[i].lastAttackerId = attackerId;
+        }
+    }
+}
+
+static void damageVehicle(GameState& state, const GameMap& map, int propIdx, int attackerId, float dmg) {
+    for (size_t i = 0; i < state.vehicles.size(); ++i) {
+        auto& v = state.vehicles[i];
+        if (v.propIdx != propIdx || v.exploded) continue;
+        v.lastAttackerId = attackerId;
+        v.health = std::max(0.0f, v.health - dmg);
+        if (v.health <= v.maxHealth * 0.25f && v.burnTimer <= 0.0f) {
+            v.burnTimer = 3.2f; // engine bay catches fire!
+        }
+        if (v.health <= 0.0f) {
+            detonateVehicle(state, map, i);
+        }
+        break;
+    }
+}
+
+static void detonateClaymore(GameState& state, const GameMap& map, GameState::ClaymoreMine& cm, int killerOverrideId = -1) {
+    if (cm.detonated) return;
+    cm.detonated = true;
+    const Vec3 c = cm.pos + Vec3{0.0f, 0.25f, 0.0f};
+    const Vec3 fwd = anglesToDir(cm.yaw, 0.0f);
+    const int creditId = killerOverrideId > 0 ? killerOverrideId : cm.ownerId;
+    Player* attacker = creditId > 0 ? findPlayer(state, creditId) : nullptr;
+    SimEvent ev{SimEventKind::HeExplode};
+    ev.sourceId = creditId;
+    ev.pos = c;
+    state.events.push_back(ev);
+    addExplosionShake(state, c, 0.42f, 22.0f);
+    disperseSmokeBlast(state.smokes, c, 3.8f);
+    for (Player& victim : state.players) {
+        if (!victim.alive) continue;
+        const Vec3 toV = playerChestPos(victim) - c;
+        const float dist = length(toV);
+        if (dist > 5.8f) continue;
+        const float dirDot = dist > 0.1f ? dot(normalize(Vec3{toV.x, 0.0f, toV.z}), fwd) : 1.0f;
+        // Directional front cone does full lethal blast (140); behind the mine takes reduced backblast (45%).
+        const float coneMul = (dirDot >= 0.25f || dist < 1.6f) ? 1.0f : 0.45f;
+        const bool blocked = wallBetween(map, c + Vec3{0.0f, 0.2f, 0.0f}, playerChestPos(victim));
+        const float scale = clampf(1.0f - dist / 5.8f, 0.0f, 1.0f);
+        float dmg = 140.0f * scale * coneMul * (blocked ? 0.30f : 1.0f);
+        if (killerOverrideId <= 0 && victim.team == cm.team && victim.id != cm.ownerId) dmg *= 0.20f;
+        if (dmg >= 2.0f) applyPlayerDamage(state, attacker, victim, dmg, WeaponId::HeGrenade, false, false);
+    }
+}
+
+static void detonateDrum(GameState& state, const GameMap& map, size_t drumIdx) {
+    if (drumIdx >= state.drums.size()) return;
+    if (state.drums[drumIdx].exploded) return;
+    state.drums[drumIdx].exploded = true;
+    state.drums[drumIdx].health = 0.0f;
+    state.drums[drumIdx].fuse = 0.0f;
+    const int boxIdx = state.drums[drumIdx].boxIdx;
+    const int attackerId = state.drums[drumIdx].lastAttackerId;
+    const Vec3 c = state.drums[drumIdx].pos + Vec3{0.0f, 0.50f, 0.0f};
+    if (boxIdx >= 0) setActiveMapBoxBroken(static_cast<size_t>(boxIdx), true);
+
+    SimEvent ev{SimEventKind::HeExplode};
+    ev.sourceId = attackerId;
+    ev.pos = c;
+    state.events.push_back(ev);
+    if (attackerId > 0 && !state.firingRange) {
+        if (const Player* ap = findPlayer(state, attackerId)) {
+            const MedalInfo& mi = medalInfo(MedalKind::Breacher);
+            SimEvent mev{SimEventKind::MedalEarned};
+            mev.sourceId = ap->id;
+            mev.team = ap->team;
+            mev.mat = static_cast<uint8_t>(MedalKind::Breacher);
+            mev.scalar = static_cast<float>(mi.xp);
+            mev.text = mi.name;
+            state.events.push_back(mev);
+        }
+    }
+    SimEvent fev{SimEventKind::MolotovBurst};
+    fev.sourceId = attackerId;
+    fev.pos = {c.x, std::max(0.0f, c.y - 0.45f), c.z};
+    state.events.push_back(fev);
+
+    FireZone fz;
+    fz.center = {c.x, std::max(0.0f, c.y - 0.45f), c.z};
+    fz.radius = 2.65f;
+    fz.ttl = 5.5f;
+    fz.ownerId = attackerId;
+    if (const Player* att = findPlayer(state, attackerId)) fz.ownerTeam = att->team;
+    state.fires.push_back(fz);
+
+    addExplosionShake(state, c, 0.44f, 28.0f);
+    disperseSmokeBlast(state.smokes, c, 4.8f);
+    Player* attacker = findPlayer(state, attackerId);
+    for (auto& victim : state.players) {
+        if (!victim.alive) continue;
+        Vec3 chest = playerChestPos(victim);
+        float dist = length(chest - c);
+        if (dist > 7.2f) continue;
+        bool blocked = wallBetween(map, c + Vec3{0.0f, 0.25f, 0.0f}, chest);
+        float scale = clampf(1.0f - dist / 7.2f, 0.0f, 1.0f);
+        float dmg = 115.0f * scale * (blocked ? 0.35f : 1.0f);
+        if (dmg >= 2.0f) applyPlayerDamage(state, attacker, victim, dmg, WeaponId::HeGrenade, false, false);
+    }
+    applyBlastImpulse(map, state, c, 7.2f, 5.8f);
+}
+
+static void damageDrum(GameState& state, const GameMap& map, int propIdx, int attackerId, float dmg) {
+    syncDynamicProps(state, map);
+    for (size_t i = 0; i < state.drums.size(); ++i) {
+        DrumState& d = state.drums[i];
+        if (d.propIdx != propIdx || !d.explosive || d.exploded) continue;
+        d.lastAttackerId = attackerId;
+        d.health -= dmg;
+        if (d.health <= 0.0f) {
+            detonateDrum(state, map, i);
+        } else if (d.health <= 45.0f && d.fuse <= 0.0f) {
+            d.fuse = 0.65f; // hissing fuel jet warning before detonation!
+        }
+        break;
     }
 }
 
 static void knockDrum(GameState& state, const GameMap& map, int propIdx, const Vec3& dir, float impulse) {
     syncDynamicProps(state, map);
     for (DrumState& d : state.drums) {
-        if (d.propIdx != propIdx) continue;
+        if (d.propIdx != propIdx || d.exploded) continue;
         float hl = std::hypot(dir.x, dir.z);
         float dx = hl > 1e-4f ? dir.x / hl : 1.0f;
         float dz = hl > 1e-4f ? dir.z / hl : 0.0f;
@@ -2272,7 +2738,7 @@ static bool rayClosedDoor(
     float best = maxT;
     for (size_t di = 0; di < state.doors.size(); ++di) {
         const DoorState& ds = state.doors[di];
-        if (ds.open > 0.35f || ds.propIdx < 0 || ds.propIdx >= static_cast<int>(map.props.size())) continue;
+        if (ds.broken || ds.open > 0.35f || ds.propIdx < 0 || ds.propIdx >= static_cast<int>(map.props.size())) continue;
         const MapProp& p = map.props[ds.propIdx];
         const float hw = std::max(0.3f, p.length) * 0.5f;
         const float h = std::max(1.0f, p.count / 100.0f);
@@ -2308,7 +2774,7 @@ static bool rayClosedDoor(
 static void updateDynamicProps(GameState& state, const GameMap& map, float dt) {
     syncDynamicProps(state, map);
     for (DoorState& ds : state.doors) {
-        if (ds.propIdx < 0 || ds.propIdx >= static_cast<int>(map.props.size())) continue;
+        if (ds.broken || ds.propIdx < 0 || ds.propIdx >= static_cast<int>(map.props.size())) continue;
         const MapProp& p = map.props[ds.propIdx];
         bool wantOpen = false;
         float swingDir = ds.dir;
@@ -2334,7 +2800,16 @@ static void updateDynamicProps(GameState& state, const GameMap& map, float dt) {
         ds.open += (target - ds.open) * std::min(1.0f, dt * rate);
     }
 
-    for (DrumState& d : state.drums) {
+    for (size_t di = 0; di < state.drums.size(); ++di) {
+        DrumState& d = state.drums[di];
+        if (d.exploded) continue;
+        if (d.explosive && d.fuse > 0.0f) {
+            d.fuse -= dt;
+            if (d.fuse <= 0.0f) {
+                detonateDrum(state, map, di);
+                continue;
+            }
+        }
         if (!d.tipped) continue;
         // Gravity torque tips the steel barrel over onto its side, with a subtle metallic bounce on contact.
         if (d.tilt < kPi * 0.5f) {
@@ -2402,25 +2877,54 @@ static void blastDynamicWorld(GameState& state, const GameMap& map, const Vec3& 
             state.events.push_back({SimEventKind::LightBreak, -1, static_cast<int>(li), WeaponId::HeGrenade, map.lights[li].pos});
         }
     }
-    // Blow closed doors open.
-    for (DoorState& ds : state.doors) {
-        if (ds.propIdx < 0 || ds.propIdx >= static_cast<int>(map.props.size())) continue;
-        const MapProp& p = map.props[ds.propIdx];
-        Vec3 dp{p.x, p.y + 1.0f, p.z};
-        if (length(dp - center) <= radius) {
-            float dx = center.x - p.x, dz = center.z - p.z;
-            float localZ = dx * std::sin(p.yaw) + dz * std::cos(p.yaw);
-            ds.dir = localZ >= 0.0f ? -1.0f : 1.0f;
-            ds.open = 1.0f;
-            ds.hold = 5.0f;
+    // Blasts damage parked vehicles and detonate exposed Claymore mines!
+    for (size_t vi = 0; vi < state.vehicles.size(); ++vi) {
+        if (state.vehicles[vi].exploded) continue;
+        const float d = length(state.vehicles[vi].pos + Vec3{0.0f, 0.9f, 0.0f} - center);
+        if (d <= radius * 1.15f) {
+            damageVehicle(state, map, state.vehicles[vi].propIdx, -1, 130.0f * clampf(1.0f - d / (radius * 1.15f), 0.15f, 1.0f));
         }
     }
-    // Knock over and launch nearby steel drums.
-    for (const DrumState& d : state.drums) {
+    for (auto& cm : state.claymores) {
+        if (!cm.detonated && length(cm.pos - center) <= radius * 0.95f) detonateClaymore(state, map, cm, -1);
+    }
+    // Blow closed doors open (wooden doors within blast range breach cleanly off their hinges!).
+    for (DoorState& ds : state.doors) {
+        if (ds.broken || ds.propIdx < 0 || ds.propIdx >= static_cast<int>(map.props.size())) continue;
+        const MapProp& p = map.props[ds.propIdx];
+        Vec3 dp{p.x, p.y + 1.0f, p.z};
+        const float dist = length(dp - center);
+        if (dist <= radius) {
+            if (p.variant != 1 && dist <= radius * 0.85f) {
+                ds.broken = true;
+                ds.health = 0.0f;
+                ds.open = 1.0f;
+                state.events.push_back({SimEventKind::CrateBreak, -1, ds.propIdx, WeaponId::HeGrenade, dp,
+                                        normalize(dp - center + Vec3{0.0f, 0.2f, 0.0f})});
+            } else {
+                float dx = center.x - p.x, dz = center.z - p.z;
+                float localZ = dx * std::sin(p.yaw) + dz * std::cos(p.yaw);
+                ds.dir = localZ >= 0.0f ? -1.0f : 1.0f;
+                ds.open = 1.0f;
+                ds.hold = 5.0f;
+            }
+        }
+    }
+    // Knock over nearby steel drums and chain-ignite explosive red fuel drums!
+    for (DrumState& d : state.drums) {
+        if (d.exploded) continue;
         Vec3 diff = d.pos + Vec3{0, 0.45f, 0} - center;
         float dist = length(diff);
         if (dist > radius || dist < 0.05f) continue;
         float atten = 1.0f - dist / radius;
+        if (d.explosive) {
+            d.health -= strength * 24.0f * atten;
+            if (d.health <= 0.0f) {
+                d.fuse = (d.fuse > 0.0f) ? std::min(d.fuse, 0.18f) : 0.18f; // staggered chain-reaction boom!
+            } else if (d.health <= 38.0f && d.fuse <= 0.0f) {
+                d.fuse = 0.55f;
+            }
+        }
         knockDrum(state, map, d.propIdx, diff / dist, std::max(0.6f, strength * atten * 0.45f));
     }
 }
@@ -2429,17 +2933,24 @@ static void fireGun(GameState& state, Player& p) {
     const GameMap& map = getGameMap();
     WeaponId wid = p.activeWeapon();
     const WeaponSpec& spec = getWeaponSpec(wid);
+    const bool effSilenced = p.isSuppressed();
 
     float totalPitchKick = p.aimPunchPitch;
     float totalYawKick = p.aimPunchYaw;
 
     RecoilOffset rStep = getWeaponRecoilStep(wid, p.recoilShots);
-    // Steady shooting: controlled vertical climb, minimal horizontal jitter, and strong brace when ADS/crouched/prone.
+    // Steady shooting: controlled vertical climb, minimal horizontal jitter, strong brace when ADS/crouched/prone,
+    // plus Gunsmith modular attachment recoil control (Compensator / Vertical Grip / Suppressor).
+    const WeaponAttachments& att = p.attachmentsFor(wid);
     const float adsStab = p.scopeLevel > 0 ? 0.60f : 1.0f;
     const float stanceStab = lerpf(lerpf(1.0f, 0.80f, p.duck), 0.50f, p.prone);
-    const float totalStab = 0.55f * adsStab * stanceStab;
-    p.recoilShots += 1;
-    p.recoilResetTimer = std::max(0.30f, spec.cycleTime * 2.2f);
+    const float attStab = attachmentRecoilMul(att);
+    const float suppStab = (effSilenced && !spec.silenced && att.muzzle != 3) ? 0.90f : 1.0f;
+    const float totalStab = 0.55f * adsStab * stanceStab * attStab * suppStab;
+    p.recoilIndex = std::min(30.0f, p.recoilIndex + 1.0f);
+    p.recoilShots = static_cast<int>(std::floor(p.recoilIndex));
+    // CS2 1-tick hold after cycleTime before smooth continuous recoilIndex decay begins.
+    p.recoilResetTimer = spec.cycleTime + (1.0f / 64.0f);
     p.aimPunchPitch += rStep.pitch * totalStab;
     p.aimPunchYaw += (rStep.yaw + (state.rng.nextFloat() - 0.5f) * spec.viewKick * 0.05f) * totalStab;
 
@@ -2492,6 +3003,8 @@ static void fireGun(GameState& state, Player& p) {
         bool ricocheted = false;
         int ignoreId = p.id;
         Vec3 firstEnd = eye + dir * std::min(spec.range, 90.0f);
+        bool tracerLocked = false;
+        int glassBreaks = 0;
 
         for (int seg = 0; seg < 6 && distLeft > 0.25f && dmgMul > 0.12f && curVel > 40.0f; ++seg) {
             // Multi-segment ballistic trajectory: crisp straight flight inside 30 m (zero close-quarters offset),
@@ -2556,10 +3069,10 @@ static void fireGun(GameState& state, Player& p) {
                     curVel *= std::exp(-bal.drag * segMax);
                     float dropRate = (totalDist > 30.01f) ? 9.81f : 4.9f;
                     segDir = normalize(segDir + Vec3{0.0f, -dropRate * tFlight / std::max(curVel, 80.0f), 0.0f});
-                    firstEnd = segOrig + segDir * std::min(distLeft, 50.0f);
+                    if (!tracerLocked) firstEnd = segOrig + segDir * std::min(distLeft, 50.0f);
                     continue;
                 }
-                if (seg == 0) firstEnd = segOrig + segDir * std::min(segMax, 90.0f);
+                if (!tracerLocked) firstEnd = segOrig + segDir * std::min(segMax, 90.0f);
                 break;
             }
 
@@ -2567,7 +3080,7 @@ static void fireGun(GameState& state, Player& p) {
             distLeft -= hit.t;
             curVel *= std::exp(-bal.drag * hit.t);
             const float keRatio = clampf((curVel * curVel) / std::max(1.0f, v0 * v0), 0.25f, 1.0f);
-            if (seg == 0) firstEnd = hit.point;
+            if (!tracerLocked) firstEnd = hit.point;
 
             SimEvent imp{SimEventKind::BulletImpact};
             imp.pos = hit.point;
@@ -2596,6 +3109,7 @@ static void fireGun(GameState& state, Player& p) {
                     const bool wasAlive = victim->alive;
                     float falloff = std::max(0.45f, 1.0f - (totalDist / 10.0f) * spec.falloffPer10m);
                     float dmg = spec.damage * falloff * dmgMul;
+                    if (effSilenced && !spec.silenced && totalDist > 25.0f) dmg *= 0.94f; // slight subsonic long-range trade-off
                     if (state.mode == GameMode::Versus && !p.human) dmg *= VersusBot::kDamage;
                     if (hit.hitGroup == HitHead) dmg *= spec.headshotMul;
                     else if (hit.hitGroup == HitStomach) dmg *= 1.25f;
@@ -2614,6 +3128,7 @@ static void fireGun(GameState& state, Player& p) {
                 imp.flag2 = killedTarget; // signals kill-shot for heavier arterial blood & ragdoll impulse
                 state.events.push_back(imp);
                 // High-power rifle & sniper rounds can pass through a body for collateral hits.
+                tracerLocked = true;
                 if (penLeft * keRatio >= 1.10f) {
                     penLeft -= 1.05f;
                     dmgMul *= 0.65f;
@@ -2632,9 +3147,16 @@ static void fireGun(GameState& state, Player& p) {
                 if (hb.mat == SurfaceMat::Glass) {
                     state.events.push_back(imp);
                     setActiveMapBoxBroken(static_cast<size_t>(hit.boxIndex), true);
-                    dmgMul *= 0.94f;
-                    curVel *= 0.92f;
-                    segOrig = hit.point + segDir * 0.04f;
+                    dmgMul *= surfacePhys(SurfaceMat::Glass).dmgRetention;
+                    curVel *= 0.94f;
+                    const float stepPast = 0.02f;
+                    segOrig = hit.point + segDir * stepPast;
+                    distLeft -= stepPast;
+                    totalDist += stepPast;
+                    if (glassBreaks < 6) {
+                        ++glassBreaks;
+                        --seg;
+                    }
                     continue;
                 }
                 if (hb.mat == SurfaceMat::DevLight) {
@@ -2653,14 +3175,44 @@ static void fireGun(GameState& state, Player& p) {
                     }
                 }
                 if (hb.prop > 0 && hb.prop <= map.props.size() && map.props[hb.prop - 1].type == PropType::Drum) {
-                    knockDrum(state, map, static_cast<int>(hb.prop - 1), segDir, clampf(imp.scalar * 0.95f, 0.45f, 2.2f));
+                    const int drumProp = static_cast<int>(hb.prop - 1);
+                    knockDrum(state, map, drumProp, segDir, clampf(imp.scalar * 0.95f, 0.45f, 2.2f));
+                    damageDrum(state, map, drumProp, p.id, spec.damage * dmgMul);
+                } else if (hb.prop > 0 && hb.prop <= map.props.size() && map.props[hb.prop - 1].type == PropType::Model) {
+                    damageVehicle(state, map, static_cast<int>(hb.prop - 1), p.id, spec.damage * dmgMul);
+                }
+            }
+            // Shoot-to-disarm / detonate active Claymore mines along bullet ray!
+            for (auto& cm : state.claymores) {
+                if (cm.detonated) continue;
+                const Vec3 c = cm.pos + Vec3{0.0f, 0.14f, 0.0f};
+                const Vec3 oc = c - segOrig;
+                const float proj = dot(oc, segDir);
+                if (proj > 0.0f && proj <= hit.t) {
+                    const Vec3 closest = segOrig + segDir * proj;
+                    if (length(closest - c) <= 0.28f) {
+                        detonateClaymore(state, map, cm, p.id);
+                    }
                 }
             }
             if (doorHit >= 0 && doorHit < static_cast<int>(state.doors.size())) {
                 state.events.push_back(imp);
-                // Shooting a closed door nudges it proportional to bullet momentum; rifles punch straight through thin wood leaves.
+                // Shooting a closed door nudges it; close-range shotguns or sustained rifle fire breach wooden doors off their hinges!
                 DoorState& ds = state.doors[doorHit];
                 ds.open = std::min(1.0f, ds.open + clampf(0.08f * imp.scalar, 0.06f, 0.22f));
+                if (!ds.broken && ds.propIdx >= 0 && ds.propIdx < static_cast<int>(map.props.size()) &&
+                    map.props[ds.propIdx].variant != 1) {
+                    float breachDmg = spec.damage * dmgMul;
+                    if (spec.category == WeaponCategory::Shotgun && hit.t < 4.5f) breachDmg *= 2.25f;
+                    ds.health -= breachDmg;
+                    if (ds.health <= 0.0f) {
+                        ds.health = 0.0f;
+                        ds.broken = true;
+                        ds.open = 1.0f;
+                        const MapProp& dp = map.props[ds.propIdx];
+                        state.events.push_back({SimEventKind::CrateBreak, p.id, ds.propIdx, wid, {dp.x, dp.y + 1.0f, dp.z}, segDir});
+                    }
+                }
                 SurfacePhys dsp = surfacePhys(hit.mat);
                 float doorCost = 0.09f * dsp.penResistance;
                 if (penLeft * keRatio > doorCost) {
@@ -2672,22 +3224,33 @@ static void fireGun(GameState& state, Player& p) {
                 }
                 break;
             }
-            // World geometry hit: test kinetic-energy material penetration first, then shallow-angle grazing ricochet.
+            // World geometry hit: CS2 surfaceproperties_game.txt penetration (separate distance/damage modifiers
+            // + fine 2.5 cm scan with 5-step binary exit-face refinement so thin walls/panels are exact to <1 mm!).
+            tracerLocked = true;
             SurfacePhys sp = surfacePhys(hit.mat);
             bool penetrated = false;
             float effPen = penLeft * (0.45f + 0.55f * keRatio);
-            float maxThick = std::min(0.85f, effPen / std::max(0.5f, sp.penResistance));
-            if (maxThick >= 0.08f && hit.point.y > 0.02f) {
-                const float step = 0.08f;
+            float maxThick = std::min(0.95f, (effPen * std::max(0.25f, sp.penDistMod)) / std::max(0.4f, sp.penResistance * 0.55f));
+            if (maxThick >= 0.025f && hit.point.y > 0.02f) {
+                const float step = 0.025f;
                 for (float th = step; th <= maxThick; th += step) {
                     Vec3 probe = hit.point + segDir * th;
                     if (!pointInSolidWorld(map, probe)) {
-                        float cost = th * sp.penResistance;
+                        // Binary-refine the exact exit face between (th - step) and th (< 0.8 mm precision!)
+                        float lo = th - step, hi = th;
+                        for (int b = 0; b < 5; ++b) {
+                            float mid = 0.5f * (lo + hi);
+                            if (pointInSolidWorld(map, hit.point + segDir * mid)) lo = mid;
+                            else hi = mid;
+                        }
+                        const float exactTh = hi;
+                        const Vec3 exitPt = hit.point + segDir * exactTh;
+                        const float cost = exactTh * sp.penResistance * (0.55f / std::max(0.25f, sp.penDistMod));
                         if (cost < effPen) {
                             state.events.push_back(imp);
                             // Emit exit-face impact decal/dust and continue weakened round!
                             SimEvent exitImp{SimEventKind::BulletImpact};
-                            exitImp.pos = probe - segDir * (step * 0.4f);
+                            exitImp.pos = exitPt - segDir * 0.005f;
                             exitImp.endPos = segDir;
                             exitImp.flag = false;
                             exitImp.mat = static_cast<uint8_t>(hit.mat);
@@ -2695,12 +3258,12 @@ static void fireGun(GameState& state, Player& p) {
                             exitImp.weapon = wid;
                             exitImp.sourceId = p.id;
                             state.events.push_back(exitImp);
-                            dmgMul *= sp.dmgRetention * clampf(1.0f - 0.55f * (cost / effPen), 0.25f, 1.0f);
+                            dmgMul *= sp.dmgRetention * clampf(1.0f - 0.52f * (cost / effPen), 0.22f, 1.0f);
                             penLeft -= cost;
-                            curVel *= clampf(1.0f - 0.35f * (cost / effPen), 0.45f, 0.90f);
-                            segOrig = probe + segDir * 0.02f;
-                            distLeft -= th;
-                            totalDist += th;
+                            curVel *= clampf(1.0f - 0.32f * (cost / effPen), 0.45f, 0.92f);
+                            segOrig = exitPt + segDir * 0.015f;
+                            distLeft -= exactTh;
+                            totalDist += exactTh;
                             penetrated = true;
                         }
                         break;
@@ -2744,8 +3307,12 @@ static void fireGun(GameState& state, Player& p) {
             sev.weapon = wid;
             sev.pos = eye;
             sev.endPos = firstEnd;
-            sev.flag = spec.silenced;
+            sev.flag = effSilenced;
             state.events.push_back(sev);
+            if (state.firingRange && p.human) state.rangeStats.shotsFired += 1;
+            state.pendingReplayShots.push_back({p.id, eye, firstEnd, effSilenced});
+            // Unsuppressed muzzle flash lights up the shooter in Night Ops & low-visibility weather.
+            p.muzzleAlertTimer = std::max(p.muzzleAlertTimer, effSilenced ? 0.45f : 2.25f);
 
             // Near-miss suppression: enemy rounds snapping past a player's head build suppression stress & micro-flinch.
             if (spec.category != WeaponCategory::Shotgun) {
@@ -2754,7 +3321,7 @@ static void fireGun(GameState& state, Player& p) {
                 if (abLen2 > 9.0f) {
                     const float supPower = spec.category == WeaponCategory::Sniper ? 0.68f
                                          : spec.category == WeaponCategory::Rifle  ? 0.48f
-                                         : spec.silenced                           ? 0.22f
+                                         : effSilenced                             ? 0.22f
                                                                                    : 0.34f;
                     for (auto& other : state.players) {
                         if (!other.alive || other.id == p.id || other.team == p.team || other.dog) continue;
@@ -2782,51 +3349,65 @@ static void fireGun(GameState& state, Player& p) {
     }
 }
 
-static void startReload(Player& p) {
+static void startReload(GameState& state, Player& p) {
     WeaponId wid = p.activeWeapon();
     const WeaponSpec& spec = getWeaponSpec(wid);
+    const WeaponAttachments& att = p.attachmentsFor(wid);
+    const int cap = p.effectiveMagSize(wid);
     int* mag = activeMagPtr(p);
     int* res = activeReservePtr(p);
-    if (!mag || !res || spec.magSize <= 0 || p.reloadLeft > 0.0f) return;
-    int maxLoad = (!spec.shellReload && spec.magSize > 1 && *mag > 0) ? (spec.magSize + 1) : spec.magSize;
+    if (!mag || !res || cap <= 0 || p.reloadLeft > 0.0f) return;
+    int maxLoad = (!spec.shellReload && cap > 1 && *mag > 0) ? (cap + 1) : cap;
     if (*mag >= maxLoad || *res <= 0) return;
     p.dryReload = (*mag == 0);
-    // Tactical reload (round still chambered): skips cycling the bolt/slide, ~22% quicker.
-    p.reloadLeft = (!p.dryReload && !spec.shellReload) ? (spec.reloadTime * 0.78f) : spec.reloadTime;
+    p.reloadMagSeated = false;
+    // Tactical reload (round still chambered): skips cycling the bolt/slide, ~22% quicker; Fast Mag cuts another 22%.
+    const float baseTime = spec.reloadTime * attachmentReloadMul(att);
+    p.reloadLeft = (!p.dryReload && !spec.shellReload) ? (baseTime * 0.78f) : baseTime;
     p.scopeLevel = 0;
     p.reScopeLevel = 0;
+    SimEvent rev{SimEventKind::ReloadStart};
+    rev.sourceId = p.id;
+    rev.weapon = wid;
+    rev.pos = playerEyePos(p);
+    rev.flag = p.dryReload; // dry speed-reload drops the empty magazine physically
+    state.events.push_back(rev);
 }
 
 static void finishReload(Player& p) {
     WeaponId wid = p.activeWeapon();
     const WeaponSpec& spec = getWeaponSpec(wid);
+    const int cap = p.effectiveMagSize(wid);
     int* mag = activeMagPtr(p);
     int* res = activeReservePtr(p);
-    if (!mag || !res || spec.magSize <= 0) {
+    if (!mag || !res || cap <= 0) {
         p.reloadLeft = 0.0f;
         p.dryReload = false;
+        p.reloadMagSeated = false;
         return;
     }
     if (spec.shellReload) {
-        if (*mag < spec.magSize && *res > 0) {
+        if (*mag < cap && *res > 0) {
             *mag += 1;
             *res -= 1;
-            if (*mag < spec.magSize && *res > 0) {
-                p.reloadLeft = spec.reloadTime;
+            if (*mag < cap && *res > 0) {
+                p.reloadLeft = spec.reloadTime * attachmentReloadMul(p.attachmentsFor(wid));
                 return;
             }
         }
         p.reloadLeft = 0.0f;
         p.dryReload = false;
+        p.reloadMagSeated = false;
     } else {
         // Chambered round (+1): reloading with a live round in the chamber keeps it chambered on top of the full mag.
-        int targetMag = (!p.dryReload && spec.magSize > 1 && *mag > 0) ? (spec.magSize + 1) : spec.magSize;
+        int targetMag = (!p.dryReload && cap > 1 && *mag > 0) ? (cap + 1) : cap;
         int need = std::max(0, targetMag - *mag);
         int take = std::min(need, *res);
         *mag += take;
         *res -= take;
         p.reloadLeft = 0.0f;
         p.dryReload = false;
+        p.reloadMagSeated = false;
     }
 }
 
@@ -2870,6 +3451,10 @@ static void applyBlastImpulse(const GameMap& map, GameState& state, const Vec3& 
 }
 
 static void detonateGrenade(GameState& state, const ActiveGrenade& g) {
+    if (!state.firingRange && state.replayLog.nades.size() < 256) {
+        state.replayLog.nades.push_back({state.time, g.pos, g.type});
+        state.replayLog.duration = std::max(state.replayLog.duration, state.time);
+    }
     const GameMap& map = getGameMap();
     Player* owner = findPlayer(state, g.ownerId);
 
@@ -2904,7 +3489,7 @@ static void detonateGrenade(GameState& state, const ActiveGrenade& g) {
             Vec3 toFlash = g.pos - eye;
             float dist = length(toFlash);
             if (dist > 28.0f || dist < 0.05f) continue;
-            if (wallBetween(map, eye, g.pos)) continue;
+            if (wallBetween(map, eye, g.pos, true)) continue;
             Vec3 look = anglesToDir(p.yaw, p.pitch);
             float d = dot(look, toFlash / dist);
             float distFactor = clampf(1.0f - dist / 28.0f, 0.15f, 1.0f);
@@ -2931,21 +3516,6 @@ static void detonateGrenade(GameState& state, const ActiveGrenade& g) {
         SimEvent ev{SimEventKind::SmokePop};
         ev.pos = g.pos;
         state.events.push_back(ev);
-    } else if (g.type == WeaponId::Molotov || g.type == WeaponId::Incendiary) {
-        // Check if inside existing smoke
-        bool extinguished = false;
-        for (const auto& s : state.smokes) {
-            if (s.ttl > 0.0f && distXZ(s.center, g.pos) <= s.radius) {
-                extinguished = true;
-                break;
-            }
-        }
-        if (!extinguished) {
-            state.fires.push_back({g.pos, 3.4f, 7.0f, g.ownerId, g.ownerTeam, 0.0f});
-            SimEvent ev{SimEventKind::MolotovBurst};
-            ev.pos = g.pos;
-            state.events.push_back(ev);
-        }
     }
 }
 
@@ -2981,13 +3551,6 @@ static void updateGrenadesAndFields(GameState& state, float dt) {
             float floorY = sampleSupportY(map, next.x, next.z, 0.12f, g.pos.y);
             if (next.y <= floorY + 0.12f) {
                 next.y = floorY + 0.12f;
-                if (g.type == WeaponId::Molotov || g.type == WeaponId::Incendiary) {
-                    g.pos = next;
-                    detonateGrenade(state, g);
-                    state.grenades.erase(state.grenades.begin() + i);
-                    exploded = true;
-                    break;
-                }
                 // Check if resting on a ramp for true slope reflection and surface physics.
                 Vec3 n{0.0f, 1.0f, 0.0f};
                 SurfaceMat mat = map.ground;
@@ -3025,6 +3588,44 @@ static void updateGrenadesAndFields(GameState& state, float dt) {
                 }
             }
 
+            // Fast thrown grenades smash straight through intact glass windows instead of bouncing back!
+            {
+                const Vec3 gSeg = next - g.pos;
+                const float gSegLen = length(gSeg);
+                if (gSegLen > 1e-4f && length(g.vel) > 2.2f) {
+                    const Vec3 gDir = gSeg / gSegLen;
+                    const float checkLen = gSegLen + 0.14f;
+                    for (int pass = 0; pass < 2; ++pass) {
+                        int hitBi = -1;
+                        float bestT = checkLen;
+                        Vec3 bestN{};
+                        for (size_t bi = 0; bi < map.boxes.size(); ++bi) {
+                            const MapBox& bx = map.boxes[bi];
+                            if (bx.broken || bx.mat != SurfaceMat::Glass) continue;
+                            float bt = 0.0f;
+                            Vec3 bn{};
+                            if (rayMapBox(bx, g.pos, gDir, bestT, bt, bn)) {
+                                bestT = bt;
+                                bestN = bn;
+                                hitBi = static_cast<int>(bi);
+                            }
+                        }
+                        if (hitBi < 0) break;
+                        setActiveMapBoxBroken(static_cast<size_t>(hitBi), true);
+                        SimEvent imp{SimEventKind::BulletImpact};
+                        imp.pos = g.pos + gDir * bestT;
+                        imp.endPos = bestN;
+                        imp.dir = gDir;
+                        imp.sourceId = g.ownerId;
+                        imp.weapon = g.type;
+                        imp.flag = false;
+                        imp.mat = static_cast<uint8_t>(SurfaceMat::Glass);
+                        state.events.push_back(imp);
+                        g.vel = g.vel * 0.84f;
+                    }
+                }
+            }
+
             Vec2 res = resolvePlayerXZ(map, next.x, next.z, next.y - 0.12f, 0.25f, 0.14f);
             bool hitWall = false;
             float wallImpact = 0.0f;
@@ -3048,12 +3649,18 @@ static void updateGrenadesAndFields(GameState& state, float dt) {
         }
         if (exploded) continue;
 
-        // Smoke pops faster if near fire
+        // CS2 roll-to-rest smoke detonation: pops once settled on the floor (< 1.85 m/s after 1.05 s arming) or near fire!
         if (g.type == WeaponId::SmokeGrenade && g.life > 0.35f) {
             for (const auto& f : state.fires) {
                 if (f.ttl > 0.0f && distXZ(f.center, g.pos) <= f.radius + 1.5f) {
                     g.fuse = 0.0f;
                     break;
+                }
+            }
+            if (g.fuse > 0.0f && g.life >= 1.05f && g.fuse <= 2.60f) {
+                float floorY = sampleSupportY(map, g.pos.x, g.pos.z, 0.12f, g.pos.y);
+                if (g.pos.y <= floorY + 0.18f && length(g.vel) < 1.85f) {
+                    g.fuse = 0.0f;
                 }
             }
         }
@@ -3100,6 +3707,43 @@ static void updateGrenadesAndFields(GameState& state, float dt) {
             }
         }
     }
+
+    // Night Ops tactical road flares: bounce, settle on floors, burn for 20s casting vivid dynamic light.
+    for (int i = static_cast<int>(state.flares.size()) - 1; i >= 0; --i) {
+        TacticalFlare& fl = state.flares[i];
+        fl.ttl -= dt;
+        if (fl.ttl <= 0.0f) {
+            state.flares.erase(state.flares.begin() + i);
+            continue;
+        }
+        if (!fl.settled) {
+            fl.vel.y -= MatchConfig::kGravity * 0.85f * dt;
+            Vec3 next = fl.pos + fl.vel * dt;
+            float floorY = sampleSupportY(map, next.x, next.z, 0.08f, fl.pos.y + 0.1f);
+            if (next.y <= floorY + 0.05f) {
+                next.y = floorY + 0.05f;
+                if (fl.vel.y < -1.4f) {
+                    fl.vel.y = -fl.vel.y * 0.30f;
+                    fl.vel.x *= 0.65f;
+                    fl.vel.z *= 0.65f;
+                    state.events.push_back({SimEventKind::GrenadeBounce, fl.ownerId, -1, WeaponId::SmokeGrenade, next});
+                } else {
+                    fl.vel.y = 0.0f;
+                    float damp = std::exp(-dt * 8.0f);
+                    fl.vel.x *= damp;
+                    fl.vel.z *= damp;
+                    if (lengthSq(fl.vel) < 0.04f) {
+                        fl.vel = {};
+                        fl.settled = true;
+                    }
+                }
+            }
+            Vec2 res = resolvePlayerXZ(map, next.x, next.z, next.y, 0.18f, 0.10f);
+            if (std::fabs(res.x - next.x) > 0.002f) { fl.vel.x = -fl.vel.x * 0.42f; next.x = res.x; }
+            if (std::fabs(res.z - next.z) > 0.002f) { fl.vel.z = -fl.vel.z * 0.42f; next.z = res.z; }
+            fl.pos = next;
+        }
+    }
 }
 
 static void updateDroppedItems(GameState& state, float dt) {
@@ -3129,31 +3773,71 @@ static void updateDroppedItems(GameState& state, float dt) {
         d.pos.z = res.z;
     }
 
-    // Auto-pickup drops
+    // Auto-pickup drops: fills empty weapon slots AND automatically swaps out an empty (0-bullet) gun
+    // when walking or running over a dropped gun that has ammo!
+    const bool isGunGame = (state.mode == GameMode::Versus && state.versus.objective == Objective::GunGame);
     for (int i = static_cast<int>(state.drops.size()) - 1; i >= 0; --i) {
         const DroppedItem& d = state.drops[i];
         if (d.pickupCooldown > 0.0f) continue;
 
         Player* picker = nullptr;
-        for (auto& p : state.players) {
-            if (!p.alive) continue;
-            if (distXZ(p.pos, d.pos) > MatchConfig::kPickupRadius || std::fabs(p.pos.y - d.pos.y) > 1.3f) continue;
+        bool swapEmptySlot = false;
+        auto consider = [&](Player& p) -> bool {
+            if (!p.alive || p.dog) return false;
+            if (distXZ(p.pos, d.pos) > MatchConfig::kPickupRadius || std::fabs(p.pos.y - d.pos.y) > 1.3f) return false;
             if (d.isDefuseKit) {
-                if (p.team == Team::CT && !p.defuseKit) { picker = &p; break; }
-            } else {
-                const WeaponSpec& spec = getWeaponSpec(d.weapon);
-                if (spec.slot == WeaponSlot::Primary && p.primary == WeaponId::None) { picker = &p; break; }
-                if (spec.slot == WeaponSlot::Secondary && p.secondary == WeaponId::None) { picker = &p; break; }
+                if (p.team == Team::CT && !p.defuseKit) { picker = &p; return true; }
+                return false;
             }
+            if (isGunGame) return false;
+            const WeaponSpec& spec = getWeaponSpec(d.weapon);
+            const int dropAmmo = d.mag + d.reserve;
+            if (spec.slot == WeaponSlot::Primary) {
+                if (p.primary == WeaponId::None) { picker = &p; swapEmptySlot = false; return true; }
+                if ((p.primaryMag + p.primaryReserve) <= 0 && dropAmmo > 0) { picker = &p; swapEmptySlot = true; return true; }
+            } else if (spec.slot == WeaponSlot::Secondary) {
+                if (p.secondary == WeaponId::None) { picker = &p; swapEmptySlot = false; return true; }
+                if ((p.secondaryMag + p.secondaryReserve) <= 0 && dropAmmo > 0) { picker = &p; swapEmptySlot = true; return true; }
+            }
+            return false;
+        };
+        // Give human players priority over AI bots when overlapping a dropped gun.
+        for (auto& p : state.players)
+            if (p.human && consider(p)) break;
+        if (!picker) {
+            for (auto& p : state.players)
+                if (!p.human && consider(p)) break;
         }
 
         if (picker) {
-            if (d.isDefuseKit) {
+            const DroppedItem picked = state.drops[i];
+            state.drops.erase(state.drops.begin() + i);
+            if (picked.isDefuseKit) {
                 picker->defuseKit = true;
             } else {
-                giveWeaponToPlayer(*picker, d.weapon, d.mag, d.reserve);
+                const WeaponSpec& spec = getWeaponSpec(picked.weapon);
+                const bool wasHoldingEmptySlot = (picker->activeSlot == spec.slot);
+                const bool primaryDry = (picker->primary == WeaponId::None || (picker->primaryMag + picker->primaryReserve) <= 0);
+                if (swapEmptySlot) {
+                    dropSlotWeapon(state, *picker, spec.slot, false);
+                    if (!state.drops.empty()) state.drops.back().pickupCooldown = 0.65f;
+                }
+                giveWeaponToPlayer(*picker, picked.weapon, picked.mag, picked.reserve);
+                picker->reloadLeft = 0.0f;
+                picker->scopeLevel = 0;
+                picker->reScopeLevel = 0;
+                if (spec.slot == WeaponSlot::Secondary && (wasHoldingEmptySlot || primaryDry)) {
+                    picker->activeSlot = WeaponSlot::Secondary;
+                }
+                if (swapEmptySlot) {
+                    char buf[96];
+                    std::snprintf(buf, sizeof(buf), "AUTO-PICKED UP %s (%d/%d)", spec.shortName, picked.mag, picked.reserve);
+                    SimEvent ev{SimEventKind::LootPickup, picker->id};
+                    ev.pos = picked.pos;
+                    ev.text = buf;
+                    state.events.push_back(std::move(ev));
+                }
             }
-            state.drops.erase(state.drops.begin() + i);
         }
     }
 
@@ -3192,21 +3876,19 @@ static void updateDroppedItems(GameState& state, float dt) {
                     ammoGot += take;
                 }
             }
-            auto isFireNade = [](WeaponId w) { return w == WeaponId::Molotov || w == WeaponId::Incendiary; };
             for (int gi = static_cast<int>(loot.grenades.size()) - 1; gi >= 0; --gi) {
                 if (p.grenades.size() >= 4) break;
                 const WeaponId gw = loot.grenades[gi];
+                if (!isGrenadeWeapon(gw)) {
+                    loot.grenades.erase(loot.grenades.begin() + gi);
+                    continue;
+                }
                 bool canCarry = false;
                 if (gw == WeaponId::Flashbang) {
                     int cnt = 0;
                     for (WeaponId owned : p.grenades)
                         if (owned == WeaponId::Flashbang) ++cnt;
                     canCarry = cnt < 2;
-                } else if (isFireNade(gw)) {
-                    bool hasFire = false;
-                    for (WeaponId owned : p.grenades)
-                        if (isFireNade(owned)) hasFire = true;
-                    canCarry = !hasFire;
                 } else {
                     canCarry = std::find(p.grenades.begin(), p.grenades.end(), gw) == p.grenades.end();
                 }
@@ -3376,6 +4058,62 @@ static void separatePlayers(GameState& state) {
     }
 }
 
+float botVisualRange(const GameState& state, const Player& viewer, const Player& target, float cosAng) {
+    float envVis = 60.0f;
+    if (state.lightingMood == 3) envVis = std::min(envVis, 34.0f);       // Night Ops: 57% base sight range
+    else if (state.lightingMood == 2) envVis = std::min(envVis, 52.0f);  // Overcast: subtle reduction
+    if (state.weatherMode == 2) envVis = std::min(envVis, 36.0f);        // Sandstorm: 60% range
+    else if (state.weatherMode == 3) envVis = std::min(envVis, 40.0f);   // Mist: 67% range
+    else if (state.weatherMode == 1) envVis = std::min(envVis, 48.0f);   // Rain: 80% range
+
+    float maxDist = envVis;
+    // Active tactical flashlight or recent unsuppressed gunfire reveals the target in darkness and storms.
+    if (target.flashlightOn) maxDist = std::max(maxDist, 58.0f);
+    else if (target.muzzleAlertTimer > 0.0f) maxDist = std::max(maxDist, 54.0f);
+    // Viewer's own flashlight beam illuminates targets directly inside its forward cone (~28 deg half-angle).
+    if (viewer.flashlightOn && cosAng > 0.88f) maxDist = std::max(maxDist, 48.0f);
+    // Any target standing near a burning Night Ops tactical road flare is starkly illuminated!
+    for (const TacticalFlare& fl : state.flares) {
+        if (fl.ttl > 0.0f && lengthSq(target.pos - fl.pos) <= 8.5f * 8.5f) {
+            maxDist = std::max(maxDist, 54.0f);
+            break;
+        }
+    }
+    return maxDist;
+}
+
+// Bot line-of-sight check that sees through any number of clear glass panes and splintered destructible crates so AI can shoot through them.
+static bool botWallBetween(const GameMap& map, const GameState& state, const Vec3& a, const Vec3& b) {
+    Vec3 diff = b - a;
+    float dist = length(diff);
+    if (dist < 0.02f) return false;
+    Vec3 dir = diff / dist;
+    std::vector<PlayerHitbox> none;
+    RayHit hit = raycastWorld(map, a, dir, dist - 0.05f, none, -1, nullptr, true, true);
+    if (!hit.hit || hit.hitPlayer) return false;
+    if (hit.boxIndex >= 0 && hit.boxIndex < static_cast<int>(map.boxes.size())) {
+        const MapBox& bx = map.boxes[hit.boxIndex];
+        const bool isDamagedCrate = isDestructibleCrateBox(bx) &&
+                                    hit.boxIndex < static_cast<int>(state.boxHealth.size()) &&
+                                    state.boxHealth[hit.boxIndex] < 95.0f;
+        if (isDamagedCrate) {
+            auto slabFar = [](float o, float d, float lo, float hi) {
+                if (std::fabs(d) < 1e-6f) return 1e9f;
+                return std::max((lo - o) / d, (hi - o) / d);
+            };
+            float ex = std::min({slabFar(a.x, dir.x, bx.minX, bx.maxX),
+                                 slabFar(a.y, dir.y, bx.minY, bx.maxY),
+                                 slabFar(a.z, dir.z, bx.minZ, bx.maxZ)});
+            float tNext = (ex > hit.t && ex < dist) ? (ex + 0.04f) : (hit.t + 0.14f);
+            float rem = dist - tNext - 0.05f;
+            if (rem <= 0.05f) return false;
+            RayHit hit2 = raycastWorld(map, a + dir * tNext, dir, rem, none, -1, nullptr, true, true);
+            return hit2.hit && !hit2.hitPlayer;
+        }
+    }
+    return true;
+}
+
 static void perceivePlayers(GameState& state) {
     const GameMap& map = getGameMap();
     for (auto& p : state.players) {
@@ -3390,24 +4128,38 @@ static void perceivePlayers(GameState& state) {
     static constexpr float kHearDist[4] = {10.0f, 13.0f, 17.5f, 22.0f};
     for (auto& viewer : state.players) {
         if (!viewer.alive) continue;
+        const bool botView = isBotControlled(state, viewer);
         Vec3 eye = playerEyePos(viewer);
         Vec3 fwd = anglesToDir(viewer.yaw, viewer.pitch);
 
         for (auto& other : state.players) {
             if (!other.alive || other.team == viewer.team) continue;
             Vec3 chest = playerChestPos(other);
+            Vec3 head = playerEyePos(other) - Vec3{0.0f, 0.05f, 0.0f};
             Vec3 d = chest - eye;
             float dist = length(d);
-            if (dist > 60.0f || dist < 0.05f) continue;
+            if (dist < 0.05f) continue;
             float cosAng = dot(d / dist, fwd);
-            if (cosAng < (isBotControlled(state, viewer) ? kFovCos[sk] : 0.45f)) continue;
-            if (wallBetween(map, eye, chest)) continue;
-            if (sightBlockedBySmoke(eye, chest, state.smokes)) continue;
+            if (cosAng < (botView ? kFovCos[sk] : 0.45f)) continue;
+            const float maxVis = botView ? botVisualRange(state, viewer, other, cosAng) : 60.0f;
+            if (dist > maxVis) continue;
+            // Multi-point LOS check (chest first, then exposed head over low cover/cars/sandbags; clear glass is transparent).
+            const bool chestBlocked = botView ? botWallBetween(map, state, eye, chest) : wallBetween(map, eye, chest, true);
+            bool headOnly = false;
+            Vec3 visPt = chest;
+            if (chestBlocked) {
+                const bool headBlocked = botView ? botWallBetween(map, state, eye, head) : wallBetween(map, eye, head, true);
+                if (headBlocked) continue;
+                headOnly = true;
+                visPt = head;
+            }
+            if (sightBlockedBySmoke(eye, visPt, state.smokes)) continue;
 
             other.spottedTimer = 1.25f;
-            if (isBotControlled(state, viewer) && viewer.blindTimer <= 0.25f && dist < viewer.bot.targetDist) {
+            if (botView && viewer.blindTimer <= 0.25f && dist < viewer.bot.targetDist) {
                 viewer.bot.targetId = other.id;
                 viewer.bot.targetDist = dist;
+                viewer.bot.aimHead = headOnly;
             }
         }
     }
@@ -3439,25 +4191,64 @@ static PlayerInput computeBotInput(GameState& state, Player& p, float dt) {
 
     BotBrain& bot = p.bot;
     bot.nadeCooldown = std::max(0.0f, bot.nadeCooldown - dt);
+    bot.lastSeenTimer = std::max(0.0f, bot.lastSeenTimer - dt);
+    bot.smokeReturnTimer = std::max(0.0f, bot.smokeReturnTimer - dt);
+    if (bot.smokeReturnTimer <= 0.0f) bot.smokeReturnBurst = 0;
+    bot.soundMemTimer = std::max(0.0f, bot.soundMemTimer - dt);
+    if (bot.soundMemTimer <= 0.0f) bot.soundMemPriority = 0.0f;
+
+    // CS2 bt_memorize_noises: perceive nearby audible enemy footsteps, reloads, and active gunfire/muzzle flashes.
+    for (const Player& other : state.players) {
+        if (!other.alive || other.team == p.team) continue;
+        const float d = distXZ(p.pos, other.pos);
+        if (std::fabs(p.pos.y - other.pos.y) > 4.5f) continue;
+        float prio = 0.0f;
+        if (other.muzzleAlertTimer > 0.1f && d < 32.0f) prio = 3.0f * (1.0f - d / 36.0f);
+        else if (other.reloadLeft > 0.1f && d < 16.0f) prio = 2.0f * (1.0f - d / 18.0f);
+        else if (other.grounded && other.speed > 3.6f && !other.crouch && !other.walking && d < 14.0f)
+            prio = 1.35f * (1.0f - d / 16.0f);
+        if (prio > 0.15f && (prio >= bot.soundMemPriority * 0.85f || bot.soundMemTimer < 0.6f)) {
+            bot.soundMemPos = other.pos;
+            bot.soundMemTimer = 3.2f;
+            bot.soundMemPriority = prio;
+        }
+    }
+    for (int bi = 0; bi < 4; ++bi) {
+        if (bot.badCellTtl[bi] > 0.0f) {
+            bot.badCellTtl[bi] = std::max(0.0f, bot.badCellTtl[bi] - dt);
+            if (bot.badCellTtl[bi] <= 0.0f) bot.badCells[bi] = -1;
+        }
+    }
     Player* target = (bot.targetId > 0) ? findPlayer(state, bot.targetId) : nullptr;
     bool visible = (target && target->alive && target->team != p.team && p.blindTimer <= 0.25f);
+    if (visible && target) {
+        bot.lastSeenPos = target->pos;
+        bot.lastSeenVel = target->vel;
+        bot.lastSeenTimer = 4.5f;
+    }
     if (visible && bot.seeTime <= 0.0f) {
-        // Fresh sighting: humans need time to react and settle their crosshair.
+        // Fresh sighting: humans need time to react (scaled by peripheral angle) and settle their crosshair.
         float a = state.rng.nextFloat() * kTwoPi;
         float r = 0.35f + state.rng.nextFloat() * 0.65f;
         bot.aimOffset = {std::cos(a) * r, (state.rng.nextFloat() - 0.3f) * 0.6f, std::sin(a) * r};
-        bot.reaction = 0.30f + state.rng.nextFloat() * 0.28f;
+        bot.reaction = 0.28f + state.rng.nextFloat() * 0.26f;
         if (state.mode == GameMode::Strike && p.team == Team::CT) bot.reaction *= 0.85f; // a machine's reflexes
         if (state.mode == GameMode::Versus) {
             bot.reaction *= VersusBot::kReaction;
             bot.aimOffset *= VersusBot::kAimError;
         }
-        // Holding a pre-aimed angle while stationary gives the defender's advantage.
+        // Low-visibility environments (Night Ops / Sandstorm / Mist) slow target acquisition unless target reveals themselves.
+        if ((state.lightingMood == 3 || state.weatherMode >= 2) && !target->flashlightOn && target->muzzleAlertTimer <= 0.0f) {
+            bot.reaction *= 1.26f;
+        }
+        // Holding a pre-aimed angle gives defender advantage; wide peripheral sightings take longer to register.
         Vec3 toT = target->pos - p.pos;
         float angOff = std::fabs(wrapAngle(std::atan2(toT.x, toT.z) - p.yaw));
         if (p.speed < 1.0f && angOff < 0.35f) {
-            bot.reaction *= 0.75f;
-            bot.aimOffset *= 0.6f;
+            bot.reaction *= 0.72f;
+            bot.aimOffset *= 0.58f;
+        } else if (angOff > 0.75f) {
+            bot.reaction += clampf((angOff - 0.75f) * 0.18f, 0.0f, 0.20f);
         }
     }
     bot.seeTime = visible ? (bot.seeTime + dt) : 0.0f;
@@ -3577,138 +4368,418 @@ static PlayerInput computeBotInput(GameState& state, Player& p, float dt) {
         else if (p.health < 45.0f || (bot.role % 3 == 1)) caution = 1.4f;
         else if (map.intel.samplesLearned > 0) caution = 0.35f;
         caution *= kSkCaution[botSk];
-        bot.path = findNavPath(map, p.pos, goal, p.team, caution);
+        int avoidBuf[4]{};
+        int avoidN = 0;
+        for (int bi = 0; bi < 4; ++bi)
+            if (bot.badCells[bi] >= 0 && bot.badCellTtl[bi] > 0.0f) avoidBuf[avoidN++] = bot.badCells[bi];
+        bot.path = findNavPath(map, p.pos, goal, p.team, caution, avoidN > 0 ? avoidBuf : nullptr, avoidN);
         bot.pathIdx = 0;
         bot.pathAge = 0.0f;
         bot.goal = goal;
+        // If A* reports the goal unreachable (> 1.8 m away with no walkable path), abandon unreachable patrol/cover/threat
+        // spots immediately instead of walking head-first into solid walls.
+        if (bot.path.empty() && distXZ(p.pos, goal) > 1.8f) {
+            bot.hasPatrol = false;
+            bot.patrolWait = 0.0f;
+            bot.coverTimer = 0.0f;
+            if (bot.threatTimer > 0.0f && distXZ(goal, bot.threatPos) < 2.5f) bot.threatTimer = 0.0f;
+            bot.flankTarget = -1;
+        }
     }
 
-    // Next waypoint once this one is close - and the next is in a clear line from here (passing a waypoint early at a
-    // doorway's corner would walk the bot into the wall beside the door).
-    while (bot.pathIdx + 1 < bot.path.size() && distXZ(bot.path[bot.pathIdx], p.pos) < 0.85f &&
-           (distXZ(bot.path[bot.pathIdx], p.pos) < 0.25f ||
+    // Next waypoint once this one is close - with generous collision clearance so bots never clip doorway or prop corners.
+    while (bot.pathIdx + 1 < bot.path.size() && distXZ(bot.path[bot.pathIdx], p.pos) < 0.90f &&
+           (distXZ(bot.path[bot.pathIdx], p.pos) < 0.30f ||
             segmentWalkable(map, p.pos.x, p.pos.z, bot.path[bot.pathIdx + 1].x, bot.path[bot.pathIdx + 1].z,
-                            MatchConfig::kPlayerRadius * 0.9f))) {
+                            MatchConfig::kPlayerRadius * 1.28f))) {
         bot.pathIdx += 1;
     }
 
+    static const std::vector<PlayerHitbox> kNoP;
+    Vec3 eye = playerEyePos(p);
     Vec3 wp = (!bot.path.empty()) ? bot.path[std::min(bot.pathIdx, bot.path.size() - 1)] : goal;
-    Vec3 aimTarget = {wp.x, wp.y + 1.45f, wp.z};
+    Vec3 aimTarget = {wp.x, eye.y - 0.06f, wp.z};
     bool planted = state.bomb.state == BombState::Planted;
     bool ctHolding = !strikeMode && !versusMode && p.team == Team::CT && !planted && distXZ(goal, p.pos) < 2.2f;
     bool tGuarding = !strikeMode && !versusMode && p.team == Team::T && planted && distXZ(state.bomb.pos, p.pos) < 6.0f;
+    const bool holdingAngle = !visible && (ctHolding || tGuarding || order.hold || distXZ(goal, p.pos) <= 1.35f);
     if (!visible && order.stationAim) aimTarget = order.stationPoint;
     else if (!visible && order.look) aimTarget = order.lookPoint;
-    if (!visible && (ctHolding || tGuarding)) {
-        // Holding an angle: watch learned map approaches/sightlines instead of hardcoded spots.
-        Vec3 w{map.width * 0.5f, p.pos.y, map.depth * 0.5f};
-        if (tGuarding) {
-            const int sIdx = state.bomb.siteLabel == 'B' ? 1 : 0;
-            if (!map.intel.holdSite[sIdx].empty()) {
-                int pick = (p.id + static_cast<int>(state.roundElapsed / 6.0f)) % static_cast<int>(map.intel.holdSite[sIdx].size());
-                w = map.intel.holdSite[sIdx][pick].watch;
-            } else if (!map.spawnsCT.empty()) {
-                w = {map.spawnsCT[0].x, map.spawnsCT[0].y, map.spawnsCT[0].z};
+    else if (!visible) {
+        // Human-like tactical gaze:
+        // 1) Pre-aim fresh target memory (last seen position + velocity extrapolation) if sightline isn't blocked right in front.
+        // 2) Slice upcoming corners while traveling (lead crosshair head-high into the next waypoint's opening).
+        // 3) Holding an angle: watch learned approaches and periodically glance at secondary open flanks.
+        // 4) Hard anti-wall-stare guard: never stare into a wall/prop closer than 2.8 m — sweep to the best open corridor!
+        bool hasGaze = false;
+        if (bot.lastSeenTimer > 0.0f && distXZ(p.pos, bot.lastSeenPos) > 1.5f) {
+            const float leadT = clampf(4.5f - bot.lastSeenTimer, 0.0f, 0.65f);
+            Vec3 pred = bot.lastSeenPos + Vec3{bot.lastSeenVel.x * leadT, 0.0f, bot.lastSeenVel.z * leadT};
+            pred.y = std::max(pred.y + 1.38f, eye.y - 0.25f);
+            Vec3 toP = pred - eye;
+            float d = length(toP);
+            if (d > 1.0f) {
+                RayHit rh = raycastWorld(map, eye, toP / d, std::min(d, 4.0f), kNoP, -1, nullptr, true);
+                if (!rh.hit || rh.t > 2.8f) {
+                    aimTarget = pred;
+                    hasGaze = true;
+                }
+            }
+        }
+        if (!hasGaze && (ctHolding || tGuarding)) {
+            Vec3 w{map.width * 0.5f, p.pos.y, map.depth * 0.5f};
+            if (tGuarding) {
+                const int sIdx = state.bomb.siteLabel == 'B' ? 1 : 0;
+                if (!map.intel.holdSite[sIdx].empty()) {
+                    int pick = (p.id + static_cast<int>(state.roundElapsed / 6.0f)) % static_cast<int>(map.intel.holdSite[sIdx].size());
+                    w = map.intel.holdSite[sIdx][pick].watch;
+                } else if (!map.spawnsCT.empty()) {
+                    w = {map.spawnsCT[0].x, map.spawnsCT[0].y, map.spawnsCT[0].z};
+                }
+            } else {
+                const int sIdx = bot.assignedSite % 2;
+                if (bot.role == 1 && !map.intel.chokes.empty()) {
+                    w = map.intel.chokes[p.id % map.intel.chokes.size()].watch;
+                } else if (!map.intel.holdSite[sIdx].empty()) {
+                    w = map.intel.holdSite[sIdx][p.id % map.intel.holdSite[sIdx].size()].watch;
+                } else if (!map.spawnsT.empty()) {
+                    w = {map.spawnsT[0].x, map.spawnsT[0].y, map.spawnsT[0].z};
+                }
+            }
+            aimTarget = {w.x, w.y + 1.42f, w.z};
+            hasGaze = true;
+        }
+        if (!hasGaze && !bot.path.empty()) {
+            // Corner "slicing the pie": when approaching a turn waypoint (< 4.5 m away), lead gaze head-high toward
+            // the opening beyond the corner so the bot clears the angle smoothly as it rounds it.
+            Vec3 lookPt = wp;
+            if (bot.pathIdx + 1 < bot.path.size()) {
+                const Vec3& nextWp = bot.path[bot.pathIdx + 1];
+                const float dWp = distXZ(p.pos, wp);
+                const float blend = clampf(1.0f - dWp / 4.5f, 0.0f, 0.72f);
+                lookPt = wp + (nextWp - wp) * blend;
+            }
+            aimTarget = {lookPt.x, eye.y - 0.05f, lookPt.z};
+            hasGaze = true;
+        }
+        // Periodic human flank-check glances while holding an angle (instead of staring frozen like a turret).
+        if (holdingAngle && !order.stationAim) {
+            bot.scanTimer -= dt;
+            if (bot.scanTimer <= 0.0f) {
+                if (std::fabs(bot.scanOffsetYaw) > 0.05f) {
+                    bot.scanOffsetYaw = 0.0f;
+                    bot.scanTimer = 2.4f + state.rng.nextFloat() * 2.2f;
+                } else {
+                    float dirS = (state.rng.nextFloat() < 0.5f) ? -1.0f : 1.0f;
+                    bot.scanOffsetYaw = dirS * (0.42f + state.rng.nextFloat() * 0.42f);
+                    bot.scanTimer = 1.05f + state.rng.nextFloat() * 0.65f;
+                }
+            }
+            if (std::fabs(bot.scanOffsetYaw) > 0.05f) {
+                Vec3 baseD = aimTarget - eye;
+                float bYaw = std::atan2(baseD.x, baseD.z);
+                Vec3 gDir = anglesToDir(wrapAngle(bYaw + bot.scanOffsetYaw), 0.0f);
+                RayHit gHit = raycastWorld(map, eye, gDir, 4.0f, kNoP, -1, nullptr, true);
+                if (!gHit.hit || gHit.t > 3.2f) {
+                    aimTarget = eye + gDir * 8.0f;
+                } else {
+                    bot.scanOffsetYaw = 0.0f;
+                }
             }
         } else {
-            const int sIdx = bot.assignedSite % 2;
-            if (bot.role == 1 && !map.intel.chokes.empty()) {
-                w = map.intel.chokes[p.id % map.intel.chokes.size()].watch;
-            } else if (!map.intel.holdSite[sIdx].empty()) {
-                w = map.intel.holdSite[sIdx][p.id % map.intel.holdSite[sIdx].size()].watch;
-            } else if (!map.spawnsT.empty()) {
-                w = {map.spawnsT[0].x, map.spawnsT[0].y, map.spawnsT[0].z};
-            }
+            bot.scanOffsetYaw = 0.0f;
         }
-        aimTarget = {w.x, w.y + 1.4f, w.z};
+        // Hard anti-wall-stare guard: if the chosen look ray hits a solid surface within 2.8 m,
+        // pick the highest-scoring genuinely open sightline among 8 horizon directions!
+        Vec3 candD = aimTarget - eye;
+        float candLen = std::hypot(candD.x, candD.z);
+        float prefYaw = candLen > 0.1f ? std::atan2(candD.x, candD.z) : p.yaw;
+        Vec3 prefDir{std::sin(prefYaw), 0.0f, std::cos(prefYaw)};
+        RayHit faceHit = raycastWorld(map, eye, prefDir, 3.2f, kNoP, -1, nullptr, true);
+        if (faceHit.hit && faceHit.t < 2.8f) {
+            float bestScore = -1e9f;
+            Vec3 bestDir = prefDir;
+            for (int k = 0; k < 8; ++k) {
+                float a = prefYaw + static_cast<float>(k) * (kTwoPi / 8.0f);
+                Vec3 d{std::sin(a), 0.0f, std::cos(a)};
+                RayHit h = raycastWorld(map, eye, d, 14.0f, kNoP, -1, nullptr, true);
+                float clr = h.hit ? h.t : 14.0f;
+                float align = dot(d, prefDir);
+                float score = std::min(clr, 12.0f) + align * 2.2f - (clr < 3.0f ? 10.0f : 0.0f);
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestDir = d;
+                }
+            }
+            aimTarget = eye + bestDir * 10.0f;
+        }
     }
     if (visible && target && !wantPlant && !(wantDefuse && state.bomb.fuse >= 11.0f)) {
-        aimTarget = playerChestPos(*target);
-        aimTarget.y += kSkHead[botSk];
-        if (p.activeWeapon() == WeaponId::Sg553 || p.activeWeapon() == WeaponId::Scar20) {
-            aimTarget.y += 0.14f; // Aim higher toward head
+        if (bot.aimHead) {
+            aimTarget = playerEyePos(*target) - Vec3{0.0f, 0.05f, 0.0f};
+        } else {
+            aimTarget = playerChestPos(*target);
+            aimTarget.y += kSkHead[botSk];
+            if (p.activeWeapon() == WeaponId::Sg553 || p.activeWeapon() == WeaponId::Scar20) {
+                aimTarget.y += 0.14f; // Aim higher toward head
+            }
         }
-        float wob = (0.06f + 0.004f * bot.targetDist) * kSkWobble[botSk];
+        float wob = (0.045f + 0.003f * bot.targetDist) * kSkWobble[botSk];
         aimTarget += bot.aimOffset * kSkWobble[botSk] + Vec3{std::sin(state.time * 2.3f + p.id) * wob,
                                           std::sin(state.time * 3.1f + p.id * 2.0f) * wob * 0.7f,
                                           std::cos(state.time * 2.7f + p.id) * wob};
     }
 
-    Vec3 eye = playerEyePos(p);
     Vec3 ad = aimTarget - eye;
     float adHoriz = std::hypot(ad.x, ad.z);
     float desiredYaw = std::atan2(ad.x, ad.z) - p.aimPunchYaw * 0.8f;
     float desiredPitch = clampf(std::atan2(ad.y, std::max(0.2f, adHoriz)) - p.aimPunchPitch * 0.8f, -1.1f, 1.1f);
-    float turn = (visible ? 5.2f * kSkTurn[botSk] : 3.4f * (0.85f + 0.15f * botSk)) * dt;
-    inp.yaw = approachAngle(p.yaw, desiredYaw, turn);
-    inp.pitch = approachAngle(p.pitch, desiredPitch, turn);
+    if (!visible && !order.stationAim) {
+        // Keep crosshair naturally at head-level horizon while traversing or holding angles (never staring at floor/sky).
+        desiredPitch = clampf(desiredPitch, -0.14f, 0.14f);
+    }
+    // Spring-damped human aim dynamics: fast saccadic flick toward fresh targets with natural deceleration
+    // and subtle realistic overshoot at lower skill tiers, replacing robotic constant-velocity rotation.
+    {
+        const float errY = wrapAngle(desiredYaw - p.yaw);
+        const float errP = desiredPitch - p.pitch;
+        const float skF = kSkTurn[botSk];
+        const float stiff = visible ? (82.0f * skF) : (34.0f * (0.85f + 0.15f * botSk));
+        const float dampRatio = visible ? lerpf(0.76f, 0.96f, static_cast<float>(botSk) / 3.0f) : 0.94f;
+        const float damp = 2.0f * dampRatio * std::sqrt(stiff);
+        const float maxW = visible ? (11.5f * skF) : 5.8f;
+        bot.aimVelYaw = clampf(bot.aimVelYaw + (stiff * errY - damp * bot.aimVelYaw) * dt, -maxW, maxW);
+        bot.aimVelPitch = clampf(bot.aimVelPitch + (stiff * errP - damp * bot.aimVelPitch) * dt, -maxW * 0.75f, maxW * 0.75f);
+        inp.yaw = wrapAngle(p.yaw + bot.aimVelYaw * dt);
+        inp.pitch = clampf(p.pitch + bot.aimVelPitch * dt, -1.1f, 1.1f);
+    }
 
     char siteLbl = 'A';
     bool plantingNow = wantPlant && isPlayerInBombSite(map, p, siteLbl);
     bool defusingNow = wantDefuse && state.bomb.state == BombState::Planted && length(p.pos - state.bomb.pos) <= MatchConfig::kUseRadius;
 
+    const float distGoal = distXZ(goal, p.pos);
+    const bool hasReachablePath = !bot.path.empty() || distGoal <= 1.8f;
+
     if (plantingNow || defusingNow) {
         inp.use = true;
         inp.crouch = true;
-    } else if (visible && order.moveFiring && distXZ(goal, p.pos) > 0.7f) {
-        // On the move while fighting (a robot heading for cover or a flank): walk the path, still aiming at the target.
+    } else if (visible && order.moveFiring && distGoal > 0.7f && hasReachablePath) {
+        // On the move while fighting (heading for cover or a flank): walk the path, still aiming at the target.
         const float dx = wp.x - p.pos.x, dz = wp.z - p.pos.z, dl = std::hypot(dx, dz);
         if (dl > 0.05f) {
             inp.forward = (dx * std::sin(inp.yaw) + dz * std::cos(inp.yaw)) / dl;
             inp.strafe = (dx * std::cos(inp.yaw) - dz * std::sin(inp.yaw)) / dl;
         }
     } else if (visible && bot.targetDist < 45.0f) {
-        // Active counter-strafe: brake opposite to planar velocity to zero speed crisply before opening fire.
-        if (p.speed > 0.9f) {
+        // Human-like tactical firefight movement:
+        // - During burst gaps, reloads, or low health: tuck behind adjacent cover if available, otherwise wall-safe strafe!
+        // - During active firing bursts: crisp counter-strafe brake, crouch at range, ADS on mid/long targets.
+        const WeaponSpec& activeSp = getWeaponSpec(p.activeWeapon());
+        const bool isSniper = activeSp.hasScope;
+        bot.strafeTimer -= dt;
+        if (bot.strafeTimer <= 0.0f) {
+            bot.strafeDir = (state.rng.nextFloat() < 0.5f) ? -1.0f : 1.0f;
+            bot.strafeTimer = 0.55f + state.rng.nextFloat() * 0.75f;
+        }
+        const bool needCoverTuck = !isSniper && !p.dog && (bot.burstWait > 0.05f || p.reloadLeft > 0.05f || p.health < 42.0f);
+        const bool wantCombatStrafe = !isSniper && !p.dog && (needCoverTuck || bot.targetDist < 12.0f);
+        if (wantCombatStrafe) {
+            const Vec3 rightV{std::cos(inp.yaw), 0.0f, -std::sin(inp.yaw)};
+            const Vec3 waist = p.pos + Vec3{0.0f, 0.75f, 0.0f};
+            float chosenDir = bot.strafeDir;
+            // Cover discipline: when pausing between bursts or reloading, prefer stepping sideways behind adjacent solid cover!
+            if (needCoverTuck && target) {
+                const Vec3 tChest = playerChestPos(*target);
+                for (float sgn : {-1.0f, 1.0f}) {
+                    Vec3 cand = p.pos + rightV * (sgn * 1.35f);
+                    if (!circleHitsWorld(map, cand.x, cand.z, p.pos.y, MatchConfig::kStandHeight, MatchConfig::kPlayerRadius) &&
+                        wallBetween(map, cand + Vec3{0.0f, 1.45f, 0.0f}, tChest)) {
+                        chosenDir = sgn;
+                        break;
+                    }
+                }
+            }
+            RayHit sideHit = raycastWorld(map, waist, rightV * chosenDir, 1.45f, kNoP, -1);
+            if (sideHit.hit) {
+                chosenDir = -chosenDir;
+                bot.strafeDir = chosenDir;
+                sideHit = raycastWorld(map, waist, rightV * chosenDir, 1.45f, kNoP, -1);
+            }
+            if (!sideHit.hit) inp.strafe = chosenDir * 0.90f;
+            if (bot.targetDist < 5.5f) inp.forward = -0.35f;
+            if (p.scopeLevel > 0 && hasRedDot(activeSp)) inp.altFire = true; // drop ADS while ducking/strafing
+        } else if (p.speed > 0.9f) {
+            // Active counter-strafe: brake opposite to planar velocity to zero speed crisply before opening fire.
             const float inv = 1.0f / std::max(0.1f, p.speed);
             const float bx = -p.vel.x * inv, bz = -p.vel.z * inv;
             inp.forward = clampf(bx * std::sin(inp.yaw) + bz * std::cos(inp.yaw), -1.0f, 1.0f);
             inp.strafe = clampf(bx * std::cos(inp.yaw) - bz * std::sin(inp.yaw), -1.0f, 1.0f);
-        } else if (getWeaponSpec(p.activeWeapon()).hasScope) {
+        } else if (isSniper) {
             inp.crouch = true;
             if (p.scopeLevel == 0) inp.altFire = true;
         } else {
-            inp.crouch = (bot.targetDist > 6.0f && bot.seeTime > 0.35f);
+            inp.crouch = (bot.targetDist > 14.0f && bot.seeTime > 0.45f);
+            // Mid/long-range rifle & SMG bots aim down sights cleanly when steady on target!
+            if (hasRedDot(activeSp) && bot.targetDist > 14.0f && p.scopeLevel == 0 && p.reloadLeft <= 0.0f) {
+                inp.altFire = true;
+            }
         }
-    } else {
+    } else if (distGoal > 1.2f && !order.hold && hasReachablePath) {
+        if (p.scopeLevel > 0) inp.altFire = true; // lower sights while traveling
+        // Multi-height Context Steering (9-direction ring at knee + chest heights):
+        // smoothly flows around low assets (logs, pallets, curbs, sandbags, car bumpers), poles, doorframes & allies!
+        const float dx = wp.x - p.pos.x, dz = wp.z - p.pos.z, dl = std::hypot(dx, dz);
         float yawErr = std::fabs(wrapAngle(desiredYaw - p.yaw));
-        float distGoal = distXZ(goal, p.pos);
-        if (distGoal > 1.2f && yawErr < 0.9f && !order.hold) {
-            inp.forward = 1.0f;
-            // Travelling: sprint until close to the goal; slow down to a walk for the last stretch and when recently hit.
-            inp.sprint = !order.noSprint && distGoal > 7.0f && yawErr < 0.45f && (p.health > 35.0f || order.pushPast > 0.0f) &&
-                         bot.seeTime <= 0.0f;
+        if (dl > 0.05f) {
+            Vec3 wantDir{dx / dl, 0.0f, dz / dl};
+            Vec3 moveDir = wantDir;
+            if (!p.dog) {
+                const float baseYaw = std::atan2(wantDir.x, wantDir.z);
+                const Vec3 kneeOrig = p.pos + Vec3{0.0f, 0.34f, 0.0f};
+                const Vec3 chestOrig = p.pos + Vec3{0.0f, 1.12f, 0.0f};
+                // Auto-vault / step-over low assets (< 0.85 m high) directly in path when chest space above is open!
+                const RayHit fwdKnee = raycastWorld(map, kneeOrig, wantDir, 0.92f, kNoP, -1, nullptr, true);
+                const RayHit fwdChest = raycastWorld(map, chestOrig, wantDir, 1.45f, kNoP, -1, nullptr, true);
+                if (fwdKnee.hit && (!fwdChest.hit || fwdChest.t > 1.35f) && p.speed < 2.4f) {
+                    inp.jump = true;
+                }
+                static constexpr float kAngs[9] = {0.0f, -0.36f, 0.36f, -0.78f, 0.78f, -1.25f, 1.25f, -1.75f, 1.75f};
+                static constexpr float kProbeDist = 1.55f;
+                Vec3 sumDir{};
+                float sumW = 0.0f;
+                for (int ri = 0; ri < 9; ++ri) {
+                    const float a = baseYaw + kAngs[ri];
+                    const Vec3 d{std::sin(a), 0.0f, std::cos(a)};
+                    const float interest = std::max(0.05f, dot(d, wantDir) * 0.85f + 0.25f);
+                    const RayHit hK = raycastWorld(map, kneeOrig, d, kProbeDist, kNoP, -1, nullptr, true);
+                    const RayHit hC = raycastWorld(map, chestOrig, d, kProbeDist, kNoP, -1, nullptr, true);
+                    float minT = kProbeDist;
+                    if (hK.hit) minT = std::min(minT, hK.t);
+                    if (hC.hit) minT = std::min(minT, hC.t);
+                    const float danger = (minT < kProbeDist) ? clampf((kProbeDist - minT) / kProbeDist, 0.0f, 1.0f) : 0.0f;
+                    const float score = std::max(0.0f, interest - danger * 1.15f);
+                    if (score > 0.01f) {
+                        const float w = score * score;
+                        sumDir += d * w;
+                        sumW += w;
+                    }
+                }
+                if (sumW > 1e-4f) {
+                    moveDir = sumDir * (1.0f / sumW);
+                }
+            }
+            // Soft teammate separation steering: prevents squads from jamming together in doorways and narrow alleys!
+            for (const Player& ally : state.players) {
+                if (!ally.alive || ally.id == p.id || ally.team != p.team) continue;
+                if (std::fabs(ally.pos.y - p.pos.y) > 1.5f) continue;
+                const float ax = p.pos.x - ally.pos.x, az = p.pos.z - ally.pos.z;
+                const float ad2 = ax * ax + az * az;
+                if (ad2 > 1e-4f && ad2 < 1.35f * 1.35f) {
+                    const float ad = std::sqrt(ad2);
+                    const float w = (1.35f - ad) / 1.35f;
+                    const float signPass = (p.id < ally.id) ? 1.0f : -1.0f;
+                    moveDir.x += (ax / ad) * (w * 0.92f) + (-az / ad) * (signPass * w * 0.42f);
+                    moveDir.z += (az / ad) * (w * 0.92f) + (ax / ad) * (signPass * w * 0.42f);
+                }
+            }
+            const float ml = std::hypot(moveDir.x, moveDir.z);
+            if (ml > 1e-4f) {
+                moveDir.x /= ml;
+                moveDir.z /= ml;
+            }
+            // Light temporal smoothing on steering direction eliminates left/right oscillation near thin poles & corners.
+            if (lengthSq(bot.steerDir) < 0.25f) bot.steerDir = moveDir;
+            else {
+                bot.steerDir = bot.steerDir + (moveDir - bot.steerDir) * (1.0f - std::exp(-dt * 12.0f));
+                float sl = std::hypot(bot.steerDir.x, bot.steerDir.z);
+                if (sl > 1e-4f) { bot.steerDir.x /= sl; bot.steerDir.z /= sl; }
+            }
+            inp.forward = clampf(bot.steerDir.x * std::sin(inp.yaw) + bot.steerDir.z * std::cos(inp.yaw), -1.0f, 1.0f);
+            inp.strafe = clampf(bot.steerDir.x * std::cos(inp.yaw) - bot.steerDir.z * std::sin(inp.yaw), -1.0f, 1.0f);
+            inp.sprint = !order.noSprint && distGoal > 6.5f && yawErr < 0.55f && inp.forward > 0.65f &&
+                         (p.health > 35.0f || order.pushPast > 0.0f) && bot.seeTime <= 0.0f;
         }
     }
 
-    // Self-learning stuck detection: detect snags on any imported map geometry, record them to MapIntel so A*
-    // routes around them on future paths, and strafe+jump free.
-    const bool wantsMove = (inp.forward > 0.25f || std::fabs(inp.strafe) > 0.25f) && !plantingNow && !defusingNow && !order.hold;
-    if (wantsMove) {
-        if ((bot.stuckAnchor.x == 0.0f && bot.stuckAnchor.z == 0.0f) || distXZ(p.pos, bot.stuckAnchor) > 0.55f) {
+    // Fast multi-stage self-learning stuck recovery (0.42 s stall trigger):
+    // 1) Vaults low obstacles at 0.26 s.
+    // 2) At 0.42 s: blacklists the snag nav cell for this bot (6 s TTL), computes the exact blocking surface tangent
+    //    via knee+waist probe, slides cleanly around the obstacle, and forces an immediate A* detour!
+    const bool wantsTravel = distGoal > 1.3f && !plantingNow && !defusingNow && !order.hold &&
+                             !(visible && bot.targetDist < 42.0f && !order.moveFiring);
+    if (wantsTravel) {
+        const float movedFromAnchor = distXZ(p.pos, bot.stuckAnchor);
+        if ((bot.stuckAnchor.x == 0.0f && bot.stuckAnchor.z == 0.0f) || movedFromAnchor > 0.48f) {
+            if (movedFromAnchor > 1.4f) bot.stuckCount = 0;
             bot.stuckAnchor = p.pos;
             bot.stuckTimer = 0.0f;
         } else {
             bot.stuckTimer += dt;
-            if (bot.stuckTimer > 0.55f && p.speed < 0.45f) inp.jump = true;
-            if (bot.stuckTimer > 1.15f) {
+            if (bot.stuckTimer > 0.26f && p.speed < 0.65f) inp.jump = true;
+            if (bot.stuckTimer > 0.42f) {
                 recordMapStuck(p.pos, 1.0f);
-                bot.evadeTimer = 0.65f;
-                bot.evadeDir = (bot.evadeDir >= 0.0f) ? -1.0f : 1.0f;
+                bot.stuckCount += 1;
+                // Record the snag nav cell in this bot's short-term blacklist so the immediate replan detours around it.
+                if (map.nav.cols > 0 && map.nav.rows > 0) {
+                    const int bi = std::clamp(static_cast<int>(p.pos.x / map.nav.cell), 0, map.nav.cols - 1);
+                    const int bj = std::clamp(static_cast<int>(p.pos.z / map.nav.cell), 0, map.nav.rows - 1);
+                    const int bKey = bj * map.nav.cols + bi;
+                    int slot = 0;
+                    for (int s = 1; s < 4; ++s)
+                        if (bot.badCellTtl[s] < bot.badCellTtl[slot]) slot = s;
+                    bot.badCells[slot] = bKey;
+                    bot.badCellTtl[slot] = 6.0f;
+                }
+                // Probe blocking surface normal (knee + waist) and slide along the more open tangent direction!
+                const Vec3 knee = p.pos + Vec3{0.0f, 0.36f, 0.0f};
+                const Vec3 waist = p.pos + Vec3{0.0f, 0.78f, 0.0f};
+                const Vec3 fwdV{std::sin(inp.yaw), 0.0f, std::cos(inp.yaw)};
+                const Vec3 rightV{std::cos(inp.yaw), 0.0f, -std::sin(inp.yaw)};
+                RayHit blk = raycastWorld(map, knee, fwdV, 1.25f, kNoP, -1, nullptr, true);
+                if (!blk.hit) blk = raycastWorld(map, waist, fwdV, 1.25f, kNoP, -1, nullptr, true);
+                Vec3 tangR = rightV;
+                if (blk.hit && std::hypot(blk.normal.x, blk.normal.z) > 0.2f) {
+                    Vec3 n2 = normalize(Vec3{blk.normal.x, 0.0f, blk.normal.z});
+                    tangR = {n2.z, 0.0f, -n2.x};
+                }
+                const RayHit hL = raycastWorld(map, waist, tangR * -1.0f, 2.4f, kNoP, -1, nullptr, true);
+                const RayHit hR = raycastWorld(map, waist, tangR, 2.4f, kNoP, -1, nullptr, true);
+                const RayHit hB = raycastWorld(map, waist, fwdV * -1.0f, 1.6f, kNoP, -1, nullptr, true);
+                const float clearL = hL.hit ? hL.t : 2.4f;
+                const float clearR = hR.hit ? hR.t : 2.4f;
+                float sgn = (std::fabs(clearR - clearL) > 0.20f) ? ((clearR > clearL) ? 1.0f : -1.0f)
+                                                                 : ((bot.evadeDir >= 0.0f) ? -1.0f : 1.0f);
+                bot.evadeDir = sgn;
+                Vec3 esc = tangR * sgn;
+                if (!hB.hit || hB.t > 0.65f) esc = esc - fwdV * 0.42f;
+                float el = std::hypot(esc.x, esc.z);
+                if (el > 1e-4f) { esc.x /= el; esc.z /= el; }
+                bot.evadeVec = esc;
+                bot.evadeTimer = 0.48f;
                 bot.path.clear();
                 bot.stuckTimer = 0.0f;
                 bot.stuckAnchor = p.pos;
+                if (bot.stuckCount >= 2) {
+                    bot.hasPatrol = false;
+                    bot.patrolWait = 0.0f;
+                    bot.coverTimer = 0.0f;
+                    bot.threatTimer = 0.0f;
+                    bot.flankTarget = -1;
+                    bot.stuckCount = 0;
+                }
             }
         }
     } else {
-        bot.stuckTimer = std::max(0.0f, bot.stuckTimer - dt * 2.0f);
+        bot.stuckTimer = std::max(0.0f, bot.stuckTimer - dt * 2.5f);
     }
     if (bot.evadeTimer > 0.0f) {
         bot.evadeTimer = std::max(0.0f, bot.evadeTimer - dt);
-        inp.strafe = bot.evadeDir;
-        inp.forward = 0.35f;
+        inp.forward = clampf(bot.evadeVec.x * std::sin(inp.yaw) + bot.evadeVec.z * std::cos(inp.yaw), -1.0f, 1.0f);
+        inp.strafe = clampf(bot.evadeVec.x * std::cos(inp.yaw) - bot.evadeVec.z * std::sin(inp.yaw), -1.0f, 1.0f);
         inp.crouch = false;
-        if (bot.evadeTimer > 0.45f) inp.jump = true;
+        inp.sprint = false;
+        if (bot.evadeTimer > 0.34f) inp.jump = true;
     }
 
     // Hazard avoidance: steer clear of burning Molotov fire zones and imminent HE grenades.
@@ -3725,14 +4796,38 @@ static PlayerInput computeBotInput(GameState& state, Player& p, float dt) {
                 evade += away * (1.5f * (safeR - d) / safeR + 0.5f);
             }
         }
+        // CS2 bt_flee_area_damage_threats + bt_memorize_area_damage_grenades:
+        // Predict imminent HE grenade landing zone and sprint cleanly out of lethal blast radius!
         for (const ActiveGrenade& g : state.grenades) {
-            if (g.type != WeaponId::HeGrenade || g.fuse > 1.15f) continue;
-            Vec3 away{p.pos.x - g.pos.x, 0.0f, p.pos.z - g.pos.z};
+            if (g.type != WeaponId::HeGrenade || g.fuse > 1.55f) continue;
+            const float predT = std::min(g.fuse, 0.55f);
+            const Vec3 predPos{g.pos.x + g.vel.x * predT, g.pos.y, g.pos.z + g.vel.z * predT};
+            Vec3 away{p.pos.x - predPos.x, 0.0f, p.pos.z - predPos.z};
             float d = std::hypot(away.x, away.z);
-            if (d < 4.2f) {
-                if (d < 0.05f) away = {1.0f, 0.0f, 0.0f};
-                else away = away * (1.0f / d);
-                evade += away * 1.4f;
+            const float safeHe = 5.6f;
+            if (d < safeHe) {
+                const float gSpd = std::hypot(g.vel.x, g.vel.z);
+                if (d < 0.05f) {
+                    away = (gSpd > 0.5f) ? Vec3{g.vel.z / gSpd, 0.0f, -g.vel.x / gSpd} : Vec3{1.0f, 0.0f, 0.0f};
+                } else {
+                    away = away * (1.0f / d);
+                    // If a fast HE is rolling straight onto our position, sidestep perpendicular to its travel line
+                    // instead of ping-ponging across the moving landing point!
+                    if (gSpd > 1.5f && d < 2.2f) {
+                        const Vec3 gDir{g.vel.x / gSpd, 0.0f, g.vel.z / gSpd};
+                        if (std::fabs(away.x * gDir.x + away.z * gDir.z) > 0.65f) {
+                            const float sgn = ((p.id & 1) ? 1.0f : -1.0f);
+                            away = normalize(Vec3{gDir.z * sgn, 0.0f, -gDir.x * sgn} + away * 0.35f);
+                        }
+                    }
+                }
+                // If backing straight into a wall, pivot laterally toward the clearer escape side.
+                if (raycastWorld(map, p.pos + Vec3{0, 1.0f, 0}, away, 1.4f, kNoP, -1, nullptr, true).hit) {
+                    Vec3 sideR{away.z, 0.0f, -away.x};
+                    bool hitR = raycastWorld(map, p.pos + Vec3{0, 1.0f, 0}, sideR, 1.6f, kNoP, -1, nullptr, true).hit;
+                    away = hitR ? (sideR * -1.0f) : sideR;
+                }
+                evade += away * (1.8f * (safeHe - d) / safeHe + 0.8f);
             }
         }
         float el = std::hypot(evade.x, evade.z);
@@ -3751,7 +4846,7 @@ static PlayerInput computeBotInput(GameState& state, Player& p, float dt) {
             float d = length(toF);
             if (d < 0.5f || d > 16.0f) continue;
             Vec3 look = anglesToDir(p.yaw, p.pitch);
-            if (dot(look, toF / d) > 0.45f && !wallBetween(map, eye, g.pos)) {
+            if (dot(look, toF / d) > 0.45f && !wallBetween(map, eye, g.pos, true)) {
                 float awayYaw = wrapAngle(std::atan2(toF.x, toF.z) + kPi * 0.72f);
                 inp.yaw = approachAngle(p.yaw, awayYaw, 10.5f * dt);
                 break;
@@ -3794,60 +4889,183 @@ static PlayerInput computeBotInput(GameState& state, Player& p, float dt) {
 
     // Smart tactical utility usage:
     // 1) Behind cover after taking fire/suppression: deploy smoke to break sightline.
-    // 2) Enemy just ducked behind a corner (not visible, fresh threat): lob flashbang/HE/molotov to flush cover.
-    // 3) Opening long-range contact (healthy, > 18 m, before committing to a rifle duel): throw HE/flash.
+    // 2) Enemy just ducked behind a corner (not visible, fresh threat): lob flashbang/HE aimed at threatPos (with wall check!).
+    // 3) Opening long-range contact (healthy, > 18 m, before committing to a rifle duel): throw aimed HE/flash.
     // Never holster a rifle to pull a grenade in the middle of a close/mid-range visible firefight!
     if (!p.grenades.empty() && bot.nadeCooldown <= 0.0f && !(visible && bot.targetDist < 18.0f)) {
         auto hasNade = [&](WeaponId g) { return std::find(p.grenades.begin(), p.grenades.end(), g) != p.grenades.end(); };
         WeaponId pickNade = WeaponId::None;
-        if (!visible && (p.suppression > 0.38f || p.health < 55.0f) && bot.threatTimer > 0.8f && hasNade(WeaponId::SmokeGrenade)) {
+        Vec3 nadeGoal = p.pos + anglesToDir(inp.yaw, 0.0f) * 8.0f;
+        bool selfFeetSmoke = false;
+        // 0) Tactical smoke screen before planting or defusing C4!
+        if (!visible && hasNade(WeaponId::SmokeGrenade)) {
+            char siteLbl = 'A';
+            const bool wantPlantSmoke = p.hasC4 && isPlayerInBombSite(map, p, siteLbl);
+            const bool wantDefuseSmoke = p.team == Team::CT && state.bomb.state == BombState::Planted &&
+                                         distXZ(p.pos, state.bomb.pos) < 5.5f;
+            if (wantPlantSmoke || wantDefuseSmoke) {
+                bool smoked = false;
+                for (const auto& sm : state.smokes) if (distXZ(sm.center, p.pos) < 4.5f) smoked = true;
+                if (!smoked) {
+                    pickNade = WeaponId::SmokeGrenade;
+                    nadeGoal = p.pos;
+                    selfFeetSmoke = true;
+                }
+            }
+        }
+        // 0b) Squad Breach & Clear order: prep room with flashbang/smoke before entry!
+        if (pickNade == WeaponId::None && !visible) {
+            const SquadOrder& so = state.squadOrders[p.team == Team::T ? 0 : 1];
+            if (so.kind == SquadOrderKind::BreachClear && so.ttl > 0.0f && distXZ(p.pos, so.pos) < 14.0f && distXZ(p.pos, so.pos) > 3.5f) {
+                if (hasNade(WeaponId::Flashbang)) pickNade = WeaponId::Flashbang;
+                else if (hasNade(WeaponId::SmokeGrenade)) pickNade = WeaponId::SmokeGrenade;
+                nadeGoal = so.pos;
+            }
+        }
+        if (pickNade == WeaponId::None && !visible && (p.suppression > 0.38f || p.health < 55.0f) && bot.threatTimer > 0.8f && hasNade(WeaponId::SmokeGrenade)) {
             pickNade = WeaponId::SmokeGrenade;
-        } else if (!visible && bot.threatTimer > 0.7f && distXZ(p.pos, bot.threatPos) > 8.0f && distXZ(p.pos, bot.threatPos) < 24.0f) {
+            nadeGoal = bot.threatPos;
+        } else if (pickNade == WeaponId::None && !visible && bot.threatTimer > 0.7f && distXZ(p.pos, bot.threatPos) > 8.0f && distXZ(p.pos, bot.threatPos) < 24.0f) {
             if (hasNade(WeaponId::Flashbang)) pickNade = WeaponId::Flashbang;
             else if (hasNade(WeaponId::HeGrenade)) pickNade = WeaponId::HeGrenade;
-            else if (hasNade(WeaponId::Molotov)) pickNade = WeaponId::Molotov;
-            else if (hasNade(WeaponId::Incendiary)) pickNade = WeaponId::Incendiary;
-        } else if (visible && bot.targetDist > 18.0f && bot.targetDist < 32.0f && bot.seeTime < 0.28f && p.health > 65.0f &&
+            nadeGoal = bot.threatPos;
+        } else if (pickNade == WeaponId::None && visible && target && bot.targetDist > 18.0f && bot.targetDist < 32.0f && bot.seeTime < 0.28f && p.health > 65.0f &&
                    !getWeaponSpec(p.primary).hasScope) {
             if (hasNade(WeaponId::HeGrenade)) pickNade = WeaponId::HeGrenade;
             else if (hasNade(WeaponId::Flashbang)) pickNade = WeaponId::Flashbang;
+            nadeGoal = target->pos;
         }
         if (pickNade != WeaponId::None) {
-            inp.selectSlot = -1;
-            if (p.activeWeapon() != pickNade) {
-                inp.selectGrenade = pickNade;
-            } else {
-                // Hold the pin until weapon switch cooldown completes, then arc cleanly over cover.
-                inp.pitch = clampf(desiredPitch + 0.16f, -1.2f, 1.2f);
-                if (p.shootCooldown <= 0.0f) {
+            const Vec3 toN = nadeGoal - eye;
+            const float nDist = std::hypot(toN.x, toN.z);
+            const float nYaw = selfFeetSmoke ? inp.yaw : std::atan2(toN.x, toN.z);
+            const float nPitch = selfFeetSmoke ? -0.65f : clampf(std::atan2(toN.y, std::max(1.0f, nDist)) + 0.14f + nDist * 0.006f, -0.5f, 0.55f);
+            // Verify clear throw corridor so bots never throw HE or flashbangs straight into an immediate wall!
+            const Vec3 throwDir = anglesToDir(nYaw, nPitch);
+            const bool wallInFace = !selfFeetSmoke && wallBetween(map, eye, eye + throwDir * 2.2f);
+            if (!wallInFace) {
+                inp.selectSlot = -1;
+                inp.yaw = approachAngle(p.yaw, nYaw, 8.5f * dt);
+                inp.pitch = approachAngle(p.pitch, nPitch, 8.5f * dt);
+                if (p.activeWeapon() != pickNade) {
+                    inp.selectGrenade = pickNade;
+                } else if (p.shootCooldown <= 0.0f && std::fabs(wrapAngle(nYaw - inp.yaw)) < 0.20f) {
                     inp.fire = true;
                     bot.nadeCooldown = 14.0f;
                 }
+                return inp;
             }
-            return inp;
         }
     }
 
     // Tactical corner leaning & cover peek during active firefights: lean out around adjacent cover edges.
     if (visible && target && !p.dog && p.speed < 2.2f) {
-        static const std::vector<PlayerHitbox> kNoP;
-        const Vec3 eye = playerEyePos(p);
         const Vec3 right{std::cos(inp.yaw), 0.0f, -std::sin(inp.yaw)};
         RayHit hitL = raycastWorld(map, eye, right * -1.0f, 1.05f, kNoP, -1, nullptr, true);
         RayHit hitR = raycastWorld(map, eye, right, 1.05f, kNoP, -1, nullptr, true);
         if (hitL.hit && !hitR.hit) inp.lean = 1.0f;
         else if (hitR.hit && !hitL.hit) inp.lean = -1.0f;
     }
+    // Breachable wooden door clearing: ONLY under an explicit [F4] Breach & Clear squad order, on the same floor,
+    // near the breach target, and with clear line of sight (regular doors swing open automatically when approached!).
+    if (!visible && !p.dog && !state.doors.empty() && p.activeSlot != WeaponSlot::Knife && p.activeSlot != WeaponSlot::Grenade) {
+        const SquadOrder& so = state.squadOrders[p.team == Team::T ? 0 : 1];
+        const bool breachOrder = (so.kind == SquadOrderKind::BreachClear && so.ttl > 0.0f);
+        if (breachOrder) {
+            for (const DoorState& dr : state.doors) {
+                if (dr.broken || dr.health <= 0.0f || dr.open > 0.45f) continue;
+                if (dr.propIdx < 0 || dr.propIdx >= static_cast<int>(map.props.size())) continue;
+                const MapProp& pr = map.props[dr.propIdx];
+                if (pr.variant == 1) continue; // metal doors are indestructible
+                if (std::fabs(p.pos.y - pr.y) > 1.8f) continue;
+                const Vec3 dPos{pr.x, pr.y + 1.15f, pr.z};
+                const float dist = distXZ(p.pos, dPos);
+                if (dist > 0.8f && dist < 7.5f && distXZ(dPos, so.pos) < 6.5f && !wallBetween(map, eye, dPos)) {
+                    const Vec3 toD = dPos - eye;
+                    const float aimY = std::atan2(toD.x, toD.z);
+                    inp.yaw = aimY;
+                    inp.pitch = clampf(std::atan2(toD.y, std::hypot(toD.x, toD.z)), -1.0f, 1.0f);
+                    inp.fire = true;
+                    break;
+                }
+            }
+        }
+    }
 
     float aimErr = std::fabs(wrapAngle(desiredYaw - inp.yaw));
+    const float maxFireSpd = (bot.targetDist < 12.0f) ? 3.8f : 1.75f;
     bool readyGun = visible && p.activeWeapon() != WeaponId::Knife && !isGrenadeWeapon(p.activeWeapon()) &&
                     bot.seeTime > bot.reaction * kSkReact[botSk] &&
                     aimErr < (getWeaponSpec(p.activeWeapon()).hasScope ? 0.04f : kSkAimErr[botSk]) &&
-                    p.speed < 1.5f;
+                    p.speed < maxFireSpd;
     bool readyKnife = visible && p.activeWeapon() == WeaponId::Knife && bot.targetDist < 2.0f && aimErr < 0.6f;
     if (!visible && order.stationAim && !order.throwHe && p.activeWeapon() != WeaponId::Knife &&
         !isGrenadeWeapon(p.activeWeapon()) && aimErr < 0.07f && std::fabs(desiredPitch - inp.pitch) < 0.07f && p.speed < 1.5f)
         readyGun = true; // shooting at a charging station
+
+    // CS2 bt_attack_damage_inflictor_smoke: when tagged through smoke, turn toward incoming fire vector and return a suppressive burst!
+    if (!visible && bot.smokeReturnTimer > 0.0f && bot.smokeReturnBurst > 0 && p.activeWeapon() != WeaponId::Knife &&
+        !isGrenadeWeapon(p.activeWeapon()) && !p.dog && p.reloadLeft <= 0.0f) {
+        const Vec3 toSrc = bot.smokeReturnPos - eye;
+        const float dist = length(toSrc);
+        if (dist > 1.2f && dist < 38.0f && !botWallBetween(map, state, eye, bot.smokeReturnPos)) {
+            const float wantY = std::atan2(toSrc.x, toSrc.z);
+            const float wantP = clampf(std::atan2(toSrc.y, std::hypot(toSrc.x, toSrc.z)), -1.1f, 1.1f);
+            inp.yaw = approachAngle(p.yaw, wantY, 8.5f * dt);
+            inp.pitch = approachAngle(p.pitch, wantP, 7.0f * dt);
+            if (std::fabs(wrapAngle(wantY - inp.yaw)) < 0.16f && p.shootCooldown <= 0.0f && bot.burstWait <= 0.0f) {
+                // Confirm no teammate is standing in the smoke firing line.
+                bool allyBlocking = false;
+                const Vec3 sDir = anglesToDir(inp.yaw, inp.pitch);
+                for (const Player& ally : state.players) {
+                    if (!ally.alive || ally.id == p.id || ally.team != p.team) continue;
+                    const Vec3 toA = playerChestPos(ally) - eye;
+                    const float al = dot(toA, sDir);
+                    if (al > 0.25f && al < dist && lengthSq(toA - sDir * al) < 0.50f * 0.50f) {
+                        allyBlocking = true;
+                        break;
+                    }
+                }
+                if (!allyBlocking) {
+                    inp.fire = true;
+                    bot.smokeReturnBurst -= 1;
+                    bot.burstWait = 0.09f;
+                }
+            }
+        }
+    } else if (!visible && bot.soundMemTimer > 0.0f && bot.threatTimer <= 0.0f && bot.lastSeenTimer <= 0.0f && !p.dog) {
+        // CS2 bt_investigate_closest_memorized_event: pre-aim toward nearby memorized sound cues when sightline is open!
+        const Vec3 toSnd = (bot.soundMemPos + Vec3{0.0f, 1.3f, 0.0f}) - eye;
+        const float sd = std::hypot(toSnd.x, toSnd.z);
+        if (sd > 1.5f && sd < 26.0f && !wallBetween(map, eye, eye + normalize(Vec3{toSnd.x, 0.0f, toSnd.z}) * std::min(sd, 3.5f))) {
+            const float sndYaw = std::atan2(toSnd.x, toSnd.z);
+            inp.yaw = approachAngle(p.yaw, sndYaw, 4.5f * dt);
+        }
+    }
+
+    // Fire discipline: never spray into immediate cover/wall frames in front of the muzzle OR shoot a teammate's back!
+    if (readyGun && visible && target) {
+        const Vec3 shotDir = anglesToDir(inp.yaw, inp.pitch);
+        const float checkLen = std::min(std::max(0.25f, bot.targetDist - 0.45f), 4.5f);
+        if (botWallBetween(map, state, eye, eye + shotDir * checkLen)) {
+            readyGun = false;
+        } else {
+            for (const Player& ally : state.players) {
+                if (!ally.alive || ally.id == p.id || ally.team != p.team) continue;
+                const Vec3 toAlly = playerChestPos(ally) - eye;
+                const float along = dot(toAlly, shotDir);
+                if (along <= 0.25f || along >= bot.targetDist - 0.35f) continue;
+                const Vec3 perp = toAlly - shotDir * along;
+                if (lengthSq(perp) < 0.48f * 0.48f) {
+                    readyGun = false;
+                    // Sidestep cleanly off the teammate's firing line instead of waiting idly behind them!
+                    const Vec3 rightV{std::cos(inp.yaw), 0.0f, -std::sin(inp.yaw)};
+                    inp.strafe = (dot(toAlly, rightV) >= 0.0f) ? -0.9f : 0.9f;
+                    break;
+                }
+            }
+        }
+    }
 
     bot.burstWait = std::max(0.0f, bot.burstWait - dt);
     if ((readyGun || readyKnife) && bot.burstWait <= 0.0f && p.shootCooldown <= 0.0f && p.reloadLeft <= 0.0f && !inp.reload) {
@@ -3931,8 +5149,149 @@ static void explodeBomb(GameState& state) {
     endRound(state, Team::T, RoundEndReason::BombExploded);
 }
 
+float simTimeScale(const GameState& state) {
+    if (state.slowMoTimer <= 0.0f || state.slowMoMax <= 0.01f) return 1.0f;
+    const float elapsed = clampf(state.slowMoMax - state.slowMoTimer, 0.0f, state.slowMoMax);
+    if (elapsed < 0.18f) {
+        const float u = elapsed / 0.18f;
+        return lerpf(1.0f, 0.32f, u * u * (3.0f - 2.0f * u));
+    }
+    if (state.slowMoTimer < 0.80f) {
+        const float u = clampf(1.0f - state.slowMoTimer / 0.80f, 0.0f, 1.0f);
+        return lerpf(0.32f, 1.0f, u * u * (3.0f - 2.0f * u));
+    }
+    return 0.32f;
+}
+
+static void recordReplayFrame(GameState& state, bool force) {
+    if (!force && (state.tickCount & 1u) != 0u) return;
+    if (!state.replayRing.empty() && std::fabs(state.replayRing.back().simTime - state.time) < 1e-4f) {
+        ReplayFrame& back = state.replayRing.back();
+        for (const ReplayShot& sh : state.pendingReplayShots) back.shots.push_back(sh);
+        state.pendingReplayShots.clear();
+        return;
+    }
+    ReplayFrame f;
+    f.simTime = state.time;
+    f.players.reserve(state.players.size());
+    for (const Player& p : state.players) {
+        f.players.push_back({p.id, p.team, p.pos, p.yaw, p.pitch, p.bodyYaw, p.duck, p.prone, p.lean, p.speed,
+                             p.alive, p.dog, p.activeWeapon(), static_cast<uint8_t>(p.scopeLevel), p.suppressorOverride});
+    }
+    f.shots.swap(state.pendingReplayShots);
+    state.replayRing.push_back(std::move(f));
+    constexpr size_t kMaxReplayFrames = 128; // ~4.0 seconds at 32 Hz
+    if (state.replayRing.size() > kMaxReplayFrames) {
+        state.replayRing.erase(state.replayRing.begin(), state.replayRing.begin() + (state.replayRing.size() - kMaxReplayFrames));
+    }
+}
+
+void startKillcamReplay(GameState& state, int killerId, int victimId, WeaponId weapon, bool headshot, float distM, bool isFinalKill) {
+    if (killerId < 0) return;
+    recordReplayFrame(state, true);
+    if (state.replayRing.size() < 2) return;
+    const float endT = state.replayRing.back().simTime;
+    const float startT = endT - 3.0f;
+    size_t first = 0;
+    while (first + 2 < state.replayRing.size() && state.replayRing[first].simTime < startT) ++first;
+    KillcamReplay kc;
+    kc.active = true;
+    kc.isFinalKill = isFinalKill;
+    kc.killerId = killerId;
+    kc.victimId = victimId;
+    if (const Player* kl = findPlayer(state, killerId)) {
+        kc.killerName = kl->name;
+        kc.killerTeam = kl->team;
+    }
+    if (const Player* vc = findPlayer(state, victimId)) kc.victimName = vc->name;
+    kc.weapon = weapon;
+    kc.headshot = headshot;
+    kc.distanceM = distM;
+    kc.clip.assign(state.replayRing.begin() + static_cast<std::ptrdiff_t>(first), state.replayRing.end());
+    kc.duration = std::max(0.25f, kc.clip.back().simTime - kc.clip.front().simTime);
+    kc.hitTime = std::max(0.10f, kc.duration - 0.02f);
+    kc.cursor = 0.0f;
+    kc.speedScale = 1.0f;
+    state.killcam = std::move(kc);
+}
+
+static float replayRateAt(const KillcamReplay& kc) {
+    const float dtHit = kc.cursor - kc.hitTime;
+    if (dtHit >= -0.45f && dtHit <= 0.45f) {
+        const float edge = std::fabs(dtHit) / 0.45f;
+        return lerpf(0.30f, 0.92f, edge * edge);
+    }
+    return dtHit > 0.45f ? 0.85f : 1.0f;
+}
+
+void advanceKillcamReplay(GameState& state, float realDt) {
+    KillcamReplay& kc = state.killcam;
+    if (!kc.active) return;
+    realDt = clampf(realDt, 0.0f, 0.10f);
+    if (!kc.isFinalKill) {
+        const Player* me = humanPlayer(state);
+        if (me && me->alive) {
+            kc.active = false;
+            return;
+        }
+    }
+    kc.speedScale = replayRateAt(kc);
+    kc.cursor += realDt * kc.speedScale;
+    // Allow 0.40s brief freeze-frame hold right after the lethal impact before returning cleanly.
+    if (kc.cursor >= kc.duration + 0.35f) {
+        kc.active = false;
+    }
+}
+
+bool sampleKillcamFrame(const KillcamReplay& kc, ReplayFrame& out, float& outSpeedScale) {
+    if (!kc.active || kc.clip.size() < 2) return false;
+    outSpeedScale = kc.speedScale;
+    const float t0 = kc.clip.front().simTime;
+    const float targetT = t0 + clampf(kc.cursor, 0.0f, kc.duration);
+    size_t hi = 1;
+    while (hi + 1 < kc.clip.size() && kc.clip[hi].simTime < targetT) ++hi;
+    const ReplayFrame& a = kc.clip[hi - 1];
+    const ReplayFrame& b = kc.clip[hi];
+    const float span = std::max(1e-4f, b.simTime - a.simTime);
+    const float u = clampf((targetT - a.simTime) / span, 0.0f, 1.0f);
+    out.simTime = targetT;
+    out.players.clear();
+    out.players.reserve(a.players.size());
+    for (const ReplayPlayer& pa : a.players) {
+        ReplayPlayer rp = pa;
+        for (const ReplayPlayer& pb : b.players) {
+            if (pb.id == pa.id) {
+                rp.pos = pa.pos + (pb.pos - pa.pos) * u;
+                rp.yaw = wrapAngle(pa.yaw + wrapAngle(pb.yaw - pa.yaw) * u);
+                rp.pitch = lerpf(pa.pitch, pb.pitch, u);
+                rp.bodyYaw = wrapAngle(pa.bodyYaw + wrapAngle(pb.bodyYaw - pa.bodyYaw) * u);
+                rp.duck = lerpf(pa.duck, pb.duck, u);
+                rp.prone = lerpf(pa.prone, pb.prone, u);
+                rp.lean = lerpf(pa.lean, pb.lean, u);
+                rp.speed = lerpf(pa.speed, pb.speed, u);
+                rp.alive = (u < 0.5f) ? pa.alive : pb.alive;
+                rp.weapon = (u < 0.5f) ? pa.weapon : pb.weapon;
+                rp.scopeLevel = (u < 0.5f) ? pa.scopeLevel : pb.scopeLevel;
+                break;
+            }
+        }
+        out.players.push_back(rp);
+    }
+    out.shots.clear();
+    for (const ReplayFrame& rf : kc.clip) {
+        if (rf.simTime >= targetT - 0.085f && rf.simTime <= targetT + 0.035f) {
+            for (const ReplayShot& sh : rf.shots) out.shots.push_back(sh);
+        }
+    }
+    return true;
+}
+
 static void ageCommon(GameState& state, float dt) {
     state.time += dt;
+    if (state.slowMoTimer > 0.0f) {
+        state.slowMoTimer = std::max(0.0f, state.slowMoTimer - dt / std::max(0.25f, simTimeScale(state)));
+        if (state.slowMoTimer <= 0.0f) state.slowMoHeadline.clear();
+    }
     state.screenShake = std::max(0.0f, state.screenShake - dt * 1.4f);
     if (state.bannerTtl > 0.0f) {
         state.bannerTtl = std::max(0.0f, state.bannerTtl - dt);
@@ -3948,19 +5307,23 @@ static void ageCommon(GameState& state, float dt) {
     }
     for (auto& p : state.players) {
         p.spottedTimer = std::max(0.0f, p.spottedTimer - dt);
+        p.muzzleAlertTimer = std::max(0.0f, p.muzzleAlertTimer - dt);
         p.tagTimer = std::max(0.0f, p.tagTimer - dt);
         if (p.tagTimer <= 0.0f) p.tagStrength = 0.0f;
         p.blindTimer = std::max(0.0f, p.blindTimer - dt);
         p.inspectTimer = std::max(0.0f, p.inspectTimer - dt);
         p.suppression = std::max(0.0f, p.suppression - dt * 0.72f);
         if (p.deathReport.killcamT > 0.0f) p.deathReport.killcamT = std::max(0.0f, p.deathReport.killcamT - dt);
+        if (p.deathReport.reportT > 0.0f) p.deathReport.reportT = std::max(0.0f, p.deathReport.reportT - dt);
         if (p.multiKillTimer > 0.0f) {
             p.multiKillTimer = std::max(0.0f, p.multiKillTimer - dt);
             if (p.multiKillTimer <= 0.0f) p.multiKillCount = 0;
         }
         if (p.fireInaccuracy > 0.0f) {
-            const float recTau = std::max(0.08f, getWeaponRecoveryTime(p.activeWeapon(), p.crouch || p.isProne));
-            p.fireInaccuracy *= std::exp(-dt / recTau);
+            // Exact CS2 base-10 exponential decay: exp(-ln(10) * dt / recoveryTime), two-stage tap-vs-spray.
+            constexpr float kLn10 = 2.30258509f;
+            const float recTime = std::max(0.08f, getWeaponRecoveryTime(p.activeWeapon(), p.crouch || p.isProne, p.recoilShots));
+            p.fireInaccuracy *= std::exp(-kLn10 * dt / recTime);
             if (p.fireInaccuracy < 1e-5f) p.fireInaccuracy = 0.0f;
         }
         if (p.landInaccuracy > 0.0f) {
@@ -3968,13 +5331,21 @@ static void ageCommon(GameState& state, float dt) {
             if (p.landInaccuracy < 1e-5f) p.landInaccuracy = 0.0f;
         }
         if (p.recoilResetTimer > 0.0f) {
-            p.recoilResetTimer -= dt;
-            if (p.recoilResetTimer <= 0.0f) p.recoilShots = 0;
-            float slow = std::exp(-dt * 1.2f);
+            p.recoilResetTimer = std::max(0.0f, p.recoilResetTimer - dt);
+            float slow = std::exp(-dt * 0.75f);
             p.aimPunchPitch *= slow;
             p.aimPunchYaw *= slow;
         } else {
-            float fast = std::exp(-dt * 14.0f);
+            // Smooth continuous recoilIndex decay (CS2 exp(-2*ln(10)*dt), snapping < 0.1 to 0) — no binary cliff!
+            if (p.recoilIndex > 0.0f) {
+                constexpr float kRecoilDecay = 4.60517019f; // 2 * ln(10)
+                p.recoilIndex *= std::exp(-kRecoilDecay * dt);
+                if (p.recoilIndex < 0.1f) p.recoilIndex = 0.0f;
+                p.recoilShots = static_cast<int>(std::floor(p.recoilIndex));
+            } else {
+                p.recoilShots = 0;
+            }
+            float fast = std::exp(-dt * 16.5f);
             p.aimPunchPitch *= fast;
             p.aimPunchYaw *= fast;
         }
@@ -4060,6 +5431,17 @@ void tickMatch(GameState& state, float dt, const PlayerInput& humanInput, const 
         p.prevYaw = p.yaw;
         p.prevPitch = p.pitch;
         p.prevBodyYaw = p.bodyYaw;
+        if (!p.alive || p.dog) {
+            p.flashlightOn = false;
+        } else if (p.human && !state.autopilotHuman) {
+            p.flashlightOn = state.localFlashlightOn;
+        } else {
+            const WeaponSpec& ws = getWeaponSpec(p.activeWeapon());
+            const bool gunInHand = ws.category != WeaponCategory::Melee && ws.category != WeaponCategory::Grenade &&
+                                   ws.category != WeaponCategory::Bomb;
+            // Bots automatically run tactical weapon flashlights in Night Ops (sweeping alleys & corners with visible beams!).
+            p.flashlightOn = (state.lightingMood == 3) && gunInHand && !p.mantling;
+        }
     }
 
     if (state.phase == Phase::Freeze) {
@@ -4110,7 +5492,7 @@ void tickMatch(GameState& state, float dt, const PlayerInput& humanInput, const 
         Player& p = state.players[i];
         if (!p.alive) continue;
         intents[i] = !isBotControlled(state, p) ? inputFor(i)
-                     : (state.pauseBots ? PlayerInput{p.yaw, p.pitch} : computeBotInput(state, p, dt));
+                     : ((state.pauseBots || state.firingRange) ? PlayerInput{p.yaw, p.pitch} : computeBotInput(state, p, dt));
         PlayerInput& inp = intents[i];
         // Test play: the other side patrols and looks, but never attacks.
         if (state.enemyHoldFire && (state.mode == GameMode::Versus ? !p.human && holdFireFor && p.team != holdFireFor->team
@@ -4200,6 +5582,234 @@ void tickMatch(GameState& state, float dt, const PlayerInput& humanInput, const 
             p.pingLatch = false;
         }
 
+        // Quick-toss Night Ops tactical road flare ([H]): lights up alleys, puddles, and volumetric smoke for 20s!
+        if (inp.tossFlare && !p.flareLatch && p.flares > 0) {
+            p.flareLatch = true;
+            p.flares -= 1;
+            const Vec3 eye = playerEyePos(p);
+            const Vec3 dir = anglesToDir(p.yaw, p.pitch);
+            TacticalFlare fl;
+            fl.id = state.nextEntityId++;
+            fl.ownerId = p.id;
+            fl.team = p.team;
+            fl.pos = eye + dir * 0.45f;
+            fl.vel = dir * 13.5f + Vec3{0.0f, 2.4f, 0.0f} + p.vel * 0.35f;
+            fl.ttl = fl.maxTtl = 20.0f;
+            state.flares.push_back(fl);
+            SimEvent fev{SimEventKind::GrenadeThrow, p.id, -1, WeaponId::SmokeGrenade, fl.pos};
+            fev.flag = true; // marks tactical road flare strike & ignition foley
+            state.events.push_back(fev);
+        } else if (!inp.tossFlare) {
+            p.flareLatch = false;
+        }
+
+        // Live suppressor toggle ([K]): attach/detach suppressor on supported rifles, SMGs, snipers, and pistols!
+        if (inp.toggleSuppressor && !p.suppressorLatch) {
+            p.suppressorLatch = true;
+            const WeaponSpec& spSup = getWeaponSpec(p.activeWeapon());
+            if (spSup.category != WeaponCategory::Melee && spSup.category != WeaponCategory::Grenade &&
+                spSup.category != WeaponCategory::Bomb && spSup.category != WeaponCategory::Shotgun) {
+                const bool wantOn = !p.isSuppressed();
+                p.suppressorOverride = wantOn ? 1 : 0;
+                SimEvent tev{SimEventKind::LootPickup};
+                tev.sourceId = p.id;
+                tev.text = wantOn ? "SUPPRESSOR ATTACHED [K]" : "SUPPRESSOR DETACHED [K]";
+                state.events.push_back(tev);
+            }
+        } else if (!inp.toggleSuppressor) {
+            p.suppressorLatch = false;
+        }
+
+        // Plant directional laser-tripwire Claymore AP mine ([J]): arms in 0.7 s, blasts enemies crossing front cone!
+        if (inp.plantClaymore && !p.claymoreLatch && p.claymores > 0) {
+            p.claymoreLatch = true;
+            p.claymores -= 1;
+            const Vec3 fwd = anglesToDir(p.yaw, 0.0f);
+            Vec3 cp = p.pos + fwd * 0.95f;
+            cp.x = clampf(cp.x, 1.5f, std::max(2.5f, map.width - 1.5f));
+            cp.z = clampf(cp.z, 1.5f, std::max(2.5f, map.depth - 1.5f));
+            cp.y = sampleSupportY(map, cp.x, cp.z, 0.18f, p.pos.y + 0.5f);
+            // Keep at most 2 active mines per player
+            int mineCount = 0;
+            for (const auto& m : state.claymores) if (!m.detonated && m.ownerId == p.id) ++mineCount;
+            if (mineCount >= 2) {
+                for (auto& m : state.claymores) if (!m.detonated && m.ownerId == p.id) { m.detonated = true; break; }
+            }
+            GameState::ClaymoreMine cm;
+            cm.id = state.nextEntityId++;
+            cm.ownerId = p.id;
+            cm.team = p.team;
+            cm.pos = cp;
+            cm.yaw = p.yaw;
+            cm.armTimer = 0.70f;
+            cm.armed = false;
+            cm.detonated = false;
+            state.claymores.push_back(cm);
+            SimEvent cev{SimEventKind::LootPickup};
+            cev.sourceId = p.id;
+            cev.pos = cp;
+            cev.text = "CLAYMORE DEPLOYED [J]";
+            state.events.push_back(cev);
+        } else if (!inp.plantClaymore) {
+            p.claymoreLatch = false;
+        }
+
+        // Emergency Med-Stim Adrenaline Syringe ([M]): rapidly heals +45 HP + 3.8 s adrenaline speed & stamina boost!
+        if (inp.useStim && !p.stimLatch && p.medStims > 0 && (p.health < 99.5f || p.adrenalineTimer <= 0.15f)) {
+            p.stimLatch = true;
+            p.medStims -= 1;
+            p.stimHealLeft += 45.0f;
+            p.adrenalineTimer = 3.8f;
+            p.tacStamina = 1.0f;
+            p.suppression = 0.0f;
+            p.blindTimer *= 0.35f;
+            SimEvent sev{SimEventKind::StimInject};
+            sev.sourceId = p.id;
+            sev.pos = p.pos;
+            sev.text = "MED-STIM INJECTED (+45 HP · ADRENALINE)";
+            state.events.push_back(sev);
+        } else if (!inp.useStim) {
+            p.stimLatch = false;
+        }
+        // Apply active Med-Stim rapid heal & adrenaline countdown
+        if (p.stimHealLeft > 0.0f) {
+            const float step = std::min(p.stimHealLeft, 42.0f * dt);
+            p.health = std::min(100.0f, p.health + step);
+            p.stimHealLeft -= step;
+        }
+        if (p.adrenalineTimer > 0.0f) {
+            p.adrenalineTimer = std::max(0.0f, p.adrenalineTimer - dt);
+        }
+
+        // Tactical Scorestreaks: [6] Recon UAV (3 kills), [7] Supply Drop (5 kills), [8] Precision Artillery (7 kills).
+        if (inp.callStreak == 1 && p.uavReady) {
+            p.uavReady = false;
+            const int ti = p.team == Team::T ? 0 : 1;
+            state.uavTimer[ti] = 18.0f;
+            SimEvent sev{SimEventKind::ScorestreakCalled};
+            sev.sourceId = p.id;
+            sev.team = p.team;
+            sev.mat = 1;
+            sev.pos = p.pos;
+            sev.text = "RECON UAV ONLINE — 18s";
+            state.events.push_back(sev);
+        } else if (inp.callStreak == 2 && p.supplyReady) {
+            p.supplyReady = false;
+            const Vec3 eye = playerEyePos(p);
+            const Vec3 dir = anglesToDir(p.yaw, p.pitch);
+            static const std::vector<PlayerHitbox> kNoP;
+            RayHit rh = raycastWorld(map, eye, dir, 18.0f, kNoP, -1, nullptr, true);
+            Vec3 dropPt = rh.hit ? (rh.point - dir * 0.8f) : (p.pos + anglesToDir(p.yaw, 0.0f) * 4.5f);
+            dropPt.x = clampf(dropPt.x, 2.5f, std::max(3.5f, map.width - 2.5f));
+            dropPt.z = clampf(dropPt.z, 2.5f, std::max(3.5f, map.depth - 2.5f));
+            const float landY = sampleSupportY(map, dropPt.x, dropPt.z, 0.45f, p.pos.y + 4.0f);
+            GameState::SupplyCrate cr;
+            cr.id = state.nextEntityId++;
+            cr.ownerId = p.id;
+            cr.team = p.team;
+            cr.landY = landY;
+            cr.pos = {dropPt.x, landY + 26.0f, dropPt.z};
+            cr.ttl = cr.maxTtl = 45.0f;
+            cr.landed = false;
+            cr.opened = false;
+            state.supplyCrates.push_back(cr);
+            SimEvent sev{SimEventKind::ScorestreakCalled};
+            sev.sourceId = p.id;
+            sev.team = p.team;
+            sev.mat = 2;
+            sev.pos = {dropPt.x, landY, dropPt.z};
+            sev.text = "TACTICAL SUPPLY DROP INBOUND";
+            state.events.push_back(sev);
+        } else if (inp.callStreak == 3 && p.artilleryReady) {
+            p.artilleryReady = false;
+            const Vec3 eye = playerEyePos(p);
+            const Vec3 dir = anglesToDir(p.yaw, p.pitch);
+            static const std::vector<PlayerHitbox> kNoP;
+            RayHit rh = raycastWorld(map, eye, dir, 115.0f, kNoP, -1, nullptr, true);
+            Vec3 tgt = rh.hit ? rh.point : (p.pos + anglesToDir(p.yaw, 0.0f) * 24.0f);
+            tgt.x = clampf(tgt.x, 2.5f, std::max(3.5f, map.width - 2.5f));
+            tgt.z = clampf(tgt.z, 2.5f, std::max(3.5f, map.depth - 2.5f));
+            tgt.y = sampleSupportY(map, tgt.x, tgt.z, 0.35f, tgt.y + 3.0f);
+            GameState::ArtilleryStrike st;
+            st.id = state.nextEntityId++;
+            st.ownerId = p.id;
+            st.team = p.team;
+            st.target = tgt;
+            st.elapsed = 0.0f;
+            st.shellsFired = 0;
+            st.totalShells = 5;
+            st.nextShellAt = 1.25f;
+            state.artilleryStrikes.push_back(st);
+            SimEvent sev{SimEventKind::ScorestreakCalled};
+            sev.sourceId = p.id;
+            sev.team = p.team;
+            sev.mat = 3;
+            sev.pos = tgt;
+            sev.text = "PRECISION ARTILLERY INBOUND — DANGER CLOSE";
+            state.events.push_back(sev);
+        }
+
+        // Tactical Squad Orders ([F1] Follow, [F2] Hold, [F3] Attack, [F4] Breach & Clear, [F5] Need Backup).
+        if (inp.squadOrder >= 1 && inp.squadOrder <= 5 && !state.firingRange) {
+            const SquadOrderKind kind = static_cast<SquadOrderKind>(inp.squadOrder);
+            const int ti = p.team == Team::T ? 0 : 1;
+            Vec3 mark = p.pos;
+            if (kind == SquadOrderKind::HoldHere || kind == SquadOrderKind::AttackPoint || kind == SquadOrderKind::BreachClear) {
+                const Vec3 eye = playerEyePos(p);
+                const Vec3 dir = anglesToDir(p.yaw, p.pitch);
+                static const std::vector<PlayerHitbox> kNoP;
+                RayHit rh = raycastWorld(map, eye, dir, 90.0f, kNoP, -1, nullptr, true);
+                mark = rh.hit ? rh.point : (p.pos + anglesToDir(p.yaw, 0.0f) * 14.0f);
+                mark.x = clampf(mark.x, 1.5f, std::max(2.5f, map.width - 1.5f));
+                mark.z = clampf(mark.z, 1.5f, std::max(2.5f, map.depth - 1.5f));
+                mark.y = sampleSupportY(map, mark.x, mark.z, 0.35f, mark.y + 1.5f);
+            }
+            const char* call = getCalloutAt(map, mark.x, mark.z);
+            const std::string callStr = (call && call[0]) ? std::string(call) : std::string("mark");
+            SquadOrder& so = state.squadOrders[ti];
+            so.kind = kind;
+            so.issuerId = p.id;
+            so.team = p.team;
+            so.pos = mark;
+            so.ttl = so.maxTtl = 24.0f;
+            so.callout = callStr;
+
+            SimEvent oev{SimEventKind::SquadCommand};
+            oev.sourceId = p.id;
+            oev.team = p.team;
+            oev.mat = static_cast<uint8_t>(kind);
+            oev.pos = mark;
+            state.events.push_back(oev);
+
+            // Closest living friendly squadmate acknowledges over VHF radio!
+            const Player* responder = nullptr;
+            float bestD = 1e9f;
+            for (const Player& ally : state.players) {
+                if (!ally.alive || ally.team != p.team || ally.id == p.id || ally.dog) continue;
+                const float d = distXZ(ally.pos, p.pos);
+                if (d < bestD) { bestD = d; responder = &ally; }
+            }
+            auto pushRadio = [&](const std::string& who, const std::string& txt) {
+                state.radioFeed.push_back({who, txt, p.team, 0.0f, 5.2f});
+                if (state.radioFeed.size() > 4) state.radioFeed.erase(state.radioFeed.begin());
+            };
+            const char* cmdText = kind == SquadOrderKind::FollowMe    ? "Form up on me!"
+                                : kind == SquadOrderKind::HoldHere    ? "Hold this sector!"
+                                : kind == SquadOrderKind::AttackPoint ? "Push and clear target!"
+                                : kind == SquadOrderKind::BreachClear ? "Stack up — Breach & Clear!"
+                                                                      : "Need backup on my pos!";
+            pushRadio(p.name, cmdText);
+            if (responder) {
+                std::string ack;
+                if (kind == SquadOrderKind::FollowMe) ack = "Copy — moving on your six!";
+                else if (kind == SquadOrderKind::HoldHere) ack = "Roger — locking down " + callStr + "!";
+                else if (kind == SquadOrderKind::AttackPoint) ack = "Moving to assault " + callStr + "!";
+                else if (kind == SquadOrderKind::BreachClear) ack = "Prep flash — breaching " + callStr + "!";
+                else ack = "En route with cover fire!";
+                pushRadio(responder->name, ack);
+            }
+        }
+
         if (inp.drop && !p.dropLatch) {
             p.dropLatch = true;
             if (p.activeSlot == WeaponSlot::Primary || p.activeSlot == WeaponSlot::Secondary || p.activeSlot == WeaponSlot::Bomb) {
@@ -4238,15 +5848,19 @@ void tickMatch(GameState& state, float dt, const PlayerInput& humanInput, const 
         const PlayerInput& inp = intents[i];
 
         p.shootCooldown = std::max(0.0f, p.shootCooldown - dt);
-        if (p.reloadLeft > 0.0f) {
-            p.reloadLeft -= dt;
-            if (p.reloadLeft <= 0.0f) finishReload(p);
-        } else if (inp.reload) {
-            startReload(p);
-        }
-
         WeaponId wid = p.activeWeapon();
         const WeaponSpec& spec = getWeaponSpec(wid);
+        if (p.reloadLeft > 0.0f) {
+            p.reloadLeft -= dt;
+            if (!spec.shellReload && !p.reloadMagSeated) {
+                const float activeDur = !p.dryReload ? (spec.reloadTime * 0.78f) : spec.reloadTime;
+                const float seatFrac = spec.category == WeaponCategory::Pistol ? 0.34f : 0.28f;
+                if (activeDur > 0.0f && p.reloadLeft <= activeDur * seatFrac) p.reloadMagSeated = true;
+            }
+            if (p.reloadLeft <= 0.0f) finishReload(p);
+        } else if (inp.reload) {
+            startReload(state, p);
+        }
 
         // Bolt-action auto-rescope: return to the previous scope zoom once the bolt finishes cycling.
         if (p.reScopeLevel > 0 && p.shootCooldown <= 0.0f) {
@@ -4273,7 +5887,9 @@ void tickMatch(GameState& state, float dt, const PlayerInput& humanInput, const 
                 fireKnife(state, p, true);
             } else if (isGrenadeWeapon(wid) && p.shootCooldown <= 0.0f) {
                 p.shootCooldown = 0.45f;
-                throwGrenade(state, p, true);
+                const bool mediumLob = inp.fire;
+                if (mediumLob) p.fireLatch = true;
+                throwGrenade(state, p, !mediumLob, mediumLob);
             }
         } else if (!inp.altFire) {
             const float kTapTime = 0.40f; // shorter presses are taps (toggle); only a real hold peeks
@@ -4285,18 +5901,31 @@ void tickMatch(GameState& state, float dt, const PlayerInput& humanInput, const 
         }
         if (inp.altFire && p.aimHoldArmed) p.aimHoldTime += dt;
 
-        // Primary fire
+        if (!inp.fire) p.fireLatch = false;
+
+        // Primary fire (with staged tactical reload finish & emergency fire-cancel when a round is chambered)
         if (p.reloadLeft > 0.0f) {
-            if (!spec.shellReload) continue;
-            // Shotgun shell reload can be interrupted by firing!
-            if (inp.fire && p.primaryMag > 0) p.reloadLeft = 0.0f;
-            else continue;
+            if (spec.shellReload) {
+                // Shotgun shell reload can be interrupted by firing!
+                if (inp.fire && p.primaryMag > 0) p.reloadLeft = 0.0f;
+                else continue;
+            } else {
+                int* curMag = activeMagPtr(p);
+                const bool freshFire = inp.fire && !p.fireLatch;
+                if (freshFire && !p.dryReload && p.reloadMagSeated) {
+                    // Fresh magazine already locked in with a chambered round: finish reload cleanly and fire!
+                    finishReload(p);
+                } else if (freshFire && !p.dryReload && curMag && *curMag > 0) {
+                    // Emergency tactical reload abort: round is still in the chamber/mag, return to battery immediately.
+                    p.reloadLeft = 0.0f;
+                    p.reloadMagSeated = false;
+                } else {
+                    continue;
+                }
+            }
         }
 
-        if (!inp.fire) {
-            p.fireLatch = false;
-            continue;
-        }
+        if (!inp.fire) continue;
         if (p.mantling) continue;
         if (wid != WeaponId::Knife && (p.sprinting || p.sprintRecover > 0.0f)) continue; // the gun is down (the press waits until it is up)
         if (!spec.automatic && p.fireLatch) continue;
@@ -4309,7 +5938,8 @@ void tickMatch(GameState& state, float dt, const PlayerInput& humanInput, const 
         } else if (isGrenadeWeapon(wid)) {
             p.fireLatch = true;
             p.shootCooldown = 0.45f;
-            throwGrenade(state, p, false);
+            const bool mediumLob = inp.altFire;
+            throwGrenade(state, p, false, mediumLob);
         } else if (wid == WeaponId::C4) {
             // Handled in updatePlantAndDefuse
         } else if (spec.magSize > 0) {
@@ -4318,7 +5948,7 @@ void tickMatch(GameState& state, float dt, const PlayerInput& humanInput, const 
             if (mag && *mag <= 0) {
                 p.fireLatch = true;
                 if (res && *res > 0) {
-                    startReload(p);
+                    startReload(state, p);
                 } else {
                     p.shootCooldown = 0.25f;
                     state.events.push_back({SimEventKind::DryFire, p.id, -1, wid});
@@ -4331,13 +5961,234 @@ void tickMatch(GameState& state, float dt, const PlayerInput& humanInput, const 
             if (state.practice.enabled && state.practice.infiniteAmmo && p.human && res && *res < spec.reserveMax) {
                 *res = spec.reserveMax;
             }
+            // Apply fractional sub-tick click timestamp + exact mouse-down flick angles for crisp shot registration.
+            const float savedLagFrac = p.lagFrac;
+            const float savedYaw = p.yaw;
+            const float savedPitch = p.pitch;
+            if (inp.shotSubtick > 1e-4f) {
+                const float sub = clampf(inp.shotSubtick, 0.0f, 1.0f);
+                p.lagFrac = clampf(p.lagFrac + (1.0f - sub) * 0.5f, 0.0f, 1.0f);
+            }
+            if (inp.hasShotAngles) {
+                p.yaw = wrapAngle(inp.shotYaw);
+                p.pitch = clampf(inp.shotPitch, -1.42f, 1.42f);
+            }
             fireGun(state, p);
+            p.yaw = savedYaw;
+            p.pitch = savedPitch;
+            p.lagFrac = savedLagFrac;
         }
     }
 
     updateGrenadesAndFields(state, dt);
     updateDroppedItems(state, dt);
     updateDynamicProps(state, map, dt);
+    // Update active Tactical Scorestreaks (Recon UAV, Parachute Supply Crates, Precision Artillery Strikes).
+    {
+        for (int ti = 0; ti < 2; ++ti) {
+            if (state.uavTimer[ti] > 0.0f) {
+                state.uavTimer[ti] = std::max(0.0f, state.uavTimer[ti] - dt);
+                state.uavSweepPhase[ti] = std::fmod(state.uavSweepPhase[ti] + dt * 1.45f, kTwoPi);
+            }
+            if (state.squadOrders[ti].ttl > 0.0f) {
+                state.squadOrders[ti].ttl = std::max(0.0f, state.squadOrders[ti].ttl - dt);
+                if (state.squadOrders[ti].ttl <= 0.0f) state.squadOrders[ti].kind = SquadOrderKind::None;
+            }
+        }
+        for (auto& rc : state.radioFeed) { rc.age += dt; rc.ttl -= dt; }
+        state.radioFeed.erase(std::remove_if(state.radioFeed.begin(), state.radioFeed.end(),
+                                             [](const RadioCallout& r) { return r.ttl <= 0.0f; }),
+                              state.radioFeed.end());
+        for (auto& cm : state.chatFeed) cm.ttl -= dt;
+        state.chatFeed.erase(std::remove_if(state.chatFeed.begin(), state.chatFeed.end(),
+                                            [](const GameState::ChatMessage& cm) { return cm.ttl <= 0.0f; }),
+                             state.chatFeed.end());
+        // Update Claymore laser-tripwires & burning parked vehicle detonation countdowns!
+        for (auto& cm : state.claymores) {
+            if (cm.detonated) continue;
+            if (!cm.armed) {
+                cm.armTimer -= dt;
+                if (cm.armTimer <= 0.0f) cm.armed = true;
+                continue;
+            }
+            const Vec3 fwd = anglesToDir(cm.yaw, 0.0f);
+            for (const Player& ep : state.players) {
+                if (!ep.alive || ep.team == cm.team) continue;
+                const Vec3 d = ep.pos - cm.pos;
+                if (std::fabs(d.y) > 1.6f) continue;
+                const float dist = std::hypot(d.x, d.z);
+                if (dist > 2.85f) continue;
+                const float cAng = dist > 0.08f ? ((d.x * fwd.x + d.z * fwd.z) / dist) : 1.0f;
+                if (cAng >= 0.72f && !wallBetween(map, cm.pos + Vec3{0, 0.25f, 0}, playerChestPos(ep))) {
+                    detonateClaymore(state, map, cm);
+                    break;
+                }
+            }
+        }
+        state.claymores.erase(std::remove_if(state.claymores.begin(), state.claymores.end(),
+                                             [](const GameState::ClaymoreMine& m) { return m.detonated; }),
+                              state.claymores.end());
+        for (size_t vi = 0; vi < state.vehicles.size(); ++vi) {
+            auto& v = state.vehicles[vi];
+            if (v.exploded || v.burnTimer <= 0.0f) continue;
+            v.burnTimer -= dt;
+            if (v.burnTimer <= 0.0f) detonateVehicle(state, map, vi);
+        }
+        for (auto& cr : state.supplyCrates) {
+            if (cr.opened) continue;
+            if (!cr.landed) {
+                cr.pos.y -= 7.6f * dt;
+                if (cr.pos.y <= cr.landY) {
+                    cr.pos.y = cr.landY;
+                    cr.landed = true;
+                    addExplosionShake(state, cr.pos, 0.14f, 12.0f);
+                }
+            } else {
+                cr.ttl -= dt;
+                for (Player& pl : state.players) {
+                    if (!pl.alive || pl.team != cr.team || pl.dog) continue;
+                    if (length(pl.pos - cr.pos) <= 2.4f) {
+                        pl.health = 100.0f;
+                        pl.armor = 100.0f;
+                        pl.helmet = true;
+                        pl.flares = std::max(pl.flares, 3);
+                        pl.claymores = std::max(pl.claymores, 1);
+                        pl.medStims = std::max(pl.medStims, 1);
+                        if (pl.primary != WeaponId::None) {
+                            const WeaponSpec& ps = getWeaponSpec(pl.primary);
+                            pl.primaryMag = pl.effectiveMagSize(pl.primary);
+                            pl.primaryReserve = ps.reserveMax;
+                        }
+                        if (pl.secondary != WeaponId::None) {
+                            const WeaponSpec& ss = getWeaponSpec(pl.secondary);
+                            pl.secondaryMag = pl.effectiveMagSize(pl.secondary);
+                            pl.secondaryReserve = ss.reserveMax;
+                        }
+                        for (WeaponId g : {WeaponId::HeGrenade, WeaponId::SmokeGrenade, WeaponId::Flashbang}) {
+                            if (std::find(pl.grenades.begin(), pl.grenades.end(), g) == pl.grenades.end()) {
+                                pl.grenades.push_back(g);
+                            }
+                        }
+                        pl.score += 1;
+                        cr.opened = true;
+                        SimEvent rev{SimEventKind::ScorestreakCalled};
+                        rev.sourceId = pl.id;
+                        rev.team = pl.team;
+                        rev.mat = 4;
+                        rev.pos = cr.pos;
+                        rev.text = "SUPPLY CRATE RESUPPLIED (+100 HP / KEVLAR / AMMO)";
+                        state.events.push_back(rev);
+                        break;
+                    }
+                }
+            }
+        }
+        state.supplyCrates.erase(
+            std::remove_if(state.supplyCrates.begin(), state.supplyCrates.end(),
+                           [](const GameState::SupplyCrate& c) { return c.opened || (c.landed && c.ttl <= 0.0f); }),
+            state.supplyCrates.end());
+
+        static constexpr float kArtyOff[5][2] = {
+            {0.0f, 0.0f}, {3.6f, 2.2f}, {-3.8f, 1.9f}, {2.4f, -3.5f}, {-2.6f, -3.2f}
+        };
+        for (auto& as : state.artilleryStrikes) {
+            as.elapsed += dt;
+            while (as.shellsFired < as.totalShells && as.elapsed >= as.nextShellAt) {
+                const int idx = as.shellsFired;
+                const float ox = kArtyOff[idx % 5][0];
+                const float oz = kArtyOff[idx % 5][1];
+                Vec3 hitPos{
+                    clampf(as.target.x + ox, 1.5f, std::max(2.5f, map.width - 1.5f)),
+                    as.target.y,
+                    clampf(as.target.z + oz, 1.5f, std::max(2.5f, map.depth - 1.5f))
+                };
+                hitPos.y = sampleSupportY(map, hitPos.x, hitPos.z, 0.25f, as.target.y + 4.0f) + 0.15f;
+                Player* owner = findPlayer(state, as.ownerId);
+                SimEvent ev{SimEventKind::HeExplode};
+                ev.sourceId = as.ownerId;
+                ev.pos = hitPos;
+                state.events.push_back(ev);
+                addExplosionShake(state, hitPos, 0.48f, 34.0f);
+                applyBlastImpulse(map, state, hitPos, 8.2f, 6.8f);
+                disperseSmokeBlast(state.smokes, hitPos, 5.2f);
+                for (Player& victim : state.players) {
+                    if (!victim.alive) continue;
+                    const Vec3 chest = playerChestPos(victim);
+                    const float dist = length(chest - hitPos);
+                    if (dist > 8.2f) continue;
+                    const bool blocked = wallBetween(map, hitPos + Vec3{0.0f, 0.3f, 0.0f}, chest);
+                    const float scale = clampf(1.0f - dist / 8.2f, 0.0f, 1.0f);
+                    float dmg = 128.0f * scale * (blocked ? 0.30f : 1.0f);
+                    if (victim.team == as.team) dmg *= 0.25f;
+                    if (dmg >= 2.0f) applyPlayerDamage(state, owner, victim, dmg, WeaponId::HeGrenade, false, false);
+                }
+                ++as.shellsFired;
+                as.nextShellAt += 0.42f;
+            }
+        }
+        state.artilleryStrikes.erase(
+            std::remove_if(state.artilleryStrikes.begin(), state.artilleryStrikes.end(),
+                           [](const GameState::ArtilleryStrike& a) { return a.shellsFired >= a.totalShells && a.elapsed >= a.nextShellAt + 0.5f; }),
+            state.artilleryStrikes.end());
+    }
+    if (state.firingRange) {
+        state.phaseTime = 3600.0f;
+        if (Player* me = humanPlayer(state); me && me->alive) {
+            if (me->flares < 2) me->flares = 2;
+        }
+        auto& rs = state.rangeStats;
+        if (rs.windowDmg > 0.0f) {
+            rs.windowTime += dt;
+            rs.idleResetT += dt;
+            rs.dps = rs.windowDmg / std::max(0.35f, rs.windowTime);
+            if (rs.idleResetT > 3.2f) {
+                rs.windowDmg = 0.0f;
+                rs.windowTime = 0.0f;
+            }
+        }
+        for (auto& tr : state.rangeTargets) {
+            Player* tp = findPlayer(state, tr.playerId);
+            if (!tp) continue;
+            if (!tp->alive) {
+                tr.respawnLeft -= dt;
+                if (tr.respawnLeft <= 0.0f) {
+                    tp->alive = true;
+                    tp->health = 100.0f;
+                    tp->armor = tr.armored ? 100.0f : 0.0f;
+                    tp->helmet = tr.armored;
+                    tp->pos = tr.home;
+                    tp->prevPos = tr.home;
+                    tp->vel = {};
+                    tp->speed = 0.0f;
+                    tp->yaw = tp->prevYaw = tp->bodyYaw = tp->prevBodyYaw = kPi;
+                    tp->pitch = tp->prevPitch = 0.0f;
+                    tp->blindTimer = 0.0f;
+                    tp->suppression = 0.0f;
+                    tr.respawnLeft = 0.0f;
+                }
+                continue;
+            }
+            if (tr.strafeAmp > 0.01f) {
+                const float nx = clampf(tr.home.x + std::sin(state.roundElapsed * tr.strafeFreq + tr.phase) * tr.strafeAmp,
+                                        11.6f, 24.4f);
+                const float vx = (nx - tp->pos.x) / std::max(1e-4f, dt);
+                tp->pos.x = nx;
+                tp->pos.z = tr.home.z;
+                tp->pos.y = sampleTerrainY(map, tp->pos.x, tp->pos.z);
+                tp->vel = {vx, 0.0f, 0.0f};
+                tp->speed = std::fabs(vx);
+                tp->grounded = true;
+            } else {
+                tp->pos = tr.home;
+                tp->vel = {};
+                tp->speed = 0.0f;
+            }
+            tp->yaw = tp->bodyYaw = kPi;
+            tp->pitch = 0.0f;
+        }
+        ageCommon(state, dt);
+        return;
+    }
     if (state.mode == GameMode::Strike) {
         strikeTick(state, dt);
         ageCommon(state, dt);
@@ -4360,6 +6211,20 @@ void tickMatch(GameState& state, float dt, const PlayerInput& humanInput, const 
         }
     }
 
+    recordReplayFrame(state, false);
+    // Record compact 0.5 s tactical minimap snapshot for post-match 2D replay & heatmap scrubbing.
+    if (!state.firingRange && state.phase == Phase::Live && state.time >= state.replayLog.nextSampleAt &&
+        state.replayLog.frames.size() < 720) {
+        GameState::MatchReplayLog::Frame f;
+        f.time = state.time;
+        f.players.reserve(state.players.size());
+        for (const Player& pl : state.players) {
+            f.players.push_back({pl.id, pl.team, pl.alive, pl.pos.x, pl.pos.z, pl.yaw});
+        }
+        state.replayLog.frames.push_back(std::move(f));
+        state.replayLog.duration = std::max(state.replayLog.duration, state.time);
+        state.replayLog.nextSampleAt = state.time + 0.50f;
+    }
     checkElimination(state);
 
     if (state.phase == Phase::Live && state.bomb.state != BombState::Planted) {
@@ -4370,6 +6235,39 @@ void tickMatch(GameState& state, float dt, const PlayerInput& humanInput, const 
     }
 
     ageCommon(state, dt);
+}
+
+bool sampleMatchReplay(const GameState::MatchReplayLog& log, float t,
+                       std::vector<GameState::MatchReplayLog::PlayerSample>& out) {
+    out.clear();
+    if (log.frames.empty()) return false;
+    const float ct = clampf(t, log.frames.front().time, log.frames.back().time);
+    size_t hi = 0;
+    while (hi + 1 < log.frames.size() && log.frames[hi].time < ct) ++hi;
+    if (hi == 0) {
+        out = log.frames.front().players;
+        return true;
+    }
+    const auto& a = log.frames[hi - 1];
+    const auto& b = log.frames[hi];
+    const float span = std::max(1e-4f, b.time - a.time);
+    const float alpha = clampf((ct - a.time) / span, 0.0f, 1.0f);
+    out.reserve(b.players.size());
+    for (const auto& pb : b.players) {
+        const GameState::MatchReplayLog::PlayerSample* pa = nullptr;
+        for (const auto& cand : a.players)
+            if (cand.id == pb.id) { pa = &cand; break; }
+        if (pa && pa->alive && pb.alive && std::hypot(pb.x - pa->x, pb.z - pa->z) < 12.0f) {
+            auto s = pb;
+            s.x = lerpf(pa->x, pb.x, alpha);
+            s.z = lerpf(pa->z, pb.z, alpha);
+            s.yaw = wrapAngle(pa->yaw + wrapAngle(pb.yaw - pa->yaw) * alpha);
+            out.push_back(s);
+        } else {
+            out.push_back(pb);
+        }
+    }
+    return true;
 }
 
 // =====================================================================================================================
@@ -4820,6 +6718,10 @@ static void respawnAt(GameState& state, Player& p, Vec3 pos, float yaw) {
     p.alive = true;
     p.health = 100.0f;
     p.battery = 1.0f;
+    p.claymores = 1;
+    p.medStims = 1;
+    p.stimHealLeft = 0.0f;
+    p.adrenalineTimer = 0.0f;
     p.respawnTimer = -1.0f;
     p.vel = {};
     p.speed = 0.0f;
@@ -4850,7 +6752,10 @@ static void respawnAt(GameState& state, Player& p, Vec3 pos, float yaw) {
     p.shootCooldown = 0.3f;
     p.fireLatch = p.altFireLatch = false;
     p.recoilShots = 0;
+    p.recoilIndex = 0.0f;
     p.recoilResetTimer = 0.0f;
+    p.fireInaccuracy = 0.0f;
+    p.landInaccuracy = 0.0f;
     p.aimPunchPitch = p.aimPunchYaw = 0.0f;
     p.tagTimer = p.spottedTimer = p.blindTimer = 0.0f;
     p.lean = p.prevLean = 0.0f;
@@ -5052,9 +6957,9 @@ bool strikeFindCover(const GameState& state, const Player& p, Vec3 enemyEye, Vec
             for (const ChargeStation& st : state.strike.stations)
                 if (distXZ(stationClosestPoint(st, c), c) < MatchConfig::kPlayerRadius + 0.05f) inCabinet = true;
             if (inCabinet) continue;
-            // Hidden behind a wall, or behind a charging station's cabinet.
+            // Hidden behind a solid wall (never transparent glass), or behind a charging station's cabinet.
             const Vec3 aim = c + Vec3{0.0f, chest, 0.0f};
-            bool hidden = wallBetween(map, enemyEye, aim);
+            bool hidden = wallBetween(map, enemyEye, aim, true);
             if (!hidden) {
                 const Vec3 d = aim - enemyEye;
                 const float len = length(d);
@@ -5084,7 +6989,7 @@ bool strikeFlankPoint(const GameState& state, const Player& p, const Player& tar
                 if (c.x < 1.0f || c.z < 1.0f || c.x > map.width - 1.0f || c.z > map.depth - 1.0f) continue;
                 if (std::fabs(c.y - target.pos.y) > 0.6f) continue;
                 if (circleHitsWorld(map, c.x, c.z, c.y + 0.05f, MatchConfig::kStandHeight - 0.1f, MatchConfig::kPlayerRadius)) continue;
-                if (wallBetween(map, c + Vec3{0.0f, p.dog ? StrikeConfig::kDogEye : MatchConfig::kStandEye, 0.0f}, tEye)) continue;
+                if (wallBetween(map, c + Vec3{0.0f, p.dog ? StrikeConfig::kDogEye : MatchConfig::kStandEye, 0.0f}, tEye, true)) continue;
                 if (findNavPath(map, p.pos, c).empty()) continue;
                 (void)state;
                 out = c;
@@ -5320,7 +7225,7 @@ static StrikeOrder strikeBotOrder(GameState& state, Player& p, bool visible, con
     o.goal = stationDock(*best);
     const Vec3 eye = playerEyePos(p);
     const Vec3 centre = stationCentre(*best);
-    if (bestD < 14.0f && !wallBetween(map, eye, centre) && !sightBlockedBySmoke(eye, centre, state.smokes)) {
+    if (bestD < 14.0f && !wallBetween(map, eye, centre, true) && !sightBlockedBySmoke(eye, centre, state.smokes)) {
         // With a grenade ready, close in to throwing range first; otherwise shoot from where it came into view.
         const bool hasHe = std::find(p.grenades.begin(), p.grenades.end(), WeaponId::HeGrenade) != p.grenades.end();
         const bool nade = hasHe && bot.nadeCooldown <= 0.0f && best->health > 60.0f;
@@ -5396,6 +7301,7 @@ GameState createVersusMatch(Objective objective, int teamSize, uint32_t seed, co
     V.teamSize = std::clamp(std::max({teamSize, onSide[0], onSide[1]}), 1, VersusConfig::kMaxTeam);
     V.killPoints = VersusConfig::killPoints(V.teamSize);
 
+    const bool endlessRespawns = (objective == Objective::Domination || objective == Objective::GunGame);
     int id = 1;
     for (Team side : {Team::T, Team::CT}) {
         int filled = 0;
@@ -5406,7 +7312,7 @@ GameState createVersusMatch(Objective objective, int teamSize, uint32_t seed, co
             p.name = h.name;
             p.team = side;
             p.human = true;
-            p.respawnsLeft = VersusConfig::kRespawns;
+            p.respawnsLeft = endlessRespawns ? 99 : VersusConfig::kRespawns;
             if (state.localId < 0) state.localId = p.id;
             state.players.push_back(std::move(p));
             ++filled;
@@ -5417,7 +7323,7 @@ GameState createVersusMatch(Objective objective, int teamSize, uint32_t seed, co
             p.id = id++;
             p.name = names[b % 12];
             p.team = side;
-            p.respawnsLeft = VersusConfig::kRespawns;
+            p.respawnsLeft = endlessRespawns ? 99 : VersusConfig::kRespawns;
             p.loadoutPrimary = kBotGuns[filled % 6]; // by place on the team, so both teams field the same guns
             state.players.push_back(std::move(p));
         }
@@ -5432,6 +7338,52 @@ GameState createVersusMatch(Objective objective, int teamSize, uint32_t seed, co
     V.flags[0].home = map.hasExtract ? map.extractSpot : firstSpawn(map.spawnsT);
     V.flags[1].home = map.hasFlag ? map.flagSpot : firstSpawn(map.spawnsCT);
     for (TeamFlag& f : V.flags) f.pos = f.home;
+
+    // Domination: automatically place walkable A (T side), B (mid choke), C (CT side) capture zones on any map!
+    auto snapDomSpot = [&map](Vec3 want) -> Vec3 {
+        want.x = clampf(want.x, 3.0f, std::max(4.0f, map.width - 3.0f));
+        want.z = clampf(want.z, 3.0f, std::max(4.0f, map.depth - 3.0f));
+        float bestD = 1e9f;
+        Vec3 best = want;
+        best.y = sampleSupportY(map, best.x, best.z, MatchConfig::kPlayerRadius, want.y + 1.0f);
+        if (!circleHitsWorld(map, best.x, best.z, best.y + 0.05f, MatchConfig::kStandHeight, MatchConfig::kPlayerRadius)) {
+            return best;
+        }
+        for (int r = 1; r <= 12; ++r) {
+            for (int a = 0; a < 16; ++a) {
+                const float ang = float(a) * (kTwoPi / 16.0f);
+                const float tx = clampf(want.x + std::cos(ang) * float(r), 2.5f, std::max(3.5f, map.width - 2.5f));
+                const float tz = clampf(want.z + std::sin(ang) * float(r), 2.5f, std::max(3.5f, map.depth - 2.5f));
+                const float ty = sampleSupportY(map, tx, tz, MatchConfig::kPlayerRadius, want.y + 1.5f);
+                if (!circleHitsWorld(map, tx, tz, ty + 0.05f, MatchConfig::kStandHeight, MatchConfig::kPlayerRadius)) {
+                    const float d = std::hypot(tx - want.x, tz - want.z);
+                    if (d < bestD) { bestD = d; best = {tx, ty, tz}; }
+                }
+            }
+            if (bestD < 1e8f) break;
+        }
+        return best;
+    };
+    const Vec3 spT = firstSpawn(map.spawnsT);
+    const Vec3 spCT = firstSpawn(map.spawnsCT);
+    const Vec3 midPt = (spT + spCT) * 0.5f;
+    Vec3 spotA = snapDomSpot(spT + (midPt - spT) * 0.28f);
+    Vec3 spotB = snapDomSpot(midPt);
+    if (!map.intel.chokes.empty()) {
+        float bestMid = 1e9f;
+        for (const auto& ch : map.intel.chokes) {
+            const float d = distXZ(ch.pos, midPt);
+            if (d < bestMid && d < std::min(map.width, map.depth) * 0.30f) {
+                bestMid = d;
+                spotB = snapDomSpot(ch.pos);
+            }
+        }
+    }
+    Vec3 spotC = snapDomSpot(spCT + (midPt - spCT) * 0.28f);
+    V.domZones[0] = {'A', spotA, 3.8f, -1, 0.0f, false, -1};
+    V.domZones[1] = {'B', spotB, 3.8f, -1, 0.0f, false, -1};
+    V.domZones[2] = {'C', spotC, 3.8f, -1, 0.0f, false, -1};
+    V.domTickTimer = 0.0f;
 
     // The bomb: a site the attackers can walk to well before the defenders gets a head start taken off it.
     if (objective == Objective::Bomb && !V.spawns[0].empty() && !V.spawns[1].empty()) {
@@ -5451,11 +7403,113 @@ GameState createVersusMatch(Objective objective, int teamSize, uint32_t seed, co
     }
 
     beginRound(state, true);
+    if (objective == Objective::GunGame) {
+        state.freeArsenal = false;
+        for (Player& p : state.players) {
+            p.gunGameTier = 0;
+            equipGunGameTier(p);
+        }
+    }
     return state;
 }
 
 GameState createVersusMatch(Objective objective, int teamSize, uint32_t seed, Team humanTeam) {
     return createVersusMatch(objective, teamSize, seed, std::vector<VersusSlot>{{"You", humanTeam}});
+}
+
+GameState createFiringRangeMatch(uint32_t seed) {
+    gStrikeTeamNames = false;
+    gTeamsSwapped = false;
+    GameState state;
+    state.rng = Rng(seed);
+    state.mode = GameMode::Versus;
+    state.firingRange = true;
+    state.freeArsenal = true;
+    state.enemyHoldFire = true;
+    state.roundsToWin = 1;
+    state.versus.objective = Objective::Points;
+    state.versus.teamSize = 6;
+    state.versus.killPoints = 9999;
+
+    // Human shooter at the bay bench
+    Player human;
+    human.id = 1;
+    human.name = "You";
+    human.team = Team::T;
+    human.human = true;
+    human.respawnsLeft = 999;
+    state.localId = human.id;
+    state.players.push_back(std::move(human));
+
+    struct TargetSpec {
+        const char* name;
+        Vec3 home;
+        float amp;
+        float freq;
+        float phase;
+        bool armored;
+    };
+    const TargetSpec specs[6] = {
+        {"10m Unarmored", {14.5f, 0.0f, 21.5f}, 0.0f, 0.0f, 0.0f, false},
+        {"10m Armored",   {21.5f, 0.0f, 21.5f}, 0.0f, 0.0f, 0.0f, true},
+        {"25m Static",    {14.5f, 0.0f, 36.5f}, 0.0f, 0.0f, 0.0f, true},
+        {"25m Strafe",    {20.5f, 0.0f, 36.5f}, 2.4f, 1.45f, 0.0f, true},
+        {"45m Long",      {14.5f, 0.0f, 54.5f}, 0.0f, 0.0f, 0.0f, true},
+        {"45m Strafe",    {20.5f, 0.0f, 54.5f}, 2.8f, 1.15f, 1.3f, true},
+    };
+    const GameMap& map = getGameMap();
+    for (int i = 0; i < 6; ++i) {
+        Player bot;
+        bot.id = 2 + i;
+        bot.name = specs[i].name;
+        bot.team = Team::CT;
+        bot.human = false;
+        bot.respawnsLeft = 999;
+        bot.loadoutPrimary = WeaponId::M4A4;
+        state.players.push_back(std::move(bot));
+
+        GameState::RangeTargetTrack tr;
+        tr.playerId = 2 + i;
+        tr.home = specs[i].home;
+        tr.home.y = sampleTerrainY(map, tr.home.x, tr.home.z);
+        tr.strafeAmp = specs[i].amp;
+        tr.strafeFreq = specs[i].freq;
+        tr.phase = specs[i].phase;
+        tr.armored = specs[i].armored;
+        state.rangeTargets.push_back(tr);
+    }
+
+    beginRound(state, true);
+    state.phase = Phase::Live;
+    state.phaseTime = 3600.0f;
+    state.practice.enabled = true;
+    state.practice.infiniteAmmo = true;
+    state.practice.showTrajectory = true;
+
+    if (Player* me = humanPlayer(state)) {
+        me->pos = {18.0f, sampleTerrainY(map, 18.0f, 8.5f), 8.5f};
+        me->prevPos = me->pos;
+        me->yaw = me->prevYaw = me->bodyYaw = me->prevBodyYaw = 0.0f;
+        me->pitch = me->prevPitch = 0.0f;
+        me->armor = 100.0f;
+        me->helmet = true;
+        me->flares = 6;
+        state.hasLookReset = true;
+        state.lookResetYaw = 0.0f;
+        state.lookResetPitch = 0.0f;
+    }
+    for (const auto& tr : state.rangeTargets) {
+        if (Player* tp = findPlayer(state, tr.playerId)) {
+            tp->pos = tr.home;
+            tp->prevPos = tr.home;
+            tp->yaw = tp->prevYaw = tp->bodyYaw = tp->prevBodyYaw = kPi;
+            tp->pitch = tp->prevPitch = 0.0f;
+            tp->health = 100.0f;
+            tp->armor = tr.armored ? 100.0f : 0.0f;
+            tp->helmet = tr.armored;
+        }
+    }
+    return state;
 }
 
 // The match is decided: a pause on the result, then the match-over screen. Time running out goes to the higher score,
@@ -5474,6 +7528,15 @@ static void versusFinish(GameState& state, Team winner, RoundEndReason reason, b
     else std::snprintf(buf, sizeof(buf), "%s %s \xE2\x80\x94 %s", teamName(winner), teamWinsWord(), reasonLabel(reason));
     state.banner = buf;
     state.bannerTtl = MatchConfig::kPostTime;
+    if (!draw && reason != RoundEndReason::TimeExpired) {
+        state.slowMoTimer = state.slowMoMax = 2.4f;
+        state.slowMoHeadline = "FINAL KILL";
+        if (state.lastKillKillerId >= 0) {
+            startKillcamReplay(state, state.lastKillKillerId, state.lastKillVictimId, state.lastKillWeapon,
+                               state.lastKillHeadshot, state.lastKillDist, true);
+            if (state.killcam.active) state.phaseTime = std::max(state.phaseTime, 4.4f);
+        }
+    }
     SimEvent ev;
     ev.kind = SimEventKind::RoundEnd;
     ev.team = winner;
@@ -5519,15 +7582,42 @@ static void versusDropFlag(GameState& state, TeamFlag& f, const Player& carrier)
     strikeBanner(state, "The flag was dropped");
 }
 
-static void versusOnDeath(GameState& state, Player& victim, const Player* attacker) {
+static void versusOnDeath(GameState& state, Player& victim, Player* attacker, WeaponId weapon) {
     VersusState& V = state.versus;
     for (TeamFlag& f : V.flags)
         if (f.carrier == victim.id) versusDropFlag(state, f, victim);
     if (V.objective == Objective::Points && attacker && attacker->team != victim.team)
         (attacker->team == Team::T ? state.scoreT : state.scoreCT) += V.killPoints;
+    if (V.objective == Objective::GunGame && attacker && attacker->team != victim.team) {
+        // Knife humiliation demotes victim 1 tier (unless on Tier 0).
+        if (weapon == WeaponId::Knife && victim.gunGameTier > 0) victim.gunGameTier -= 1;
+        attacker->gunGameTier += 1;
+        int& tScore = attacker->team == Team::T ? state.scoreT : state.scoreCT;
+        tScore = std::max(tScore, attacker->gunGameTier);
+        if (attacker->gunGameTier > V.gunGameLeadTier) {
+            V.gunGameLeadTier = attacker->gunGameTier;
+            V.gunGameLeaderId = attacker->id;
+        }
+        if (attacker->gunGameTier >= VersusConfig::kGunGameTiers) {
+            versusFinish(state, attacker->team, RoundEndReason::ScoreReached);
+        } else {
+            equipGunGameTier(*attacker);
+            const WeaponId nextW = kGunGameLadder[attacker->gunGameTier];
+            char gbuf[96];
+            std::snprintf(gbuf, sizeof(gbuf), "TIER %d/%d  \xC2\xB7  %s", attacker->gunGameTier + 1,
+                          VersusConfig::kGunGameTiers, getWeaponSpec(nextW).name);
+            SimEvent gev{SimEventKind::ScorestreakCalled};
+            gev.sourceId = attacker->id;
+            gev.team = attacker->team;
+            gev.mat = 11;
+            gev.pos = attacker->pos;
+            gev.text = gbuf;
+            state.events.push_back(gev);
+        }
+    }
     if (victim.respawnsLeft > 0) {
         victim.respawnsLeft -= 1;
-        victim.respawnTimer = VersusConfig::kRespawnDelay;
+        victim.respawnTimer = V.objective == Objective::GunGame ? 3.0f : VersusConfig::kRespawnDelay;
     } else {
         victim.respawnTimer = -1.0f;
         victim.outOfLives = true;
@@ -5555,6 +7645,7 @@ static void versusRespawn(GameState& state, Player& p) {
         }
     }
     respawnAt(state, p, {best->x, best->y, best->z}, best->yaw);
+    if (state.versus.objective == Objective::GunGame) equipGunGameTier(p);
 }
 
 static void versusFlags(GameState& state, float dt) {
@@ -5639,6 +7730,82 @@ static void versusFlags(GameState& state, float dt) {
     }
 }
 
+static void versusDomination(GameState& state, float dt) {
+    VersusState& V = state.versus;
+    for (int zi = 0; zi < 3; ++zi) {
+        DomZone& z = V.domZones[zi];
+        int tCnt = 0, ctCnt = 0;
+        for (const Player& p : state.players) {
+            if (!p.alive || p.dog) continue;
+            if (distXZ(p.pos, z.pos) <= z.radius && std::fabs(p.pos.y - z.pos.y) <= 2.4f) {
+                if (p.team == Team::T) ++tCnt;
+                else ++ctCnt;
+            }
+        }
+        if (tCnt > 0 && ctCnt > 0) {
+            z.contested = true;
+            z.capturingTeam = -1;
+        } else if (tCnt > 0) {
+            z.contested = false;
+            z.capturingTeam = (z.owner == 0 && z.progress >= 0.999f) ? -1 : 0;
+            const float rate = (1.0f + 0.35f * float(tCnt - 1)) / VersusConfig::kDomCaptureSec;
+            z.progress = std::min(1.0f, z.progress + dt * rate);
+            if (z.progress >= 1.0f && z.owner != 0) {
+                z.owner = 0;
+                for (Player& p : state.players) {
+                    if (p.alive && p.team == Team::T && distXZ(p.pos, z.pos) <= z.radius) p.score += 5;
+                }
+                SimEvent ev{SimEventKind::FlagCaptured};
+                ev.team = Team::T;
+                ev.pos = z.pos;
+                char msg[64];
+                std::snprintf(msg, sizeof(msg), "%s secured Objective %c", teamName(Team::T), z.label);
+                ev.text = msg;
+                state.events.push_back(ev);
+                strikeBanner(state, msg);
+            }
+        } else if (ctCnt > 0) {
+            z.contested = false;
+            z.capturingTeam = (z.owner == 1 && z.progress <= -0.999f) ? -1 : 1;
+            const float rate = (1.0f + 0.35f * float(ctCnt - 1)) / VersusConfig::kDomCaptureSec;
+            z.progress = std::max(-1.0f, z.progress - dt * rate);
+            if (z.progress <= -1.0f && z.owner != 1) {
+                z.owner = 1;
+                for (Player& p : state.players) {
+                    if (p.alive && p.team == Team::CT && distXZ(p.pos, z.pos) <= z.radius) p.score += 5;
+                }
+                SimEvent ev{SimEventKind::FlagCaptured};
+                ev.team = Team::CT;
+                ev.pos = z.pos;
+                char msg[64];
+                std::snprintf(msg, sizeof(msg), "%s secured Objective %c", teamName(Team::CT), z.label);
+                ev.text = msg;
+                state.events.push_back(ev);
+                strikeBanner(state, msg);
+            }
+        } else {
+            z.contested = false;
+            z.capturingTeam = -1;
+            // Gently return incomplete progress back toward current owner's settled value.
+            const float rest = z.owner == 0 ? 1.0f : (z.owner == 1 ? -1.0f : 0.0f);
+            const float step = dt * 0.14f;
+            if (z.progress < rest) z.progress = std::min(rest, z.progress + step);
+            else if (z.progress > rest) z.progress = std::max(rest, z.progress - step);
+        }
+    }
+    V.domTickTimer += dt;
+    while (V.domTickTimer >= VersusConfig::kDomTickInterval) {
+        V.domTickTimer -= VersusConfig::kDomTickInterval;
+        for (int zi = 0; zi < 3; ++zi) {
+            if (V.domZones[zi].owner == 0) state.scoreT += 1;
+            else if (V.domZones[zi].owner == 1) state.scoreCT += 1;
+        }
+    }
+    if (state.scoreT >= VersusConfig::kDomPointsToWin || state.scoreCT >= VersusConfig::kDomPointsToWin) {
+        versusFinish(state, state.scoreT >= state.scoreCT ? Team::T : Team::CT, RoundEndReason::ScoreReached);
+    }
+}
+
 static void versusTick(GameState& state, float dt) {
     if (state.phase != Phase::Live) return;
     VersusState& V = state.versus;
@@ -5654,6 +7821,11 @@ static void versusTick(GameState& state, float dt) {
 
     if (V.objective == Objective::Flag) {
         versusFlags(state, dt);
+        if (state.phase != Phase::Live) return;
+    } else if (V.objective == Objective::Domination) {
+        versusDomination(state, dt);
+        if (state.phase != Phase::Live) return;
+    } else if (V.objective == Objective::GunGame) {
         if (state.phase != Phase::Live) return;
     } else if (state.scoreT >= VersusConfig::kPointsToWin || state.scoreCT >= VersusConfig::kPointsToWin) {
         versusFinish(state, state.scoreT >= state.scoreCT ? Team::T : Team::CT, RoundEndReason::ScoreReached);
@@ -5775,16 +7947,63 @@ static StrikeOrder versusBotOrder(GameState& state, Player& p, bool visible, con
             }
         }
     }
+    // Commander Tactical Squad Orders ([F1..F5]): allied bots actively execute squad commands!
+    {
+        const SquadOrder& so = state.squadOrders[vSide(p.team)];
+        if (so.kind != SquadOrderKind::None && so.ttl > 0.0f && so.issuerId != p.id) {
+            const Player* cmdr = findPlayer(state, so.issuerId);
+            if (so.kind == SquadOrderKind::FollowMe && cmdr && cmdr->alive) {
+                if (!visible || bot.targetDist > 16.0f) {
+                    o.goal = versusPostNear(map, cmdr->pos, bot.role + 1, 3.2f);
+                    o.hold = distXZ(p.pos, cmdr->pos) < 3.6f;
+                    o.moveFiring = true;
+                    return o;
+                }
+            } else if (so.kind == SquadOrderKind::HoldHere) {
+                if (!visible || distXZ(p.pos, so.pos) > 4.2f) {
+                    versusHoldPost(state, p, versusPostNear(map, so.pos, bot.role, 3.4f), so.pos, o);
+                    o.moveFiring = true;
+                    return o;
+                }
+            } else if (so.kind == SquadOrderKind::AttackPoint || so.kind == SquadOrderKind::BreachClear) {
+                if (!visible || bot.targetDist > 14.0f) {
+                    o.goal = versusPostNear(map, so.pos, bot.role, 2.8f);
+                    o.moveFiring = true;
+                    o.pushPast = 9.0f;
+                    return o;
+                }
+            } else if (so.kind == SquadOrderKind::NeedBackup && cmdr && cmdr->alive) {
+                o.goal = versusPostNear(map, cmdr->pos, bot.role, 2.8f);
+                o.moveFiring = true;
+                o.pushPast = 12.0f;
+                return o;
+            }
+        }
+    }
     // Squad-level callout sharing & crossfire flanking in Versus mode.
     if (visible && target) {
         bot.alertWait = std::max(0.0f, bot.alertWait - dt);
         if (bot.seeTime > 0.28f && bot.alertWait <= 0.0f) {
-            bot.alertWait = 2.6f;
+            bot.alertWait = 4.2f;
             for (Player& ally : state.players) {
                 if (!ally.alive || ally.team != p.team || ally.id == p.id || !isBotControlled(state, ally)) continue;
                 if (distXZ(ally.pos, p.pos) <= 28.0f && ally.bot.threatTimer < 2.0f) {
                     ally.bot.threatPos = target->pos;
                     ally.bot.threatTimer = 4.5f;
+                }
+            }
+            // Emit radio contact callout for human's team (rate-limited so comms stay crisp and uncluttered).
+            const Player* me = humanPlayer(state);
+            if (me && me->team == p.team && !state.firingRange) {
+                bool recentContact = false;
+                for (const auto& rc : state.radioFeed) if (rc.team == p.team && rc.age < 3.4f) recentContact = true;
+                if (!recentContact) {
+                    const char* loc = getCalloutAt(map, target->pos.x, target->pos.z);
+                    char cbuf[80];
+                    if (loc && loc[0]) std::snprintf(cbuf, sizeof(cbuf), "Contact at %s! (%.0fm)", loc, bot.targetDist);
+                    else std::snprintf(cbuf, sizeof(cbuf), "Hostile spotted — %.0fm!", bot.targetDist);
+                    state.radioFeed.push_back({p.name, cbuf, p.team, 0.0f, 4.4f});
+                    if (state.radioFeed.size() > 4) state.radioFeed.erase(state.radioFeed.begin());
                 }
             }
         }
@@ -5807,9 +8026,45 @@ static StrikeOrder versusBotOrder(GameState& state, Player& p, bool visible, con
         return o;
     }
 
-    if (V.objective == Objective::Points) {
+    if (V.objective == Objective::Points || V.objective == Objective::GunGame) {
         o.pushPast = VersusBot::kHuntPushPast;
+        if (V.objective == Objective::GunGame && p.activeWeapon() == WeaponId::Knife && target && visible) {
+            // Knife finale: charge directly into melee strike distance!
+            o.goal = target->pos;
+            o.moveFiring = true;
+            return o;
+        }
         if (!fight()) versusHunt(state, p, o, dt);
+        return o;
+    }
+
+    if (V.objective == Objective::Domination) {
+        const int mySide = vSide(p.team);
+        // Pick the best unowned/contested zone weighted by squad role so bots contest A, B, and C across the map.
+        int bestZ = bot.role % 3;
+        float bestPri = -1e9f;
+        for (int zi = 0; zi < 3; ++zi) {
+            const DomZone& z = V.domZones[zi];
+            float pri = 0.0f;
+            if (z.owner != mySide) pri += 40.0f;
+            if (z.contested || (z.owner == mySide && z.capturingTeam == 1 - mySide)) pri += 55.0f;
+            if (zi == (bot.role % 3)) pri += 18.0f;
+            pri -= distXZ(p.pos, z.pos) * 0.45f;
+            if (pri > bestPri) { bestPri = pri; bestZ = zi; }
+        }
+        const DomZone& dz = V.domZones[bestZ];
+        const float dZone = distXZ(p.pos, dz.pos);
+        if (dZone <= dz.radius * 0.80f && dz.owner != mySide) {
+            // Hold inside capture circle while fighting enemies!
+            o.goal = versusPostNear(map, dz.pos, bot.role, dz.radius * 0.55f);
+            o.hold = dZone <= dz.radius * 0.65f;
+            o.moveFiring = true;
+            return o;
+        }
+        if (visible && target && bot.targetDist < 16.0f && fight()) return o;
+        o.goal = versusPostNear(map, dz.pos, bot.role, dz.radius * 0.55f);
+        o.moveFiring = dZone < 14.0f;
+        o.pushPast = 9.0f;
         return o;
     }
 
@@ -5951,6 +8206,25 @@ static StrikeOrder versusBotOrder(GameState& state, Player& p, bool visible, con
     versusHoldPost(state, p, versusPostNear(map, centre, bot.role, site.radius + 2.0f),
                    V.spawns[0].empty() ? centre : Vec3{V.spawns[0][0].x, 0.0f, V.spawns[0][0].z}, o);
     return o;
+}
+
+void pushChatMessage(GameState& state, const std::string& sender, Team team, bool teamOnly, const std::string& text) {
+    std::string clean;
+    clean.reserve(std::min<size_t>(text.size(), 96));
+    for (unsigned char ch : text) {
+        if (ch >= 32 && ch <= 126 && clean.size() < 96) clean.push_back(static_cast<char>(ch));
+    }
+    while (!clean.empty() && clean.front() == ' ') clean.erase(clean.begin());
+    while (!clean.empty() && clean.back() == ' ') clean.pop_back();
+    if (clean.empty()) return;
+    GameState::ChatMessage msg;
+    msg.sender = sender.empty() ? "Player" : sender;
+    msg.team = team;
+    msg.teamOnly = teamOnly;
+    msg.text = std::move(clean);
+    msg.ttl = 12.0f;
+    state.chatFeed.push_back(std::move(msg));
+    while (state.chatFeed.size() > 7) state.chatFeed.erase(state.chatFeed.begin());
 }
 
 } // namespace us

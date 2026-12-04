@@ -613,7 +613,7 @@ void buildGear(const GearBody& b, const HumanGear& g, int team, std::vector<Huma
             sel[v] = hand || cuffL || cuffR;
         }
         HumanBuild::Part gloves = newPart("gloves", "glove");
-        addShell(c, sel, [](uint32_t) { return 0.005f; }, 0.004f, 6.0f, gloves);
+        addShell(c, sel, [&](uint32_t v) { return c.w(v, kHands) > 0.5f ? 0.0020f : 0.0035f; }, 0.0025f, 6.0f, gloves);
         flush(gloves);
     }
 

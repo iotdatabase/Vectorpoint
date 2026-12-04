@@ -290,6 +290,154 @@ static float synthNext(AudioVoice& v) {
         s = (v.lp1 * 0.8f + v.lp2 * 2.6f) * e * 2.2f + thump * 0.5f;
         break;
     }
+    case 14: {
+        // Dynamic weather audio synthesis: 0 rain bed, 1 sandstorm wind howl, 2 rolling thunder, 3 wet puddle splash.
+        if (v.variant == 0) {
+            // Smooth Hann-tapered seamless overlapping rain shower + crisp stochastic raindrop ticks (muffled indoors).
+            const float fade = clampf(std::min(t, v.dur - t) / 0.45f, 0.0f, 1.0f);
+            const float win = fade * fade * (3.0f - 2.0f * fade);
+            const float muf = clampf(v.aux, 0.0f, 1.0f);
+            v.lp1 += onePoleFast(lerpf(6200.0f, 520.0f, muf)) * (white - v.lp1);
+            v.lp2 += onePoleFast(lerpf(980.0f, 260.0f, muf)) * (v.lp1 - v.lp2);
+            if (rng01(v.rng) < lerpf(0.014f, 0.003f, muf)) v.grain = 0.55f + 0.65f * rng01(v.rng);
+            v.grain *= 0.90f;
+            float drop = v.tap.process(white) * v.grain * lerpf(1.35f, 0.18f, muf);
+            s = (v.lp1 * lerpf(0.58f, 0.22f, muf) + v.lp2 * 0.62f + drop) * win;
+        } else if (v.variant == 1) {
+            // Sandstorm howling wind gust + fine blowing grit hiss (muffled smoothly indoors).
+            const float fade = clampf(std::min(t, v.dur - t) / 0.55f, 0.0f, 1.0f);
+            const float win = fade * fade * (3.0f - 2.0f * fade);
+            const float muf = clampf(v.aux, 0.0f, 1.0f);
+            float gust = 0.62f + 0.38f * fastSin(kTwoPi * (progress * 1.5f + v.phase));
+            v.lp1 += onePoleFast(lerpf(360.0f + 220.0f * gust, 160.0f, muf)) * (white - v.lp1);
+            float howl = v.tap.process(white) * gust * lerpf(1.45f, 0.45f, muf);
+            float grit = v.crunch.process(white) * (0.35f + 0.65f * gust) * lerpf(0.55f, 0.06f, muf);
+            s = (v.lp1 * 1.45f + howl + grit) * win;
+        } else if (v.variant == 2) {
+            // Rolling stereo thunder: jagged initial sky crack followed by multi-peak sub-bass rolling echoes.
+            const float crack = bump(t, 0.004f, 0.11f) + 0.52f * bump(t - 0.14f, 0.008f, 0.14f);
+            const float roll = bump(t - 0.05f, 0.08f, 0.85f) + 0.68f * bump(t - 0.55f, 0.14f, 1.15f) +
+                               0.42f * bump(t - 1.35f, 0.18f, 1.45f) + 0.22f * bump(t - 2.35f, 0.22f, 1.50f);
+            const float muf = clampf(v.aux, 0.0f, 1.0f);
+            v.lp1 += onePoleFast(lerpf(1150.0f, 340.0f, muf)) * (white - v.lp1);
+            v.lp2 += onePoleFast(lerpf(95.0f, 68.0f, muf)) * (v.lp1 - v.lp2);
+            float sub = fastSin(kTwoPi * (44.0f - 12.0f * progress) * t) * roll * 0.55f;
+            s = (v.lp1 * crack * lerpf(1.65f, 0.45f, muf) + v.lp2 * roll * 4.2f + sub) * (1.0f - 0.35f * muf);
+        } else {
+            // Wet puddle footstep splash: crisp slapping water burst + tiny trailing water droplets.
+            const float e = bump(t, 0.003f, 0.042f) + 0.35f * bump(t - 0.032f, 0.006f, 0.055f);
+            if (rng01(v.rng) < 0.025f * (1.0f - progress)) v.grain = 0.65f + 0.5f * rng01(v.rng);
+            v.grain *= 0.92f;
+            s = (v.tap.process(white) * e * 1.4f + v.crunch.process(white) * (e * 0.9f + v.grain * 0.65f));
+        }
+        break;
+    }
+    case 15: {
+        // AAA Tactical Combat Foley: Kevlar hit/shatter, kill confirm punch, outdoor urban slapback echo, suppressor, radio, flare.
+        if (v.variant == 0) {
+            // Kevlar armor absorb thud: tight damped low-mid body punch + stiff woven aramid crunch.
+            const float th = fastSin(kTwoPi * lerpf(280.0f, 110.0f, progress) * t) * bump(t, 0.002f, 0.032f);
+            const float cr = v.tap.process(white) * bump(t, 0.002f, 0.024f);
+            s = th * 0.95f + cr * 1.15f;
+        } else if (v.variant == 1) {
+            // Ceramic ballistic plate shatter: unmistakable dual-stage brittle snap + crisp micro-shard cascade!
+            const float snap = bump(t, 0.0015f, 0.022f) + 0.72f * bump(t - 0.026f, 0.002f, 0.038f);
+            const float ring = fastSin(kTwoPi * 2950.0f * t) * bump(t, 0.001f, 0.028f) +
+                               0.65f * fastSin(kTwoPi * 4420.0f * t) * bump(t - 0.020f, 0.0015f, 0.040f);
+            if (rng01(v.rng) < 0.045f * (1.0f - progress)) v.grain = 0.75f + 0.45f * rng01(v.rng);
+            v.grain *= 0.91f;
+            s = v.tap.process(white) * (snap * 1.65f + v.grain * 0.95f) + v.crunch.process(white) * snap * 1.1f + ring * 0.48f;
+        } else if (v.variant == 2) {
+            // Kill-confirm tactile bass thump + crisp rising harmonic chime.
+            const float punch = fastSin(kTwoPi * lerpf(135.0f, 52.0f, progress) * t) * bump(t, 0.002f, 0.048f);
+            const float ch1 = fastSin(kTwoPi * 880.0f * t) * bump(t, 0.002f, 0.055f);
+            const float ch2 = fastSin(kTwoPi * 1320.0f * t) * bump(t - 0.032f, 0.003f, 0.075f);
+            s = punch * 0.90f + ch1 * 0.28f + ch2 * 0.34f;
+        } else if (v.variant == 3) {
+            // Outdoor urban gunfire slapback echo tail: staggered architectural canyon reflections fading smoothly.
+            const float e = 0.65f * bump(t - 0.08f, 0.012f, 0.13f) + 0.48f * bump(t - 0.21f, 0.018f, 0.18f) +
+                            0.28f * bump(t - 0.37f, 0.024f, 0.24f);
+            v.lp1 += onePoleFast(lerpf(980.0f, 240.0f, progress)) * (white - v.lp1);
+            v.lp2 += onePoleFast(220.0f) * (v.lp1 - v.lp2);
+            s = (v.lp1 * 0.95f + v.lp2 * 2.15f) * e * 1.85f;
+        } else if (v.variant == 4) {
+            // Quick-attach suppressor metallic thread ratchet + positive locking detent click.
+            const float r1 = bump(t, 0.0015f, 0.014f) + 0.85f * bump(t - 0.042f, 0.0015f, 0.014f) +
+                             0.85f * bump(t - 0.084f, 0.0015f, 0.014f);
+            const float lock = bump(t - 0.128f, 0.0015f, 0.028f);
+            const float ping = fastSin(kTwoPi * 3650.0f * t) * lock * 0.55f + fastSin(kTwoPi * 1850.0f * t) * r1 * 0.35f;
+            s = v.tap.process(white) * (r1 * 1.15f + lock * 1.45f) + ping;
+        } else if (v.variant == 5) {
+            // Military VHF tactical radio push-to-talk squelch burst + brief roger tone.
+            const float sq = bump(t, 0.002f, 0.032f) + 0.72f * bump(t - 0.078f, 0.002f, 0.024f);
+            const float beep = fastSin(kTwoPi * 1950.0f * t) * bump(t - 0.036f, 0.003f, 0.038f);
+            s = v.tap.process(white) * sq * 1.1f + beep * 0.42f;
+        } else if (v.variant == 6) {
+            // Road flare striker scratch + bright magnesium hiss ignition!
+            const float strike = bump(t, 0.003f, 0.036f);
+            const float hiss = bump(t - 0.032f, 0.016f, 0.28f);
+            if (rng01(v.rng) < 0.06f * hiss) v.grain = 0.6f + 0.5f * rng01(v.rng);
+            v.grain *= 0.88f;
+            s = v.tap.process(white) * (strike * 1.55f + hiss * 0.95f) + v.crunch.process(white) * (hiss * 0.72f + v.grain * 0.85f);
+        } else {
+            // Physical shell-casing surface bounce clink: modal dual-harmonic brass ping (concrete/metal/tile) or hollow
+            // plastic hull / muted wood & dirt tap.
+            const float hit1 = bump(t, 0.0008f, v.ringDecay);
+            const float hit2 = 0.42f * bump(t - v.delay, 0.0009f, v.ringDecay * 0.75f);
+            const float env = hit1 + hit2;
+            const float m1 = fastSin(kTwoPi * v.freq0 * t);
+            const float m2 = fastSin(kTwoPi * v.freq1 * t);
+            const float clink = (m1 * 0.62f + m2 * 0.38f) * env * v.ringGain;
+            const float imp = v.tap.process(white) * (bump(t, 0.0007f, 0.009f) + 0.38f * bump(t - v.delay, 0.0007f, 0.007f)) * v.aux;
+            s = clink + imp;
+        }
+        break;
+    }
+    case 16: {
+        // Realistic 3-phase glass shatter: plate crack + crystal modes (0), mid-air shard cascade (1), floor tinkle scatter (2).
+        if (v.variant == 0) {
+            // Explosive high-energy plate fracture snap + dense inharmonic crystal plate modes (1.9..9.4 kHz).
+            const float snap = bump(t, 0.00018f, 0.0085f) + 0.58f * bump(t - 0.009f, 0.0003f, 0.016f);
+            static constexpr float kModes[7] = {1.00f, 1.48f, 1.99f, 2.61f, 3.32f, 4.05f, 4.92f};
+            static constexpr float kDec[7] = {0.068f, 0.056f, 0.048f, 0.042f, 0.036f, 0.030f, 0.025f};
+            float modes = 0.0f;
+            for (int m = 0; m < 7; ++m) {
+                const float fm = v.freq0 * kModes[m];
+                modes += modal(fm, kDec[m], t) * (0.28f - 0.022f * m);
+            }
+            const float grit = v.tap.process(white) * snap * 2.25f + v.crunch.process(white) * bump(t, 0.001f, 0.045f) * 1.35f;
+            s = grit + modes * 1.15f;
+        } else if (v.variant == 1) {
+            // Mid-air cascading shard collisions: 7 staggered sharp crystal chimes & crackling collisions.
+            static constexpr float kOff[7] = {0.000f, 0.022f, 0.051f, 0.088f, 0.132f, 0.186f, 0.252f};
+            static constexpr float kMul[7] = {1.00f, 1.34f, 0.86f, 1.62f, 1.18f, 1.88f, 1.45f};
+            for (int k = 0; k < 7; ++k) {
+                const float tk = t - kOff[k];
+                if (tk <= 0.0f) break;
+                const float amp = (1.0f - 0.08f * k);
+                const float f1 = v.freq0 * kMul[k];
+                const float f2 = f1 * 1.63f;
+                const float ping = (modal(f1, 0.026f, tk) * 0.65f + modal(f2, 0.018f, tk) * 0.35f);
+                const float tick = v.crunch.process(white * bump(tk, 0.00015f, 0.0032f)) * 1.45f;
+                s += (ping * 0.72f + tick) * amp;
+            }
+        } else {
+            // Floor-landing glass shard tinkles & skitter: delicate high-frequency crystal drops settling on concrete/tile.
+            static constexpr float kDrop[6] = {0.000f, 0.042f, 0.095f, 0.168f, 0.262f, 0.380f};
+            static constexpr float kPitch[6] = {1.00f, 1.29f, 0.91f, 1.54f, 1.17f, 1.72f};
+            for (int k = 0; k < 6; ++k) {
+                const float tk = t - kDrop[k];
+                if (tk <= 0.0f) break;
+                const float amp = std::pow(0.80f, static_cast<float>(k));
+                const float f1 = v.freq0 * kPitch[k];
+                const float f2 = f1 * 1.47f;
+                const float ting = modal(f1, 0.020f, tk) * 0.68f + modal(f2, 0.013f, tk) * 0.32f;
+                const float click = v.tap.process(white * bump(tk, 0.00012f, 0.0022f)) * 0.95f;
+                s += (ting * 0.62f + click) * amp;
+            }
+        }
+        break;
+    }
     default: break;
     }
     v.t += kDt;
@@ -311,6 +459,7 @@ AudioVoice servoVoice(int variant, float dur, float f0, float f1, float crackle,
     return v;
 }
 
+
 // Metal clanking down: `hits` strikes `gap` apart ringing at `ring` Hz, over a low thump.
 AudioVoice clankVoice(int hits, float gap, float ring, float decay, float thump, float spread, uint32_t seed, float g) {
     AudioVoice v;
@@ -328,6 +477,149 @@ AudioVoice clankVoice(int hits, float gap, float ring, float decay, float thump,
     v.gainL = v.gainR = g;
     return v;
 }
+
+
+AudioVoice weatherVoice(int variant, float dur, float muffle, uint32_t seed, float g) {
+    AudioVoice v;
+    v.kind = 14;
+    v.variant = variant;
+    v.dur = dur;
+    v.aux = clampf(muffle, 0.0f, 1.0f);
+    v.rng = seed | 1u;
+    v.phase = rng01(v.rng);
+    if (variant == 0) {
+        v.tap = Biquad::bandpass(2800.0f + 900.0f * rng01(v.rng), 1.4f);
+    } else if (variant == 1) {
+        v.tap = Biquad::bandpass(420.0f + 220.0f * rng01(v.rng), 3.4f);
+        v.crunch = Biquad::bandpass(3600.0f + 1200.0f * rng01(v.rng), 1.1f);
+    } else if (variant == 3) {
+        v.tap = Biquad::bandpass(1350.0f + 450.0f * rng01(v.rng), 1.2f);
+        v.crunch = Biquad::bandpass(4200.0f + 1400.0f * rng01(v.rng), 1.0f);
+    }
+    v.gainL = v.gainR = g;
+    return v;
+}
+
+
+AudioVoice tacticalVoice(int variant, uint32_t seed, float g) {
+    AudioVoice v;
+    v.kind = 15;
+    v.variant = variant;
+    v.rng = seed | 1u;
+    switch (variant) {
+    case 0: // Kevlar armor absorb thud
+        v.dur = 0.095f;
+        v.tap = Biquad::bandpass(1050.0f, 1.3f);
+        break;
+    case 1: // Ceramic armor plate shatter
+        v.dur = 0.22f;
+        v.tap = Biquad::bandpass(3600.0f, 1.1f);
+        v.crunch = Biquad::bandpass(5400.0f, 1.6f);
+        break;
+    case 2: // Kill-confirm bass punch + chime
+        v.dur = 0.165f;
+        break;
+    case 3: // Outdoor urban gunfire slapback echo tail
+        v.dur = 0.68f;
+        break;
+    case 4: // Suppressor metallic ratchet & detent
+        v.dur = 0.19f;
+        v.tap = Biquad::bandpass(2900.0f, 2.2f);
+        break;
+    case 5: // Military VHF radio squelch chirp
+        v.dur = 0.13f;
+        v.tap = Biquad::bandpass(2100.0f, 2.8f);
+        break;
+    default: // Road flare striker & magnesium hiss
+        v.dur = 0.38f;
+        v.tap = Biquad::bandpass(2400.0f, 1.0f);
+        v.crunch = Biquad::bandpass(5200.0f, 0.9f);
+        break;
+    }
+    v.gainL = v.gainR = g;
+    return v;
+}
+
+AudioVoice shellClinkVoice(int surface, bool shotgun, uint32_t seed, float g) {
+    AudioVoice v;
+    v.kind = 15;
+    v.variant = 7;
+    v.rng = seed | 1u;
+    const float j = 0.92f + 0.16f * rng01(v.rng);
+    v.delay = 0.042f + 0.028f * rng01(v.rng);
+    if (shotgun) {
+        // Hollow polymer 12-gauge hull + subtle brass base tick.
+        v.freq0 = (surface == SurfDirt ? 780.0f : 1680.0f) * j;
+        v.freq1 = (surface == SurfDirt ? 1420.0f : 3120.0f) * j;
+        v.ringDecay = surface == SurfDirt ? 0.012f : 0.022f;
+        v.ringGain = surface == SurfDirt ? 0.28f : 0.58f;
+        v.aux = surface == SurfDirt ? 0.45f : 0.95f;
+        v.tap = Biquad::bandpass(surface == SurfDirt ? 900.0f : 2400.0f, 1.4f);
+    } else if (surface == SurfMetal) {
+        v.freq0 = 5950.0f * j;
+        v.freq1 = 9180.0f * j;
+        v.ringDecay = 0.046f;
+        v.ringGain = 1.05f;
+        v.aux = 0.85f;
+        v.tap = Biquad::bandpass(4800.0f, 1.5f);
+    } else if (surface == SurfTile) {
+        v.freq0 = 6400.0f * j;
+        v.freq1 = 9850.0f * j;
+        v.ringDecay = 0.036f;
+        v.ringGain = 0.95f;
+        v.aux = 0.78f;
+        v.tap = Biquad::bandpass(5200.0f, 1.6f);
+    } else if (surface == SurfWood) {
+        v.freq0 = 3100.0f * j;
+        v.freq1 = 5250.0f * j;
+        v.ringDecay = 0.019f;
+        v.ringGain = 0.52f;
+        v.aux = 0.88f;
+        v.tap = Biquad::bandpass(2100.0f, 1.3f);
+    } else if (surface == SurfDirt) {
+        v.freq0 = 1350.0f * j;
+        v.freq1 = 2400.0f * j;
+        v.ringDecay = 0.011f;
+        v.ringGain = 0.22f;
+        v.aux = 0.65f;
+        v.tap = Biquad::bandpass(1150.0f, 1.1f);
+    } else { // SurfConcrete / Asphalt / Sandstone
+        v.freq0 = 5250.0f * j;
+        v.freq1 = 8150.0f * j;
+        v.ringDecay = 0.032f;
+        v.ringGain = 0.88f;
+        v.aux = 0.82f;
+        v.tap = Biquad::bandpass(4200.0f, 1.5f);
+    }
+    v.dur = v.delay + v.ringDecay * 4.5f + 0.02f;
+    v.gainL = v.gainR = g;
+    return v;
+}
+
+AudioVoice glassShatterVoice(int phase, uint32_t seed, float g) {
+    AudioVoice v;
+    v.kind = 16;
+    v.variant = std::clamp(phase, 0, 2);
+    v.rng = seed | 1u;
+    const float j = 0.90f + 0.22f * rng01(v.rng);
+    if (v.variant == 0) {
+        v.dur = 0.28f;
+        v.freq0 = 1880.0f * j;
+        v.tap = Biquad::bandpass(4600.0f * j, 0.95f);
+        v.crunch = Biquad::bandpass(7200.0f * j, 1.35f);
+    } else if (v.variant == 1) {
+        v.dur = 0.44f;
+        v.freq0 = 3350.0f * j;
+        v.crunch = Biquad::bandpass(6400.0f * j, 1.45f);
+    } else {
+        v.dur = 0.56f;
+        v.freq0 = 4650.0f * j;
+        v.tap = Biquad::bandpass(7600.0f * j, 1.75f);
+    }
+    v.gainL = v.gainR = g;
+    return v;
+}
+
 
 // ---------------------------------------------------------------------------------------------------------
 // WAV files and the sound bank
@@ -682,7 +974,9 @@ AudioMixer::Targets AudioMixer::targetsFor(Voice& v, const ListenerState& l) con
     float g = ref / std::max(ref, dist);
     float fade = 1.0f - smooth01(v.d.maxDist * 0.8f, v.d.maxDist, dist);
     float rear = clampf(-front, 0.0f, 1.0f);
-    float gDir = g * fade * lerpf(1.0f, 0.3f, o) * lerpf(1.0f, 0.86f, rear);
+    // CS2 multi-band wall transmission: material lowGain keeps muffled bass thump through concrete/wood.
+    const float occGain = (o > 0.001f && v.d.occCutoffHz > 1.0f) ? clampf(v.d.occLowGain, 0.16f, 1.0f) : lerpf(1.0f, 0.3f, o);
+    float gDir = g * fade * occGain * lerpf(1.0f, 0.86f, rear);
     // Level difference: never fully hard-panned, the far ear still hears it.
     t.gL = gDir * std::sqrt(0.5f * (1.0f - 0.78f * lat));
     t.gR = gDir * std::sqrt(0.5f * (1.0f + 0.78f * lat));
@@ -697,9 +991,9 @@ AudioMixer::Targets AudioMixer::targetsFor(Voice& v, const ListenerState& l) con
     t.hfR = lat < 0.0f ? lerpf(1.0f, 0.32f, sh) : 1.0f;
     // Behind you sounds duller than in front (the outer ear shades it).
     t.rearHf = lerpf(1.0f, 0.42f, rear);
-    // Air absorption with distance, and walls in between.
+    // Air absorption with distance, and material-aware wall lowpass cutoff in between.
     float fcAir = 20000.0f * std::exp(-dist / 55.0f);
-    float fcOcc = o > 0.001f ? lerpf(16000.0f, 520.0f, std::pow(o, 0.6f)) : 20000.0f;
+    float fcOcc = (o > 0.001f) ? (v.d.occCutoffHz > 1.0f ? v.d.occCutoffHz : lerpf(16000.0f, 520.0f, std::pow(o, 0.6f))) : 20000.0f;
     float fc = std::min(fcAir, fcOcc);
     t.muffle = fc < 17500.0f;
     t.muffleA = onePoleA(fc);
@@ -806,6 +1100,7 @@ void AudioMixer::renderBlock(float* out, int frames) {
             Voice v;
             v.d = d;
             v.delayLeft = d.startDelay;
+            if (d.duckTrigger > 0.01f) duckEnv_ = std::max(duckEnv_, clampf(d.duckTrigger, 0.0f, 1.0f));
             voices_.push_back(v);
         }
         pending_.clear();
@@ -872,6 +1167,11 @@ void AudioMixer::renderBlock(float* out, int frames) {
         reverb_.setParams(envSmooth_.reverbTime, envSmooth_.damping);
     }
 
+    // CS2 dynamic mixer ducking: explosions & close loud gunfire smoothly duck ambient/weather beds (380 ms release).
+    const float duckDecay = std::exp(-static_cast<float>(frames) / (kFs * 0.38f));
+    const float duckBedGain = lerpf(1.0f, 0.28f, std::max(duckEnv_, deaf_ * 0.85f));
+    duckEnv_ *= duckDecay;
+
     const float kRel = 1.0f - std::exp(-1.0f / (kFs * 0.12f));
     constexpr int kSub = 64;
     float fxL[kSub], fxR[kSub], uiL[kSub], uiR[kSub], send[kSub];
@@ -886,6 +1186,11 @@ void AudioMixer::renderBlock(float* out, int frames) {
         for (Voice& v : voices_) {
             if (v.done) continue;
             Targets tg = targetsFor(v, listener_);
+            if (v.d.duckable) {
+                tg.gL *= duckBedGain;
+                tg.gR *= duckBedGain;
+                tg.send *= duckBedGain;
+            }
             if (!v.primed) {
                 v.gL = tg.gL;
                 v.gR = tg.gR;

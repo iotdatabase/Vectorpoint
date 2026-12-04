@@ -23,6 +23,7 @@ struct BakeFace {
     int x = 0, y = 0, w = 1, h = 1; // inner texel rectangle in the atlas (each face has a 1-texel border)
     bool slopedTop = false;     // ramp surface (trapezoid sides are clipped instead)
     bool inModel = false;       // of a box / ramp (or the ground) the level's model draws: lit, but not drawn
+    int boxIndex = -1;          // index into GameMap::boxes (-1 for ground/ramps/cylinders)
 };
 
 struct BakeSettings {

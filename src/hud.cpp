@@ -46,6 +46,74 @@ std::string fmtTime(float seconds) {
     return buf;
 }
 
+struct AiIntentTag {
+    const char* shortLbl;
+    D2D1_COLOR_F col;
+};
+
+AiIntentTag classifyBotIntent(const GameState& s, const Player& p, std::string* detailOut = nullptr) {
+    if (!p.alive) {
+        if (detailOut) *detailOut = p.outOfLives ? "ELIMINATED (NO LIVES)" : "RESPAWNING...";
+        return {"DOWN", rgba(0.55f, 0.58f, 0.62f, 0.80f)};
+    }
+    const BotBrain& b = p.bot;
+    const size_t remPts = b.path.size() > b.pathIdx ? (b.path.size() - b.pathIdx) : 0;
+    char dBuf[160] = {};
+    if (b.stuckTimer > 1.2f) {
+        std::snprintf(dBuf, sizeof(dBuf), "STUCK %.1fs  \xC2\xB7  Path %zu pts  \xC2\xB7  Goal (%.0f, %.0f)",
+                      b.stuckTimer, remPts, b.goal.x, b.goal.z);
+        if (detailOut) *detailOut = dBuf;
+        return {"STUCK!", rgba(1.0f, 0.24f, 0.20f, 1.0f)};
+    }
+    if (s.bomb.state == BombState::Carried && s.bomb.carrierId == p.id && s.bomb.plantProgress > 0.0f) {
+        if (detailOut) *detailOut = "PLANTING C4 AT BOMB SITE";
+        return {"PLANTING", kAmber};
+    }
+    if (s.bomb.state == BombState::Planted && s.bomb.defuserId == p.id && s.bomb.defuseProgress > 0.0f) {
+        if (detailOut) *detailOut = "DEFUSING C4";
+        return {"DEFUSING", kCyan};
+    }
+    if (p.reloadLeft > 0.05f) {
+        std::snprintf(dBuf, sizeof(dBuf), "RELOADING (%.1fs)  \xC2\xB7  %s", p.reloadLeft, b.coverTimer > 0.0f ? "In Cover" : "Exposed");
+        if (detailOut) *detailOut = dBuf;
+        return {"RELOAD", kAmber};
+    }
+    if (b.coverTimer > 0.0f) {
+        std::snprintf(dBuf, sizeof(dBuf), "TAKING COVER (%.1fs)  \xC2\xB7  Path %zu pts", b.coverTimer, remPts);
+        if (detailOut) *detailOut = dBuf;
+        return {"COVER", rgba(0.36f, 0.90f, 1.0f, 0.96f)};
+    }
+    if (b.targetId >= 0 && b.seeTime > 0.04f) {
+        const Player* tgt = findPlayer(s, b.targetId);
+        std::snprintf(dBuf, sizeof(dBuf), "ENGAGING %s (%.0fm)  \xC2\xB7  %s",
+                      tgt ? tgt->name.c_str() : "Enemy", b.targetDist < 999.0f ? b.targetDist : 0.0f,
+                      p.scopeLevel > 0 ? "ADS" : "Hip/Burst");
+        if (detailOut) *detailOut = dBuf;
+        return {"ENGAGING", rgba(1.0f, 0.42f, 0.18f, 1.0f)};
+    }
+    if (b.flankTarget >= 0) {
+        std::snprintf(dBuf, sizeof(dBuf), "FLANKING TARGET  \xC2\xB7  Path %zu pts", remPts);
+        if (detailOut) *detailOut = dBuf;
+        return {"FLANKING", rgba(0.86f, 0.56f, 1.0f, 0.96f)};
+    }
+    if (b.evadeTimer > 0.0f) {
+        if (detailOut) *detailOut = "EVADING OBSTACLE / UNSTICK";
+        return {"EVADING", rgba(1.0f, 0.82f, 0.24f, 0.95f)};
+    }
+    if (b.threatTimer > 0.5f) {
+        std::snprintf(dBuf, sizeof(dBuf), "HUNTING LAST CONTACT  \xC2\xB7  Path %zu pts", remPts);
+        if (detailOut) *detailOut = dBuf;
+        return {"HUNTING", rgba(0.98f, 0.68f, 0.22f, 0.95f)};
+    }
+    if (remPts > 0) {
+        std::snprintf(dBuf, sizeof(dBuf), "NAVIGATING  \xC2\xB7  Path %zu pts  \xC2\xB7  Goal (%.0f, %.0f)", remPts, b.goal.x, b.goal.z);
+        if (detailOut) *detailOut = dBuf;
+        return {"MOVING", rgba(0.82f, 0.88f, 0.94f, 0.90f)};
+    }
+    if (detailOut) *detailOut = "HOLDING ANGLE / PATROL";
+    return {"HOLDING", rgba(0.62f, 0.70f, 0.78f, 0.85f)};
+}
+
 std::string money(int v) {
     char buf[24];
     std::snprintf(buf, sizeof(buf), "$%d", v);
@@ -141,6 +209,8 @@ bool Renderer::button(float x, float y, float w, float h, const char* label, UiA
 void Renderer::drawHud(const FrameParams& fp, const Player* viewer, const Player* local) {
     const float W = float(width_), H = float(height_);
     activeBinds_ = fp.settings ? &fp.settings->binds : nullptr;
+    gamepadActive_ = fp.gamepadActive;
+    gamepadConnected_ = fp.gamepadConnected;
     if (fp.mode == ScreenMode::MainMenu || !fp.state) {
         drawMainMenu(fp);
         return;
@@ -158,104 +228,83 @@ void Renderer::drawHud(const FrameParams& fp, const Player* viewer, const Player
         }
         if (smokeAlpha > 0.0f) fillRect(0, 0, W, H, rgba(0.70f, 0.70f, 0.68f, smokeAlpha));
 
-        // Subtle red overhead "ENEMY" indicator (respects Settings -> Game & Audio -> Enemy labels: Off / Aim Only / Always).
-        // Aim Only (default): requires aiming within a ~7 deg crosshair cone (~4 deg scoped), inside 35 m (60 m scoped),
-        // with a 0.25 s acquisition delay and smooth fade so enemies still must be spotted with your own eyes.
-        const int labelMode = fp.settings ? std::clamp(fp.settings->enemyLabelMode, 0, 2) : 1;
-        if (labelMode > 0 && s.phase != Phase::MatchOver && !fp.buyOpen) {
+        // Compact overhead "TEAMMATE" (cyan) and "ENEMY" (red, strict unobstructed LOS & clear of smoke) labels.
+        const bool showTeammates = fp.settings ? fp.settings->teammateLabels : true;
+        const bool showEnemies = fp.settings ? fp.settings->enemyLabels : true;
+        if ((showTeammates || showEnemies) && s.phase != Phase::MatchOver && !fp.buyOpen) {
             const GameMap& map = getGameMap();
             static const std::vector<PlayerHitbox> kNoPlayers;
             const Team myTeam = viewer->team;
-            const bool aimOnly = (labelMode == 1);
-            const bool scoped = scopeBlend_ > 0.4f;
-            const float maxVisDist = aimOnly ? (scoped ? 60.0f : 35.0f) : (scoped ? 110.0f : 72.0f);
-            const float coneCos = std::cos((scoped ? 4.0f : 7.0f) * kPi / 180.0f);
-            const Vec3 camFwd = normalize(Vec3{camWorld_.m[2][0], camWorld_.m[2][1], camWorld_.m[2][2]});
-            const float ldt = clampf(fp.dt, 0.0f, 0.05f);
 
-            for (const Player& ep : s.players) {
-                const int eid = std::clamp(ep.id, 0, kMaxAnim - 1);
-                if (!ep.alive || ep.team == myTeam || ep.id == viewer->id) {
-                    enemyLabelHold_[eid] = 0.0f;
-                    enemyLabelVis_[eid] = 0.0f;
-                    continue;
-                }
-                const Vec3 ePos = ep.prevPos + (ep.pos - ep.prevPos) * fp.interp;
-                const float hullH = ep.dog ? StrikeConfig::kDogHeight
-                                           : lerpf(lerpf(MatchConfig::kStandHeight, MatchConfig::kCrouchHeight, ep.duck),
-                                                   MatchConfig::kProneHeight, ep.prone);
-                const Vec3 chest = ePos + Vec3{0.0f, hullH * 0.65f, 0.0f};
-                const Vec3 head = ePos + Vec3{0.0f, hullH * 0.92f, 0.0f};
+            for (const Player& tp : s.players) {
+                if (!tp.alive || tp.id == viewer->id) continue;
+                const bool isTeammate = (tp.team == myTeam);
+                if (isTeammate && !showTeammates) continue;
+                if (!isTeammate && !showEnemies) continue;
+
+                const Vec3 tPos = tp.prevPos + (tp.pos - tp.prevPos) * fp.interp;
+                const float hullH = tp.dog ? StrikeConfig::kDogHeight
+                                           : lerpf(lerpf(MatchConfig::kStandHeight, MatchConfig::kCrouchHeight, tp.duck),
+                                                   MatchConfig::kProneHeight, tp.prone);
+                const Vec3 chest = tPos + Vec3{0.0f, hullH * 0.65f, 0.0f};
+                const Vec3 head = tPos + Vec3{0.0f, hullH * 0.92f, 0.0f};
                 const float dist = length(head - camPos_);
+                const float maxVisDist = isTeammate ? 85.0f : 72.0f;
+                if (dist < 0.4f || dist > maxVisDist) continue;
 
-                bool acquired = false;
-                if (dist >= 0.4f && dist <= maxVisDist) {
-                    bool inCone = !aimOnly;
-                    if (aimOnly) {
-                        const float dHead = dot(camFwd, normalize(head - camPos_));
-                        const float dChest = dot(camFwd, normalize(chest - camPos_));
-                        inCone = (dHead >= coneCos || dChest >= coneCos);
-                    }
-                    if (inCone) {
-                        auto segClear = [&](const Vec3& target) -> bool {
-                            const Vec3 d = target - camPos_;
-                            const float len = length(d);
-                            if (len < 0.05f) return true;
-                            const Vec3 dir = d * (1.0f / len);
-                            const RayHit rh = raycastWorld(map, camPos_, dir, len, kNoPlayers, -1, nullptr, true);
-                            if (rh.hit && rh.t < len - 0.18f) return false;
-                            for (const SmokeCloud& sm : s.smokes) {
-                                if (sm.ttl <= 0.3f) continue;
-                                const float grow = clampf((sm.maxTtl - sm.ttl) / 1.3f, 0.0f, 1.0f) * clampf(sm.ttl / 2.0f, 0.0f, 1.0f);
-                                const float sr = sm.radius * 0.85f * grow;
-                                if (sr <= 0.1f) continue;
-                                const float proj = clampf(dot(sm.center - camPos_, dir), 0.0f, len);
-                                const Vec3 closest = camPos_ + dir * proj;
-                                if (length(closest - sm.center) < sr) return false;
-                            }
-                            return true;
-                        };
-                        acquired = segClear(head) || segClear(chest);
-                    }
-                }
-
-                if (acquired) {
-                    enemyLabelHold_[eid] = std::min(1.0f, enemyLabelHold_[eid] + ldt);
-                    const bool ready = !aimOnly || enemyLabelHold_[eid] >= 0.25f;
-                    const float targetVis = ready ? 1.0f : 0.0f;
-                    enemyLabelVis_[eid] += (targetVis - enemyLabelVis_[eid]) * (1.0f - std::exp(-ldt * 10.0f));
+                auto segClear = [&](const Vec3& target) -> bool {
+                    const Vec3 d = target - camPos_;
+                    const float len = length(d);
+                    if (len < 0.05f) return true;
+                    const Vec3 dir = d * (1.0f / len);
+                    const RayHit rh = raycastWorld(map, camPos_, dir, len, kNoPlayers, -1, nullptr, true, true);
+                    return !(rh.hit && rh.t < len - 0.18f);
+                };
+                bool visible = false;
+                if (isTeammate) {
+                    visible = segClear(head) || segClear(chest);
+                    if (!visible && dist > 45.0f) continue;
                 } else {
-                    enemyLabelHold_[eid] = std::max(0.0f, enemyLabelHold_[eid] - ldt * 2.5f);
-                    enemyLabelVis_[eid] *= std::exp(-ldt * 6.0f);
+                    // Enemies: strictly visible line-of-sight only (never through walls or smoke clouds).
+                    auto enemyClear = [&](const Vec3& target) -> bool {
+                        return segClear(target) && !sightBlockedBySmoke(camPos_, target, s.smokes);
+                    };
+                    visible = enemyClear(head) || enemyClear(chest);
+                    if (!visible) continue;
                 }
-
-                if (enemyLabelVis_[eid] <= 0.02f) continue;
 
                 float sx, sy;
-                const Vec3 labelWorld = ePos + Vec3{0.0f, hullH + 0.22f, 0.0f};
+                const Vec3 labelWorld = tPos + Vec3{0.0f, hullH + (isTeammate ? 0.16f : 0.12f), 0.0f};
                 if (!worldToScreen(labelWorld, sx, sy) || sx < sc(20) || sy < sc(20) || sx > W - sc(20) || sy > H - sc(20)) continue;
 
-                const float distFade = clampf((maxVisDist - dist) / 12.0f, 0.20f, 1.0f);
-                const float fade = enemyLabelVis_[eid] * distFade * (1.0f - smokeAlpha);
+                const float distFade = clampf((maxVisDist - dist) / 18.0f, 0.28f, 1.0f);
+                const float coverFade = visible ? 1.0f : 0.46f;
+                const float smokeFade = isTeammate ? (1.0f - smokeAlpha * 0.75f) : clampf(1.0f - smokeAlpha * 1.45f, 0.0f, 1.0f);
+                const float fade = distFade * coverFade * smokeFade;
                 if (fade <= 0.03f) continue;
 
-                // Subtle box-free red text + small downward chevron; reveal compact health bar only once damaged or spotted.
-                const char* tag = "ENEMY";
-                const float tw = textWidth(tag, tfSmall_);
-                const float pw = tw + sc(8), ph = sc(16);
+                const char* tag = isTeammate ? "TEAMMATE" : (s.firingRange ? tp.name.c_str() : "ENEMY");
+                const D2D1_COLOR_F colText = isTeammate ? rgba(0.36f, 0.90f, 1.0f, 0.96f * fade)
+                                                        : rgba(1.0f, 0.34f, 0.30f, 0.98f * fade);
+                const D2D1_COLOR_F colBar = isTeammate ? rgba(0.28f, 0.86f, 1.0f, 0.92f * fade)
+                                                       : rgba(1.0f, 0.26f, 0.22f, 0.94f * fade);
+                const float tw = textWidth(tag, tfTiny_);
+                const float pw = tw + sc(8), ph = sc(13);
                 const float bx = sx - pw * 0.5f;
-                const float by = sy - ph - sc(6);
-                textS(tag, bx, by, pw, ph, tfSmall_, rgba(1.0f, 0.28f, 0.24f, 0.86f * fade), DWRITE_TEXT_ALIGNMENT_CENTER);
-                float cvY = by + ph + sc(1);
-                if (ep.health < 99.5f || ep.spottedTimer > 0.0f) {
-                    const float hpFrac = clampf(ep.health / 100.0f, 0.0f, 1.0f);
-                    const float hbW = sc(34), hbX = sx - hbW * 0.5f, hbY = by + ph + sc(1);
-                    fillRect(hbX, hbY, hbW, sc(2.2f), rgba(0.0f, 0.0f, 0.0f, 0.50f * fade));
-                    if (hpFrac > 0.0f) fillRect(hbX, hbY, hbW * hpFrac, sc(2.2f), rgba(1.0f, 0.24f, 0.20f, 0.88f * fade));
-                    cvY = hbY + sc(4);
+                const float by = sy - ph - sc(4);
+                fillRound(bx, by, pw, ph, sc(3), rgba(0.02f, 0.03f, 0.05f, 0.52f * fade));
+                textS(tag, bx, by, pw, ph, tfTiny_, colText, DWRITE_TEXT_ALIGNMENT_CENTER);
+                float cvY = by + ph + sc(1.5f);
+                if (tp.health < 99.5f) {
+                    const float hpFrac = clampf(tp.health / 100.0f, 0.0f, 1.0f);
+                    const float hbW = isTeammate ? sc(28) : sc(26), hbX = sx - hbW * 0.5f, hbY = by + ph + sc(1.5f);
+                    fillRect(hbX, hbY, hbW, sc(2.0f), rgba(0.0f, 0.0f, 0.0f, 0.55f * fade));
+                    if (hpFrac > 0.0f) fillRect(hbX, hbY, hbW * hpFrac, sc(2.0f), colBar);
+                    cvY = hbY + sc(3.5f);
                 }
-                line(sx - sc(3.5f), cvY, sx, cvY + sc(3.5f), rgba(1.0f, 0.26f, 0.22f, 0.85f * fade), sc(1.5f));
-                line(sx + sc(3.5f), cvY, sx, cvY + sc(3.5f), rgba(1.0f, 0.26f, 0.22f, 0.85f * fade), sc(1.5f));
+                const float cvSz = isTeammate ? sc(2.8f) : sc(2.6f);
+                line(sx - cvSz, cvY, sx, cvY + cvSz, colText, sc(1.3f));
+                line(sx + cvSz, cvY, sx, cvY + cvSz, colText, sc(1.3f));
             }
         }
 
@@ -290,17 +339,82 @@ void Renderer::drawHud(const FrameParams& fp, const Player* viewer, const Player
         }
         // Aiming through a red dot, the dot itself is the crosshair.
         bool redDotAim = hasRedDot(getWeaponSpec(viewer->activeWeapon())) && scopeBlend_ > 0.35f;
-        if (scopeIn < 0.18f && !redDotAim && !fp.buyOpen) drawCrosshair(*viewer);
+        if (scopeIn < 0.18f && !redDotAim && !fp.buyOpen)
+            drawCrosshair(*viewer, fp.settings && fp.settings->followRecoilCrosshair);
         if (!fp.buyOpen) {
             drawHitMarker(*viewer);
             drawDamageIndicators(*viewer);
         }
     }
-    if (!fp.buyOpen && s.phase != Phase::MatchOver) drawKillToast();
+    if (!fp.buyOpen && s.phase != Phase::MatchOver) {
+        drawKillToast();
+        drawMedalRibbon();
+    }
 
+    // Cinematic True POV Replay Killcam / Final Killcam overlay with live slow-mo timeline & killer dossier!
+    if (s.killcam.active && s.phase != Phase::MatchOver) {
+        const KillcamReplay& kc = s.killcam;
+        const float barH = H * 0.068f;
+        fillRect(0.0f, 0.0f, W, barH, rgba(0.01f, 0.012f, 0.018f, 0.90f));
+        fillRect(0.0f, H - barH, W, barH, rgba(0.01f, 0.012f, 0.018f, 0.90f));
+        const D2D1_COLOR_F accent = kc.isFinalKill ? rgba(1.0f, 0.80f, 0.26f, 1.0f) : rgba(0.98f, 0.24f, 0.20f, 1.0f);
+        // Top-left pulsing LIVE KILLCAM / FINAL KILLCAM badge + active slow-mo rate pill.
+        const float bx = sc(28), by = (barH - sc(28)) * 0.5f;
+        const float pulse = 0.55f + 0.45f * std::sin(frameTime_ * 9.0f);
+        fillCircle(bx + sc(8), by + sc(14), sc(5.0f), rgba(accent.r, accent.g, accent.b, pulse));
+        const std::string hdr = kc.isFinalKill ? "FINAL KILLCAM  \xC2\xB7  KILLER POV" : "KILLCAM REPLAY  \xC2\xB7  KILLER POV";
+        textS(hdr, bx + sc(22), by, sc(380), sc(28), tfMed_, accent);
+        if (kc.speedScale < 0.65f) {
+            const float sw = sc(124), sh = sc(22);
+            const float sx = W - sw - sc(28), sy = (barH - sh) * 0.5f;
+            fillRound(sx, sy, sw, sh, sc(6), rgba(accent.r, accent.g, accent.b, 0.20f));
+            strokeRound(sx + 0.5f, sy + 0.5f, sw - 1, sh - 1, sc(6), accent, sc(1.2f));
+            text("0.3\xC3\x97 SLOW-MO", sx, sy, sw, sh, tfSmall_, accent, DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+        // Bottom bar: Killer + Weapon + Distance + Headshot + scrub timeline with lethal-hit notch!
+        const WeaponSpec& kws = getWeaponSpec(kc.weapon);
+        const char* wName = (kc.weapon != WeaponId::None && kws.name) ? kws.name : "Weapon";
+        char info[160];
+        std::snprintf(info, sizeof(info), "%s   \xC2\xB7   %s   \xC2\xB7   %.0f m%s",
+                      kc.killerName.empty() ? "KILLER" : kc.killerName.c_str(), wName, kc.distanceM,
+                      kc.headshot ? "   \xC2\xB7   HEADSHOT" : "");
+        const float botY = H - barH;
+        textS(info, sc(28), botY + sc(8), W - sc(220), sc(24), tfMed_, kWhite);
+        if (!kc.isFinalKill) {
+            text("LMB / Click to Skip", W - sc(210), botY + sc(10), sc(182), sc(22), tfSmall_, kDim, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        }
+        const float tx = sc(28), tw = W - sc(56), ty = H - sc(16), th = sc(5);
+        fillRound(tx, ty, tw, th, sc(2.5f), rgba(1.0f, 1.0f, 1.0f, 0.16f));
+        const float prog = clampf(kc.cursor / std::max(0.1f, kc.duration), 0.0f, 1.0f);
+        fillRound(tx, ty, tw * prog, th, sc(2.5f), accent);
+        const float hitFrac = clampf(kc.hitTime / std::max(0.1f, kc.duration), 0.0f, 1.0f);
+        fillRect(tx + tw * hitFrac - sc(1.5f), ty - sc(4), sc(3), th + sc(8), kWhite);
+    } else if (s.slowMoTimer > 0.0f && s.phase != Phase::MatchOver) {
+        const float inF = clampf((s.slowMoMax - s.slowMoTimer) / 0.22f, 0.0f, 1.0f);
+        const float outF = clampf(s.slowMoTimer / 0.55f, 0.0f, 1.0f);
+        const float smA = std::min(inF, outF);
+        const float barH = H * 0.052f * smA;
+        fillRect(0.0f, 0.0f, W, barH, rgba(0.01f, 0.012f, 0.018f, 0.88f * smA));
+        fillRect(0.0f, H - barH, W, barH, rgba(0.01f, 0.012f, 0.018f, 0.88f * smA));
+        if (!s.slowMoHeadline.empty()) {
+            const float bw = std::max(sc(340), textWidth(s.slowMoHeadline, tfLarge_) + sc(64));
+            const float bh = sc(40);
+            const float bx = W * 0.5f - bw * 0.5f;
+            const float by = H * 0.132f;
+            fillRound(bx, by, bw, bh, sc(8), rgba(0.03f, 0.035f, 0.05f, 0.78f * smA));
+            strokeRound(bx + 0.5f, by + 0.5f, bw - 1, bh - 1, sc(8), rgba(0.98f, 0.74f, 0.22f, 0.85f * smA), sc(1.6f));
+            textS(s.slowMoHeadline, bx, by, bw, bh, tfLarge_, rgba(1.0f, 0.82f, 0.34f, smA), DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+    }
+
+    const bool inKillcam = s.killcam.active && s.phase != Phase::MatchOver;
     bool over = s.phase == Phase::MatchOver;
-    if (!over) {
-        if (s.mode == GameMode::Versus) {
+    if (!over && !inKillcam) {
+        const Player* compassOwner = hudPlayer ? hudPlayer : local;
+        if (compassOwner) drawCompass(s, *compassOwner, camYawRender_);
+        if (s.firingRange) {
+            drawFiringRangeHud(s);
+        } else if (s.mode == GameMode::Versus) {
             drawVersusBar(s);
             drawVersusMarkers(s, local);
         } else {
@@ -334,13 +448,130 @@ void Renderer::drawHud(const FrameParams& fp, const Player* viewer, const Player
             }
         }
     }
-    drawKillFeed(s, local ? local->id : -1);
-    const Player* radarOwner = hudPlayer ? hudPlayer : local;
-    if (radarOwner) drawRadar(s, *radarOwner, local ? local->id : -1);
-    if (hudPlayer) {
-        drawVitals(*hudPlayer);
-        drawAmmo(*hudPlayer);
-        if (!over) drawPrompts(s, *hudPlayer);
+    if (!inKillcam) {
+        drawKillFeed(s, local ? local->id : -1);
+        const Player* radarOwner = hudPlayer ? hudPlayer : local;
+        if (radarOwner || fp.watchAi) {
+            const Vec3* fcPos = (fp.watchAi && fp.spectateCam == SpectateCamMode::FreeCam) ? &fp.freeCamPos : nullptr;
+            drawRadar(s, radarOwner, local ? local->id : -1, fp.watchAi, fcPos, fp.freeCamYaw);
+        }
+        if (hudPlayer && !fp.watchAi) {
+            drawVitals(*hudPlayer);
+            drawAmmo(*hudPlayer);
+            if (!over && !s.firingRange) drawScorestreaks(s, *hudPlayer);
+            if (!over) drawPrompts(s, *hudPlayer);
+        }
+        // 3D world icons over active Supply Drop Crates, Precision Artillery danger zones & Squad Orders ([F1..F5]).
+        if (local && !over) {
+            const SquadOrder& so = s.squadOrders[sideIndex(local->team)];
+            if (so.kind != SquadOrderKind::None && so.ttl > 0.0f) {
+                float sx, sy;
+                if (worldToScreen(so.pos + Vec3{0.0f, 1.55f, 0.0f}, sx, sy) &&
+                    sx >= sc(20) && sy >= sc(20) && sx <= W - sc(20) && sy <= H - sc(20)) {
+                    const char* oName = so.kind == SquadOrderKind::FollowMe    ? "FOLLOW ME"
+                                      : so.kind == SquadOrderKind::HoldHere    ? "HOLD SECTOR"
+                                      : so.kind == SquadOrderKind::AttackPoint ? "ASSAULT TARGET"
+                                      : so.kind == SquadOrderKind::BreachClear ? "BREACH & CLEAR"
+                                                                               : "BACKUP RALLY";
+                    const D2D1_COLOR_F oc = so.kind == SquadOrderKind::AttackPoint || so.kind == SquadOrderKind::BreachClear
+                                                ? rgba(1.0f, 0.56f, 0.16f)
+                                                : rgba(0.28f, 0.88f, 1.0f);
+                    char ob[72];
+                    std::snprintf(ob, sizeof(ob), "SQUAD: %s  \xC2\xB7  %.0fm", oName, length(so.pos - local->pos));
+                    const float pw = textWidth(ob, tfSmall_) + sc(22), ph = sc(22);
+                    fillRound(sx - pw * 0.5f, sy - ph * 0.5f, pw, ph, sc(5), rgba(0.02f, 0.05f, 0.09f, 0.86f));
+                    strokeRound(sx - pw * 0.5f, sy - ph * 0.5f, pw, ph, sc(5), rgba(oc.r, oc.g, oc.b, 0.92f), sc(1.3f));
+                    textS(ob, sx - pw * 0.5f, sy - ph * 0.5f, pw, ph, tfSmall_, oc, DWRITE_TEXT_ALIGNMENT_CENTER);
+                }
+            }
+            for (const auto& cr : s.supplyCrates) {
+                if (cr.opened || cr.team != local->team) continue;
+                float sx, sy;
+                if (!worldToScreen(cr.pos + Vec3{0.0f, 1.15f, 0.0f}, sx, sy)) continue;
+                if (sx < sc(20) || sy < sc(20) || sx > W - sc(20) || sy > H - sc(20)) continue;
+                char cb[64];
+                std::snprintf(cb, sizeof(cb), "%s  \xC2\xB7  %.0fm", cr.landed ? "SUPPLY CRATE" : "AIRDROP INBOUND",
+                              length(cr.pos - local->pos));
+                const float pw = textWidth(cb, tfSmall_) + sc(22), ph = sc(22);
+                fillRound(sx - pw * 0.5f, sy - ph * 0.5f, pw, ph, sc(5), rgba(0.04f, 0.14f, 0.07f, 0.84f));
+                strokeRound(sx - pw * 0.5f, sy - ph * 0.5f, pw, ph, sc(5), rgba(0.32f, 0.96f, 0.48f, 0.90f));
+                textS(cb, sx - pw * 0.5f, sy - ph * 0.5f, pw, ph, tfSmall_, rgba(0.55f, 1.0f, 0.68f), DWRITE_TEXT_ALIGNMENT_CENTER);
+            }
+            for (const auto& as : s.artilleryStrikes) {
+                float sx, sy;
+                if (!worldToScreen(as.target + Vec3{0.0f, 1.8f, 0.0f}, sx, sy)) continue;
+                if (sx < sc(20) || sy < sc(20) || sx > W - sc(20) || sy > H - sc(20)) continue;
+                const float pulse = 0.65f + 0.35f * std::sin(frameTime_ * 12.0f);
+                char ab[64];
+                std::snprintf(ab, sizeof(ab), "ARTILLERY INBOUND  \xC2\xB7  %.0fm", length(as.target - local->pos));
+                const float pw = textWidth(ab, tfSmall_) + sc(24), ph = sc(24);
+                fillRound(sx - pw * 0.5f, sy - ph * 0.5f, pw, ph, sc(5), rgba(0.24f, 0.03f, 0.03f, 0.86f * pulse));
+                strokeRound(sx - pw * 0.5f, sy - ph * 0.5f, pw, ph, sc(5), rgba(1.0f, 0.26f, 0.18f, 0.95f));
+                textS(ab, sx - pw * 0.5f, sy - ph * 0.5f, pw, ph, tfSmall_, rgba(1.0f, 0.82f, 0.72f), DWRITE_TEXT_ALIGNMENT_CENTER);
+            }
+        }
+    }
+
+    // Squad Radio Callout Feed & compact [F1-F5] Squad Order status tucked cleanly above bottom-left vitals!
+    if (local && !over && !inKillcam && !s.firingRange) {
+        const float fx = sc(16);
+        float fy = H - sc(118);
+        const SquadOrder& so = s.squadOrders[sideIndex(local->team)];
+        const char* actOrd = so.kind == SquadOrderKind::FollowMe    ? "FOLLOW ME"
+                           : so.kind == SquadOrderKind::HoldHere    ? "HOLD SECTOR"
+                           : so.kind == SquadOrderKind::AttackPoint ? "ATTACK MARK"
+                           : so.kind == SquadOrderKind::BreachClear ? "BREACH & CLEAR"
+                           : so.kind == SquadOrderKind::NeedBackup  ? "NEED BACKUP"
+                                                                    : nullptr;
+        const std::string barTxt = actOrd
+            ? (std::string("SQUAD ORDER: ") + actOrd + (gamepadActive_ ? "  \xC2\xB7  [D-LEFT] CYCLE" : "  \xC2\xB7  [F1-F5] COMMS"))
+            : (gamepadActive_ ? "[D-LEFT] SQUAD ORDERS  \xC2\xB7  [D-UP/R/DN] STREAKS  \xC2\xB7  [LT/RT] AIM/FIRE"
+                              : "[F1] FOLLOW  [F2] HOLD  [F3] ATTACK  [F4] BREACH  [F5] BACKUP");
+        const float bw = textWidth(barTxt, tfTiny_) + sc(18), bh = sc(20);
+        glass(fx, fy, bw, bh, sc(5), actOrd ? 0.80f : 0.46f);
+        if (actOrd) strokeRound(fx + 0.5f, fy + 0.5f, bw - 1, bh - 1, sc(5), rgba(0.28f, 0.88f, 1.0f, 0.72f));
+        text(barTxt, fx + sc(9), fy, bw - sc(18), bh, tfTiny_, actOrd ? kCyan : rgba(0.70f, 0.74f, 0.80f, 0.75f));
+
+        float ry = fy - sc(6);
+        if (fp.chatOpen) {
+            const float cw = sc(390), ch = sc(34);
+            ry -= ch + sc(4);
+            fillRound(fx, ry, cw, ch, sc(6), rgba(0.02f, 0.03f, 0.05f, 0.92f));
+            const D2D1_COLOR_F chCol = fp.chatTeamOnly ? kCyan : kAmber;
+            strokeRound(fx + 0.5f, ry + 0.5f, cw - 1, ch - 1, sc(6), rgba(chCol.r, chCol.g, chCol.b, 0.85f));
+            const char* chTag = fp.chatTeamOnly ? "TEAM" : "ALL";
+            fillRound(fx + sc(6), ry + sc(6), sc(50), ch - sc(12), sc(4), rgba(chCol.r * 0.25f, chCol.g * 0.25f, chCol.b * 0.25f, 0.95f));
+            text(chTag, fx + sc(6), ry + sc(6), sc(50), ch - sc(12), tfTiny_, chCol, DWRITE_TEXT_ALIGNMENT_CENTER);
+            const std::string cur = fp.chatInput + (std::fmod(frameTime_, 1.0f) < 0.55f ? "_" : "");
+            text(fp.chatInput.empty() ? "Type message... (Tab: channel, Enter: send)" : cur,
+                 fx + sc(64), ry, cw - sc(74), ch, tfSmall_, fp.chatInput.empty() ? kDim : kWhite);
+        }
+        for (int i = static_cast<int>(s.radioFeed.size()) - 1; i >= 0; --i) {
+            const RadioCallout& rc = s.radioFeed[i];
+            if (rc.team != local->team || rc.ttl <= 0.0f) continue;
+            const float a = clampf(rc.ttl / 0.8f, 0.0f, 1.0f);
+            const std::string lineStr = rc.speaker + ": " + rc.text;
+            const float rw = textWidth(lineStr, tfSmall_) + sc(22), rh = sc(22);
+            ry -= rh + sc(3);
+            fillRound(fx, ry, rw, rh, sc(5), rgba(0.02f, 0.03f, 0.05f, 0.74f * a));
+            fillRect(fx, ry + sc(4), sc(3), rh - sc(8), rgba(0.30f, 0.86f, 1.0f, 0.90f * a));
+            textS(lineStr, fx + sc(10), ry, rw - sc(16), rh, tfSmall_, rgba(0.92f, 0.96f, 1.0f, a));
+        }
+        // In-Game Text Chat Feed ([ALL] / [TEAM]) stacked cleanly above the radio callout feed.
+        for (int i = static_cast<int>(s.chatFeed.size()) - 1; i >= 0; --i) {
+            const GameState::ChatMessage& cm = s.chatFeed[i];
+            if (cm.ttl <= 0.0f && !fp.chatOpen) continue;
+            if (cm.teamOnly && cm.team != local->team) continue;
+            const float a = fp.chatOpen ? 1.0f : clampf(cm.ttl / 1.0f, 0.0f, 1.0f);
+            const std::string tag = cm.teamOnly ? "[TEAM] " : "[ALL] ";
+            const std::string lineStr = tag + cm.sender + ": " + cm.text;
+            const float rw = std::min(sc(460), textWidth(lineStr, tfSmall_) + sc(24)), rh = sc(22);
+            ry -= rh + sc(3);
+            fillRound(fx, ry, rw, rh, sc(5), rgba(0.02f, 0.025f, 0.04f, 0.78f * a));
+            const D2D1_COLOR_F tc = cm.teamOnly ? kCyan : teamColor(cm.team);
+            fillRect(fx, ry + sc(4), sc(3), rh - sc(8), rgba(tc.r, tc.g, tc.b, 0.92f * a));
+            textS(lineStr, fx + sc(10), ry, rw - sc(16), rh, tfSmall_, rgba(0.96f, 0.97f, 1.0f, a));
+        }
     }
 
     if (s.bannerTtl > 0.0f && !s.banner.empty() && s.phase != Phase::MatchOver) {
@@ -357,55 +588,195 @@ void Renderer::drawHud(const FrameParams& fp, const Player* viewer, const Player
         textS(s.banner, W * 0.5f - bw * 0.5f, by, bw, sc(64), tfLarge_, rgba(1, 1, 1, a), DWRITE_TEXT_ALIGNMENT_CENTER);
     }
 
-    if (local && !local->alive && s.phase != Phase::MatchOver) {
-        float pw = sc(520), ph = sc(78);
-        float px = W * 0.5f - pw * 0.5f, py = H - ph - sc(120);
-        if (local->deathReport.valid) drawDeathReport(s, *local, py);
-        glass(px, py, pw, ph, sc(14), 0.80f);
+    if ((fp.watchAi || (local && !local->alive)) && s.phase != Phase::MatchOver) {
+        const Player* spec = findPlayer(s, fp.viewerId);
+        const bool spectatingOther = fp.watchAi ||
+                                     (spec && spec->alive && (!local || spec->id != local->id)) ||
+                                     (fp.spectateCam == SpectateCamMode::FreeCam);
+        // Spectator Tactical X-Ray silhouettes: corner brackets + name + HP mini-bar (+ live AI intent in Watch AI!)
+        if (spectatingOther && fp.spectateXray && !inKillcam) {
+            const bool showAll = fp.watchAi || (fp.spectateCam == SpectateCamMode::FreeCam);
+            for (const Player& p : s.players) {
+                if (!p.alive) continue;
+                if (!showAll && local && p.team != local->team) continue;
+                if (fp.spectateCam == SpectateCamMode::FirstPerson && spec && p.id == spec->id) continue;
+                float hx, hy, fx0, fy0;
+                const float hY = lerpf(lerpf(1.82f, 1.32f, p.duck), 0.60f, p.prone);
+                if (!worldToScreen(p.pos + Vec3{0.0f, hY, 0.0f}, hx, hy)) continue;
+                if (!worldToScreen(p.pos + Vec3{0.0f, 0.04f, 0.0f}, fx0, fy0)) continue;
+                if (hx < sc(10) || hx > W - sc(10) || hy < sc(10) || hy > H - sc(10)) continue;
+                const float bh = clampf(fy0 - hy, sc(26), sc(240));
+                const float bw = bh * 0.48f;
+                const float bx = hx - bw * 0.5f, by = hy;
+                const bool isStuck = fp.watchAi && p.bot.stuckTimer > 1.2f;
+                const D2D1_COLOR_F xc = isStuck ? kRed : teamColor(p.team);
+                const D2D1_COLOR_F xBright = rgba(xc.r, xc.g, xc.b, 0.90f);
+                const float cl = std::max(sc(6), bw * 0.24f);
+                // Crisp corner brackets
+                fillRect(bx, by, cl, sc(2), xBright);
+                fillRect(bx, by, sc(2), cl, xBright);
+                fillRect(bx + bw - cl, by, cl, sc(2), xBright);
+                fillRect(bx + bw - sc(2), by, sc(2), cl, xBright);
+                fillRect(bx, by + bh - sc(2), cl, sc(2), xBright);
+                fillRect(bx, by + bh - cl, sc(2), cl, xBright);
+                fillRect(bx + bw - cl, by + bh - sc(2), cl, sc(2), xBright);
+                fillRect(bx + bw - sc(2), by + bh - cl, sc(2), cl, xBright);
+                // Name + HP bar (+ live AI state tag in Watch AI mode)
+                const AiIntentTag intent = fp.watchAi ? classifyBotIntent(s, p) : AiIntentTag{"", kWhite};
+                const std::string tagLine = fp.watchAi ? (p.name + "  \xC2\xB7  " + intent.shortLbl) : p.name;
+                const float tw = std::max(sc(78), textWidth(tagLine, tfTiny_) + sc(12));
+                fillRound(hx - tw * 0.5f, by - sc(21), tw, sc(17), sc(3),
+                          isStuck ? rgba(0.28f, 0.02f, 0.02f, 0.86f) : rgba(0.02f, 0.03f, 0.05f, 0.74f));
+                text(tagLine, hx - tw * 0.5f, by - sc(22), tw, sc(15), tfTiny_, isStuck ? rgba(1.0f, 0.65f, 0.60f) : xBright,
+                     DWRITE_TEXT_ALIGNMENT_CENTER);
+                const float hpFrac = clampf(p.health / 100.0f, 0.0f, 1.0f);
+                fillRect(hx - tw * 0.42f, by - sc(6), tw * 0.84f, sc(2.5f), rgba(0, 0, 0, 0.65f));
+                fillRect(hx - tw * 0.42f, by - sc(6), tw * 0.84f * hpFrac, sc(2.5f), hpFrac > 0.35f ? rgba(0.28f, 0.94f, 0.52f) : kRed);
+            }
+        }
+
+        if (fp.watchAi && fp.watchTelemetry && !inKillcam) {
+            drawWatchAiTelemetry(s, fp, spec);
+        }
+
+        const bool showElim = local && local->deathReport.valid && local->deathReport.reportT > 0.0f;
+        const float pw = fp.watchAi ? sc(720) : (spectatingOther ? sc(560) : sc(460));
+        const float ph = fp.watchAi ? sc(116) : (spectatingOther ? sc(104) : sc(70));
+        const float px = W * 0.5f - pw * 0.5f, py = H - ph - sc(16);
+        if (showElim) drawDeathReport(s, *local, py);
+        glass(px, py, pw, ph, sc(12), 0.86f);
         const bool versus = s.mode == GameMode::Versus, respawning = s.mode == GameMode::Strike || versus;
-        if (respawning && local->respawnTimer >= 0.0f) { // how long until back in
+        if (local && respawning && local->respawnTimer >= 0.0f) { // how long until back in
             const float delay = versus ? VersusConfig::kRespawnDelay : StrikeConfig::kRespawnDelay;
             const float f = clampf(1.0f - local->respawnTimer / delay, 0.0f, 1.0f);
-            const float bw = pw - sc(80);
-            fillRound(px + sc(40), py + ph - sc(10), bw, sc(4), sc(2), rgba(1, 1, 1, 0.12f));
-            if (f > 0.0f) fillRound(px + sc(40), py + ph - sc(10), std::max(sc(4), bw * f), sc(4), sc(2), kAmber);
+            const float bw = pw - sc(72);
+            fillRound(px + sc(36), py + ph - sc(8), bw, sc(4), sc(2), rgba(1, 1, 1, 0.12f));
+            if (f > 0.0f) fillRound(px + sc(36), py + ph - sc(8), std::max(sc(4), bw * f), sc(4), sc(2), kAmber);
         }
-        const Player* spec = findPlayer(s, fp.viewerId);
-        if (spec && spec->alive && spec->id != local->id) {
-            char buf[96];
-            std::snprintf(buf, sizeof(buf), "SPECTATING  %s", spec->name.c_str());
-            text(buf, px, py + sc(4), pw, sc(36), tfMed_, teamColor(spec->team), DWRITE_TEXT_ALIGNMENT_CENTER);
-            std::string sub = "Mouse1: next player";
-            if (respawning && local->respawnTimer >= 0.0f)
-                sub = "Respawning in " + std::to_string(static_cast<int>(std::ceil(local->respawnTimer))) + "   \xC2\xB7   " + sub;
-            text(sub, px, py + sc(38), pw, sc(26), tfSmall_, kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
-        } else if (respawning) {
+        if (spectatingOther) {
+            const D2D1_COLOR_F tc = (fp.spectateCam == SpectateCamMode::FreeCam || !spec) ? kCyan : teamColor(spec->team);
+            fillRound(px + sc(1), py + sc(10), sc(4), ph - sc(20), sc(2), tc);
+            const char* camLbl = fp.spectateCam == SpectateCamMode::ThirdPerson ? "3RD PERSON"
+                               : fp.spectateCam == SpectateCamMode::FreeCam     ? "FREE-CAM"
+                                                                                : "1ST PERSON";
+            // Top-right status pills: Camera Mode, X-Ray, plus Watch AI Auto-Cam & Sim Speed/Pause!
+            float pillRight = px + pw - sc(14);
+            auto drawPill = [&](const char* lbl, float w, D2D1_COLOR_F fg, D2D1_COLOR_F bg, D2D1_COLOR_F border) {
+                pillRight -= w;
+                fillRound(pillRight, py + sc(10), w, sc(20), sc(4), bg);
+                strokeRound(pillRight, py + sc(10), w, sc(20), sc(4), border);
+                text(lbl, pillRight, py + sc(10), w, sc(20), tfTiny_, fg, DWRITE_TEXT_ALIGNMENT_CENTER);
+                pillRight -= sc(7);
+            };
+            drawPill(camLbl, sc(92), kCyan, rgba(0.26f, 0.86f, 1.0f, 0.18f), rgba(0.26f, 0.86f, 1.0f, 0.65f));
+            drawPill(fp.spectateXray ? "X-RAY ON" : "X-RAY OFF", sc(78),
+                     fp.spectateXray ? rgba(0.32f, 0.96f, 0.62f) : kDim,
+                     fp.spectateXray ? rgba(0.26f, 0.92f, 0.56f, 0.18f) : rgba(1, 1, 1, 0.06f),
+                     fp.spectateXray ? rgba(0.26f, 0.92f, 0.56f, 0.55f) : rgba(1, 1, 1, 0.12f));
+            if (fp.watchAi) {
+                drawPill(fp.watchAutoCam ? "AUTO-CAM" : "MANUAL", sc(76),
+                         fp.watchAutoCam ? kAmber : kDim,
+                         fp.watchAutoCam ? rgba(0.98f, 0.64f, 0.16f, 0.20f) : rgba(1, 1, 1, 0.06f),
+                         fp.watchAutoCam ? rgba(0.98f, 0.64f, 0.16f, 0.60f) : rgba(1, 1, 1, 0.12f));
+                char spdLbl[24];
+                if (fp.watchPaused) std::snprintf(spdLbl, sizeof(spdLbl), "PAUSED");
+                else std::snprintf(spdLbl, sizeof(spdLbl), "%.2gx", fp.watchSpeed);
+                const bool fastOrSlow = fp.watchPaused || std::fabs(fp.watchSpeed - 1.0f) > 0.05f;
+                drawPill(spdLbl, sc(58),
+                         fp.watchPaused ? kRed : (fastOrSlow ? kAmber : kWhite),
+                         fp.watchPaused ? rgba(0.92f, 0.22f, 0.18f, 0.24f) : rgba(1, 1, 1, 0.08f),
+                         fp.watchPaused ? rgba(0.92f, 0.25f, 0.20f, 0.72f) : rgba(1, 1, 1, 0.18f));
+            }
+
+            if (fp.spectateCam == SpectateCamMode::FreeCam || !spec || !spec->alive) {
+                text(fp.watchAi ? "AI MONITOR  \xC2\xB7  FREE-CAM" : "BROADCAST FREE-CAM", px + sc(18), py + sc(8), pillRight - (px + sc(18)), sc(28), tfMed_, kCyan);
+                text("WASD: Fly  \xC2\xB7  Shift: Fast  \xC2\xB7  E/Q: Up/Down  \xC2\xB7  Mouse: Look  \xC2\xB7  SPACE: Switch Cam",
+                     px + sc(18), py + sc(48), pw - sc(36), sc(24), tfSmall_, kDim);
+            } else {
+                char hdr[112];
+                std::snprintf(hdr, sizeof(hdr), "%s  %s  (%s)",
+                              fp.watchAi ? "WATCHING AI" : "SPECTATING", spec->name.c_str(), teamName(spec->team));
+                text(hdr, px + sc(18), py + sc(7), std::max(sc(160), pillRight - (px + sc(18))), sc(28), tfMed_, tc);
+                // Live HP + Armor bars & Weapon + K/D telemetry row
+                const float midY = py + sc(40);
+                const float hpFrac = clampf(spec->health / 100.0f, 0.0f, 1.0f);
+                const float arFrac = clampf(spec->armor / 100.0f, 0.0f, 1.0f);
+                char vitBuf[64];
+                std::snprintf(vitBuf, sizeof(vitBuf), "HP %d   ARM %d", static_cast<int>(std::ceil(spec->health)), static_cast<int>(std::ceil(spec->armor)));
+                text(vitBuf, px + sc(18), midY - sc(2), sc(145), sc(18), tfSmall_, kWhite);
+                fillRound(px + sc(18), midY + sc(18), sc(118), sc(5), sc(2), rgba(1, 1, 1, 0.14f));
+                fillRound(px + sc(18), midY + sc(18), sc(118) * hpFrac, sc(5), sc(2), hpFrac > 0.35f ? rgba(0.28f, 0.94f, 0.56f) : kRed);
+                fillRound(px + sc(142), midY + sc(18), sc(58), sc(5), sc(2), rgba(1, 1, 1, 0.14f));
+                if (arFrac > 0.0f) fillRound(px + sc(142), midY + sc(18), sc(58) * arFrac, sc(5), sc(2), kCyan);
+
+                const WeaponSpec& wsp = getWeaponSpec(spec->activeWeapon());
+                char wBuf[96];
+                if (wsp.magSize > 0) {
+                    const int mag = spec->activeSlot == WeaponSlot::Secondary ? spec->secondaryMag : spec->primaryMag;
+                    const int res = spec->activeSlot == WeaponSlot::Secondary ? spec->secondaryReserve : spec->primaryReserve;
+                    std::snprintf(wBuf, sizeof(wBuf), "%s  (%d/%d)   \xC2\xB7   %dK / %dD", wsp.name, mag, res, spec->kills, spec->deaths);
+                } else {
+                    std::snprintf(wBuf, sizeof(wBuf), "%s   \xC2\xB7   %dK / %dD", wsp.name, spec->kills, spec->deaths);
+                }
+                text(wBuf, px + sc(212), midY + sc(1), pw - sc(228), sc(22), tfSmall_, rgba(0.92f, 0.95f, 1.0f), DWRITE_TEXT_ALIGNMENT_TRAILING);
+
+                if (fp.watchAi) {
+                    std::string aiDetail;
+                    const AiIntentTag tag = classifyBotIntent(s, *spec, &aiDetail);
+                    text("AI BRAIN:  " + aiDetail, px + sc(18), py + sc(67), pw - sc(36), sc(18), tfSmall_, tag.col);
+                }
+            }
+            const std::string lbKey = activeBinds_ ? keyName(activeBinds_->key(BindAction::Scoreboard)) : "TAB";
+            std::string sub;
+            if (fp.watchAi) {
+                sub = "LMB/RMB or 1-0: Bot  \xC2\xB7  SPACE: Cam  \xC2\xB7  R: Auto-Cam  \xC2\xB7  X: X-Ray  \xC2\xB7  V: Panel  \xC2\xB7  -/=: Speed  \xC2\xB7  P: Pause  \xC2\xB7  " + lbKey + ": Board";
+            } else {
+                sub = "LMB/RMB: Player  \xC2\xB7  SPACE: Camera  \xC2\xB7  X: X-Ray  \xC2\xB7  " + lbKey + ": Board";
+                if (local && respawning && local->respawnTimer >= 0.0f)
+                    sub = "Respawn " + std::to_string(static_cast<int>(std::ceil(local->respawnTimer))) + "s  \xC2\xB7  " + sub;
+            }
+            text(sub, px + sc(12), py + ph - sc(25), pw - sc(24), sc(18), tfTiny_, kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
+        } else if (local && respawning) {
             const bool back = local->respawnTimer >= 0.0f;
             char buf[64];
             std::snprintf(buf, sizeof(buf), "RESPAWNING IN %d", static_cast<int>(std::ceil(std::max(0.0f, local->respawnTimer))));
-            text(back ? buf : "OUT OF RESPAWNS", px, py + sc(4), pw, sc(36), tfMed_, back ? kAmber : kRed, DWRITE_TEXT_ALIGNMENT_CENTER);
+            text(back ? buf : "OUT OF RESPAWNS", px, py + sc(4), pw, sc(32), tfMed_, back ? kAmber : kRed, DWRITE_TEXT_ALIGNMENT_CENTER);
             char sub[64];
             if (versus) std::snprintf(sub, sizeof(sub), back ? "%d respawn%s left after this one" : "Your team fights on without you",
                                       local->respawnsLeft, local->respawnsLeft == 1 ? "" : "s");
             else std::snprintf(sub, sizeof(sub), "%s", back ? "The squad's respawns are shared" : "The squad fights on without you");
-            text(sub, px, py + sc(38), pw, sc(26), tfSmall_, kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
+            text(sub, px, py + sc(35), pw, sc(22), tfSmall_, kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
         } else {
-            text("YOU ARE DEAD", px, py + sc(4), pw, sc(36), tfMed_, kRed, DWRITE_TEXT_ALIGNMENT_CENTER);
-            text("Waiting for the next round", px, py + sc(38), pw, sc(26), tfSmall_, kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
+            text("YOU ARE DEAD", px, py + sc(4), pw, sc(32), tfMed_, kRed, DWRITE_TEXT_ALIGNMENT_CENTER);
+            text("Waiting for the next round", px, py + sc(35), pw, sc(22), tfSmall_, kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
         }
     }
 
-    if (viewer && viewer->blindTimer > 0.0f) {
+    if (viewer && viewer->blindTimer > 0.0f && !flashSrv_) {
         float a = clampf(viewer->blindTimer / 1.4f, 0.0f, 1.0f);
         fillRect(0, 0, W, H, rgba(1, 1, 1, a * 0.985f));
     }
+    // Supersonic bullet near-miss directional peripheral flash (subtle tactical whiz feedback on left/right edge).
+    if (nearMissT_ > 0.0f && viewer && viewer->alive && !inKillcam) {
+        const float na = clampf(nearMissT_ / 0.36f, 0.0f, 1.0f);
+        const float sw = sc(84);
+        if (nearMissSide_ < 0.0f) {
+            fillGradient(0.0f, H * 0.18f, sw, H * 0.64f, rgba(0.75f, 0.92f, 1.0f, 0.24f * na), rgba(0.75f, 0.92f, 1.0f, 0.0f), false);
+        } else {
+            fillGradient(W - sw, H * 0.18f, sw, H * 0.64f, rgba(0.75f, 0.92f, 1.0f, 0.0f), rgba(0.75f, 0.92f, 1.0f, 0.24f * na), false);
+        }
+    }
 
+    const bool lbToggle = fp.settings ? fp.settings->leaderboardToggle : true;
+    if (fp.radialOpen && local && local->alive && !inKillcam && !over && !fp.buyOpen && fp.mode == ScreenMode::Playing) {
+        drawRadialWheel(s, *local, fp.radialSector, fp.radialX, fp.radialY);
+    }
     if (fp.buyOpen && local && local->alive) drawBuyMenu(s, *local, fp.mouse);
     if (s.phase == Phase::MatchOver) {
-        drawScoreboard(s, local ? local->id : -1);
-        drawMatchOver(s, fp.mouse);
+        drawScoreboard(s, local ? local->id : -1, lbToggle);
+        drawMatchOver(s, fp.mouse, fp.watchAi);
     } else if (fp.scoreboardOpen) {
-        drawScoreboard(s, local ? local->id : -1);
+        drawScoreboard(s, local ? local->id : -1, lbToggle);
     }
 
     if (fp.mode == ScreenMode::Paused)
@@ -417,16 +788,98 @@ void Renderer::drawHud(const FrameParams& fp, const Player* viewer, const Player
         std::snprintf(buf, sizeof(buf), "%.0f FPS", fp.fps);
         text(buf, W - sc(110), sc(2), sc(104), sc(20), tfSmall_, rgba(0.85f, 0.85f, 0.85f, 0.7f), DWRITE_TEXT_ALIGNMENT_TRAILING);
     }
+    if (fp.perf.enabled) drawPerfOverlay(fp);
 }
 
-void Renderer::drawCrosshair(const Player& p) {
+void Renderer::drawPerfOverlay(const FrameParams& fp) {
+    const float W = float(width_);
+    const float pw = sc(304), ph = sc(168);
+    const float px = W - pw - sc(16), py = sc(34);
+    glass(px, py, pw, ph, sc(10), 0.86f);
+    strokeRound(px + 0.5f, py + 0.5f, pw - 1, ph - 1, sc(10), rgba(0.28f, 0.88f, 1.0f, 0.36f));
+    fillRound(px + sc(1), py + sc(10), sc(3.5f), sc(20), sc(2), kCyan);
+
+    // Compute live avg ms and 1% low FPS from rolling frame-time history.
+    float avgMs = fp.fps > 1.0f ? (1000.0f / fp.fps) : 16.6f;
+    float p99Ms = avgMs;
+    if (frameMsCount_ > 0) {
+        float tmp[kPerfHist];
+        float sum = 0.0f;
+        for (int i = 0; i < frameMsCount_; ++i) {
+            tmp[i] = frameMsHist_[i];
+            sum += tmp[i];
+        }
+        avgMs = sum / static_cast<float>(frameMsCount_);
+        std::sort(tmp, tmp + frameMsCount_);
+        const int idx99 = std::min(frameMsCount_ - 1, static_cast<int>(std::floor(frameMsCount_ * 0.99f)));
+        p99Ms = tmp[idx99];
+    }
+    const float low1Fps = p99Ms > 0.1f ? (1000.0f / p99Ms) : fp.fps;
+
+    text("PERF TELEMETRY  [F10]", px + sc(14), py + sc(8), sc(170), sc(20), tfTiny_, kCyan);
+    char hdr[48];
+    std::snprintf(hdr, sizeof(hdr), "%.0f FPS  (1%% %.0f)", fp.fps, low1Fps);
+    text(hdr, px + sc(14), py + sc(8), pw - sc(26), sc(20), tfTiny_, kWhite, DWRITE_TEXT_ALIGNMENT_TRAILING);
+
+    // Real-time 96-sample frame-time bar sparkline (0..33.3 ms scale with 120Hz & 60Hz guide lines).
+    const float gx = px + sc(14), gy = py + sc(34), gw = pw - sc(28), gh = sc(68);
+    fillRound(gx, gy, gw, gh, sc(5), rgba(0.015f, 0.022f, 0.032f, 0.85f));
+    const float y120 = gy + gh * (1.0f - 8.33f / 33.33f);
+    const float y60 = gy + gh * (1.0f - 16.67f / 33.33f);
+    fillRect(gx + sc(2), y120, gw - sc(4), 1.0f, rgba(0.28f, 0.94f, 0.56f, 0.28f));
+    fillRect(gx + sc(2), y60, gw - sc(4), 1.0f, rgba(0.98f, 0.68f, 0.16f, 0.32f));
+    text("60", gx + sc(4), y60 - sc(13), sc(24), sc(14), tfTiny_, rgba(0.98f, 0.68f, 0.16f, 0.65f));
+    text("120", gx + sc(4), y120 - sc(13), sc(28), sc(14), tfTiny_, rgba(0.28f, 0.94f, 0.56f, 0.65f));
+
+    const float barW = (gw - sc(6)) / static_cast<float>(kPerfHist);
+    for (int i = 0; i < frameMsCount_; ++i) {
+        const int idx = (frameMsHead_ - frameMsCount_ + i + kPerfHist * 2) % kPerfHist;
+        const float ms = clampf(frameMsHist_[idx], 0.5f, 33.33f);
+        const float bh = std::max(sc(2), (ms / 33.33f) * (gh - sc(4)));
+        const D2D1_COLOR_F bc = ms <= 8.5f  ? rgba(0.26f, 0.94f, 0.56f, 0.90f)
+                              : ms <= 16.8f ? rgba(0.28f, 0.84f, 1.0f, 0.90f)
+                              : ms <= 25.0f ? rgba(0.98f, 0.68f, 0.16f, 0.92f)
+                                            : rgba(1.0f, 0.30f, 0.24f, 0.95f);
+        fillRect(gx + sc(3) + i * barW, gy + gh - sc(2) - bh, std::max(1.0f, barW - 0.8f), bh, bc);
+    }
+
+    char row1[96];
+    std::snprintf(row1, sizeof(row1), "AVG %.1fms   SIM %.2fms   GPU/REN %.2fms", avgMs, fp.perf.simMs, fp.perf.renderMs);
+    text(row1, px + sc(14), py + sc(108), pw - sc(28), sc(18), tfTiny_, kWhite);
+
+    char row2[96];
+    std::snprintf(row2, sizeof(row2), "DRAWS %d   PARTICLES %zu   LIGHTS %zu",
+                  lastDrawCalls_, particles_.count(), dynLights_.size());
+    text(row2, px + sc(14), py + sc(126), pw - sc(28), sc(18), tfTiny_, kDim);
+
+    fillRect(px + sc(14), py + sc(145), pw - sc(28), 1.0f, kEdge);
+    char netBuf[96];
+    if (fp.perf.netActive) {
+        std::snprintf(netBuf, sizeof(netBuf), "NET  RTT %dms  \xC2\xB7  JIT %.1fms  \xC2\xB7  LOSS %.1f%%  \xC2\xB7  64Hz",
+                      fp.perf.netRttMs, fp.perf.netJitterMs, fp.perf.netLossPct);
+        text(netBuf, px + sc(14), py + sc(148), pw - sc(28), sc(18), tfTiny_, fp.perf.netLossPct > 2.0f ? kAmber : kGreen);
+    } else {
+        std::snprintf(netBuf, sizeof(netBuf), "LOCAL SIM  \xC2\xB7  64Hz TICK  \xC2\xB7  %dx%d  \xC2\xB7  %ux MSAA", sceneW_, sceneH_, msaaSamples_);
+        text(netBuf, px + sc(14), py + sc(148), pw - sc(28), sc(18), tfTiny_, kCyan);
+    }
+}
+
+void Renderer::drawCrosshair(const Player& p, bool followRecoil) {
     WeaponId w = p.activeWeapon();
     const WeaponSpec& spec = getWeaponSpec(w);
     float cx = width_ * 0.5f, cy = height_ * 0.5f;
+    const float fov = viewFov(&p);
+    const float pxPerTan = (height_ * 0.5f) / std::max(0.05f, std::tan(fov * 0.5f));
     // The centred hold's hip aim point (Player::hipAimDrop) is under the middle; aiming brings it back up.
     if (p.hipAimDrop > 0.0f && spec.magSize > 0 && spec.category != WeaponCategory::Grenade && spec.category != WeaponCategory::Bomb) {
         const float down = p.scopeLevel == 0 ? 1.0f - clampf(scopeBlend_, 0.0f, 1.0f) : 0.0f;
-        cy += std::tan(p.hipAimDrop) / std::tan(viewFov(&p) * 0.5f) * (height_ * 0.5f) * down;
+        cy += std::tan(p.hipAimDrop) * pxPerTan * down;
+    }
+    // CS2 Follow-Recoil Crosshair (cl_crosshair_recoil): shift reticle dynamically to match live bullet punch trajectory!
+    if (followRecoil && spec.magSize > 0 && spec.category != WeaponCategory::Grenade &&
+        spec.category != WeaponCategory::Bomb && spec.category != WeaponCategory::Sniper) {
+        cx += clampf(std::tan(p.aimPunchYaw) * pxPerTan, -width_ * 0.25f, width_ * 0.25f);
+        cy -= clampf(std::tan(p.aimPunchPitch) * pxPerTan, -height_ * 0.25f, height_ * 0.25f);
     }
     float sprintAlpha = p.sprinting ? 0.42f : 0.95f;
     const bool useRed = gunUsesRedDot(w);
@@ -442,8 +895,7 @@ void Renderer::drawCrosshair(const Player& p) {
                     spec.category == WeaponCategory::Bomb)
                        ? 0.0f
                        : computeWeaponSpread(p);
-    float fov = viewFov(&p);
-    float px = std::tan(spread) / std::tan(fov * 0.5f) * (height_ * 0.5f);
+    float px = std::tan(spread) * pxPerTan;
     float gap = clampf(sc(4.0f) + px * 0.6f, sc(4.0f), sc(70.0f));
     float len = sc(8.0f);
     float th = std::max(2.0f, sc(2.0f));
@@ -465,25 +917,54 @@ void Renderer::drawHitMarker(const Player& p) {
         const float down = p.scopeLevel == 0 ? 1.0f - clampf(scopeBlend_, 0.0f, 1.0f) : 0.0f;
         cy += std::tan(p.hipAimDrop) / std::tan(viewFov(&p) * 0.5f) * (height_ * 0.5f) * down;
     }
-    const float maxT = hitMarkerKill_ ? 0.28f : 0.20f;
+    const float maxT = hitMarkerKill_ ? 0.32f : 0.22f;
     const float f = clampf(hitMarkerT_ / maxT, 0.0f, 1.0f);
-    const float a = std::min(1.0f, f * 1.45f);
-    const float r0 = sc(hitMarkerHead_ ? 6.0f : 5.0f) + sc(5.0f) * f;
-    const float r1 = r0 + sc(hitMarkerKill_ ? 11.0f : 8.5f);
-    const float th = std::max(1.8f, sc(hitMarkerKill_ ? 2.6f : 2.1f));
+    const float a = std::min(1.0f, f * 1.55f);
+    const float punch = std::pow(f, 0.65f);
+    const float r0 = sc(hitMarkerHead_ ? 6.5f : 5.0f) + sc(hitMarkerKill_ ? 6.5f : 4.5f) * punch;
+    const float r1 = r0 + sc(hitMarkerKill_ ? 12.5f : 9.0f);
+    const float th = std::max(1.8f, sc(hitMarkerKill_ ? 2.8f : 2.2f));
+    const bool armorHit = hitMarkerArmor_ > 0;
+    const bool armorBreak = hitMarkerArmor_ >= 2;
     const D2D1_COLOR_F c = hitMarkerKill_ ? rgba(0.98f, 0.22f, 0.16f, a)
-                           : hitMarkerHead_ ? rgba(1.0f, 0.72f, 0.18f, a)
+                           : hitMarkerHead_ ? rgba(1.0f, 0.78f, 0.20f, a)
+                           : armorHit       ? rgba(0.32f, 0.80f, 1.0f, a)
                                             : rgba(1.0f, 1.0f, 1.0f, a);
-    const D2D1_COLOR_F sh = rgba(0.0f, 0.0f, 0.0f, 0.65f * a);
+    const D2D1_COLOR_F sh = rgba(0.0f, 0.0f, 0.0f, 0.72f * a);
     for (int k = 0; k < 4; ++k) {
         float sx = (k & 1) ? 1.0f : -1.0f;
         float sy = (k & 2) ? 1.0f : -1.0f;
-        line(cx + sx * r0, cy + sy * r0, cx + sx * r1, cy + sy * r1, sh, th + 2.0f);
+        line(cx + sx * r0, cy + sy * r0, cx + sx * r1, cy + sy * r1, sh, th + 2.2f);
         line(cx + sx * r0, cy + sy * r0, cx + sx * r1, cy + sy * r1, c, th);
         if (hitMarkerHead_) {
-            // Double outer chevron tick for unmistakable headshot confirmation.
-            line(cx + sx * (r1 + sc(3.5f)), cy + sy * (r1 + sc(3.5f)), cx + sx * (r1 + sc(7.5f)), cy + sy * (r1 + sc(7.5f)), c, th * 0.85f);
+            // Double outer crimson-gold chevron tick for unmistakable headshot confirmation.
+            const D2D1_COLOR_F hc = hitMarkerKill_ ? rgba(1.0f, 0.84f, 0.28f, a) : rgba(0.98f, 0.24f, 0.18f, a);
+            line(cx + sx * (r1 + sc(3.5f)), cy + sy * (r1 + sc(3.5f)), cx + sx * (r1 + sc(8.0f)), cy + sy * (r1 + sc(8.0f)), sh, th + 1.4f);
+            line(cx + sx * (r1 + sc(3.5f)), cy + sy * (r1 + sc(3.5f)), cx + sx * (r1 + sc(8.0f)), cy + sy * (r1 + sc(8.0f)), hc, th * 0.9f);
         }
+    }
+    // Electric-blue Kevlar shield / cracked-armor micro-chevrons flanking the reticle.
+    if (armorHit && !hitMarkerKill_) {
+        const float ar = r1 + sc(armorBreak ? 6.0f : 3.5f);
+        const D2D1_COLOR_F ac = rgba(0.28f, 0.82f, 1.0f, a * 0.92f);
+        line(cx - ar - sc(5), cy - sc(4), cx - ar, cy, ac, sc(1.9f));
+        line(cx - ar - sc(5), cy + sc(4), cx - ar, cy, ac, sc(1.9f));
+        line(cx + ar + sc(5), cy - sc(4), cx + ar, cy, ac, sc(1.9f));
+        line(cx + ar + sc(5), cy + sc(4), cx + ar, cy, ac, sc(1.9f));
+        if (armorBreak) {
+            // Shattered Kevlar horizontal crack ticks!
+            line(cx - ar - sc(10), cy - sc(6), cx - ar - sc(6), cy - sc(2), rgba(0.75f, 0.94f, 1.0f, a), sc(1.7f));
+            line(cx + ar + sc(10), cy + sc(6), cx + ar + sc(6), cy + sc(2), rgba(0.75f, 0.94f, 1.0f, a), sc(1.7f));
+        }
+    }
+    // Pulsing crimson diamond ring on kill-confirm!
+    if (hitMarkerKill_) {
+        const float dr = sc(10.0f) + sc(12.0f) * (1.0f - punch);
+        const D2D1_COLOR_F kc = rgba(1.0f, 0.24f, 0.18f, a * 0.72f);
+        line(cx, cy - dr, cx + dr, cy, kc, sc(1.6f));
+        line(cx + dr, cy, cx, cy + dr, kc, sc(1.6f));
+        line(cx, cy + dr, cx - dr, cy, kc, sc(1.6f));
+        line(cx - dr, cy, cx, cy - dr, kc, sc(1.6f));
     }
 }
 
@@ -511,9 +992,48 @@ void Renderer::drawKillToast() {
     textS(killToastSub_, px, py + sc(30), pw, sc(20), tfSmall_, rgba(0.92f, 0.94f, 0.96f, 0.92f * alpha), DWRITE_TEXT_ALIGNMENT_CENTER);
 }
 
+void Renderer::drawMedalRibbon() {
+    if (medalQueue_.empty()) return;
+    const MedalBanner& mb = medalQueue_.front();
+    const float W = float(width_);
+    const float elapsed = mb.maxTtl - mb.ttl;
+    const float inF = clampf(elapsed / 0.16f, 0.0f, 1.0f);
+    const float outF = clampf(mb.ttl / 0.35f, 0.0f, 1.0f);
+    const float alpha = std::min(inF, outF);
+    const float slide = (1.0f - inF) * -sc(18);
+
+    const D2D1_COLOR_F col = mb.kind == MedalKind::TripleKill || mb.kind == MedalKind::Clutch
+                                 ? rgba(1.00f, 0.78f, 0.22f, alpha)
+                           : mb.kind == MedalKind::Headhunter || mb.kind == MedalKind::FirstBlood
+                                 ? rgba(1.00f, 0.34f, 0.24f, alpha)
+                                 : rgba(0.32f, 0.88f, 1.00f, alpha);
+    const float pw = sc(292), ph = sc(58);
+    const float px = W * 0.5f - pw * 0.5f;
+    const float py = sc(150) + slide;
+
+    fillRound(px, py, pw, ph, sc(10), rgba(0.025f, 0.032f, 0.046f, 0.86f * alpha));
+    strokeRound(px + 0.5f, py + 0.5f, pw - 1, ph - 1, sc(10), rgba(col.r, col.g, col.b, 0.82f * alpha), sc(1.6f));
+    // Metallic ribbon chevron insignia on the left
+    const float ix = px + sc(26), iy = py + ph * 0.5f;
+    fillCircle(ix, iy, sc(15), rgba(col.r, col.g, col.b, 0.22f * alpha));
+    brush_->SetColor(col);
+    d2dRt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(ix, iy), sc(13), sc(13)), brush_, sc(1.8f));
+    line(ix - sc(6), iy - sc(2), ix, iy - sc(7), col, sc(2.2f));
+    line(ix + sc(6), iy - sc(2), ix, iy - sc(7), col, sc(2.2f));
+    line(ix - sc(6), iy + sc(4), ix, iy - sc(1), col, sc(2.2f));
+    line(ix + sc(6), iy + sc(4), ix, iy - sc(1), col, sc(2.2f));
+
+    textS(mb.name, px + sc(50), py + sc(7), pw - sc(118), sc(24), tfMed_, col);
+    text(mb.desc, px + sc(50), py + sc(32), pw - sc(60), sc(18), tfTiny_, rgba(0.84f, 0.88f, 0.92f, 0.90f * alpha));
+
+    char xpb[24];
+    std::snprintf(xpb, sizeof(xpb), "+%d XP", mb.xp);
+    textS(xpb, px + pw - sc(82), py + sc(9), sc(70), sc(20), tfSmall_, rgba(0.45f, 1.0f, 0.58f, alpha), DWRITE_TEXT_ALIGNMENT_TRAILING);
+}
+
 void Renderer::drawDeathReport(const GameState& s, const Player& local, float barTopY) {
     const Player::DeathReport& dr = local.deathReport;
-    if (!dr.valid) return;
+    if (!dr.valid || dr.reportT <= 0.0f) return;
     const float W = float(width_);
     const float cw = sc(580), ch = sc(126);
     const float cx = W * 0.5f - cw * 0.5f;
@@ -659,37 +1179,64 @@ void Renderer::drawDamageIndicators(const Player& p) {
 void Renderer::drawScopeOverlay(float alpha, bool redDot) {
     if (alpha <= 0.01f) return;
     float W = float(width_), H = float(height_);
-    float cx = W * 0.5f, cy = H * 0.5f;
+    // CS2-style optical tube parallax sway + dynamic movement inaccuracy crosshair blur.
+    const float blur = clampf(scopeMoveBlur_, 0.0f, 1.0f);
+    const float swayPxX = scopeSwayX_ * H;
+    const float swayPxY = scopeSwayY_ * H;
+    float cx = W * 0.5f + swayPxX * 0.35f;
+    float cy = H * 0.5f + swayPxY * 0.35f;
+    float tubeX = W * 0.5f + swayPxX;
+    float tubeY = H * 0.5f + swayPxY;
     float r = H * 0.46f;
     float diag = std::sqrt(W * W + H * H);
     brush_->SetColor(rgba(0, 0, 0, alpha));
-    d2dRt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r + diag * 0.5f, r + diag * 0.5f), brush_, diag);
-    brush_->SetColor(rgba(0, 0, 0, 0.55f * alpha));
-    d2dRt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r + sc(3), r + sc(3)), brush_, sc(8));
-    // Cross with a gap at the middle. The second zoom adds range marks along the arms.
+    d2dRt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(tubeX, tubeY), r + diag * 0.5f, r + diag * 0.5f), brush_, diag);
+    // Soft optical shadow ring + subtle coated-lens chromatic rim when moving fast.
+    if (blur > 0.04f) {
+        brush_->SetColor(rgba(0.08f, 0.14f, 0.24f, 0.22f * blur * alpha));
+        d2dRt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(tubeX - swayPxX * 0.18f, tubeY), r - sc(2), r - sc(2)), brush_, sc(5.0f + blur * 4.0f));
+    }
+    brush_->SetColor(rgba(0, 0, 0, (0.55f + 0.18f * blur) * alpha));
+    d2dRt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(tubeX, tubeY), r + sc(3), r + sc(3)), brush_, sc(8.0f + blur * 10.0f));
+    // Crosshair with a gap at the middle; blurs smoothly into soft multi-pass bands while moving/jumping,
+    // snapping razor-sharp the instant counter-strafing restores 100% sniper accuracy.
     float gap = sc(scopeZoom_ >= 2 ? 3.5f : 7.0f);
-    float th = std::max(1.0f, sc(1.15f));
-    D2D1_COLOR_F hair = rgba(0, 0, 0, alpha);
-    fillRect(0, cy - th * 0.5f, cx - gap, th, hair);
-    fillRect(cx + gap, cy - th * 0.5f, W - (cx + gap), th, hair);
-    fillRect(cx - th * 0.5f, 0, th, cy - gap, hair);
-    fillRect(cx - th * 0.5f, cy + gap, th, H - (cy + gap), hair);
+    float baseTh = std::max(1.0f, sc(1.15f));
+    auto drawCrossPass = [&](float thickness, float op) {
+        D2D1_COLOR_F hair = rgba(0, 0, 0, op * alpha);
+        fillRect(0, cy - thickness * 0.5f, cx - gap, thickness, hair);
+        fillRect(cx + gap, cy - thickness * 0.5f, W - (cx + gap), thickness, hair);
+        fillRect(cx - thickness * 0.5f, 0, thickness, cy - gap, hair);
+        fillRect(cx - thickness * 0.5f, cy + gap, thickness, H - (cy + gap), hair);
+    };
+    if (blur > 0.025f) {
+        drawCrossPass(baseTh + sc(blur * 9.0f), 0.14f * blur);
+        drawCrossPass(baseTh + sc(blur * 5.0f), 0.24f * blur);
+        drawCrossPass(baseTh + sc(blur * 2.2f), lerpf(0.92f, 0.42f, blur));
+    } else {
+        drawCrossPass(baseTh, 1.0f);
+    }
     // Illuminated center dot (Green or Red per gun selection) right inside the scope crosshair gap.
     const float u = std::max(1.0f, H / 900.0f);
-    const D2D1_COLOR_F glow = redDot ? rgba(1.0f, 0.12f, 0.06f, 0.24f * alpha) : rgba(0.16f, 1.0f, 0.30f, 0.24f * alpha);
-    const D2D1_COLOR_F mid = redDot ? rgba(1.0f, 0.16f, 0.08f, 0.95f * alpha) : rgba(0.22f, 1.0f, 0.36f, 0.95f * alpha);
-    const D2D1_COLOR_F core = redDot ? rgba(1.0f, 0.78f, 0.68f, alpha) : rgba(0.78f, 1.0f, 0.82f, alpha);
-    fillCircle(cx, cy, 4.2f * u, glow);
-    fillCircle(cx, cy, 2.0f * u, mid);
+    const float dotSpread = 1.0f + blur * 1.15f;
+    const D2D1_COLOR_F glow = redDot ? rgba(1.0f, 0.12f, 0.06f, (0.24f + 0.10f * blur) * alpha)
+                                     : rgba(0.16f, 1.0f, 0.30f, (0.24f + 0.10f * blur) * alpha);
+    const D2D1_COLOR_F mid = redDot ? rgba(1.0f, 0.16f, 0.08f, lerpf(0.95f, 0.58f, blur) * alpha)
+                                    : rgba(0.22f, 1.0f, 0.36f, lerpf(0.95f, 0.58f, blur) * alpha);
+    const D2D1_COLOR_F core = redDot ? rgba(1.0f, 0.78f, 0.68f, lerpf(1.0f, 0.65f, blur) * alpha)
+                                     : rgba(0.78f, 1.0f, 0.82f, lerpf(1.0f, 0.65f, blur) * alpha);
+    fillCircle(cx, cy, 4.2f * u * dotSpread, glow);
+    fillCircle(cx, cy, 2.0f * u * (1.0f + blur * 0.45f), mid);
     fillCircle(cx, cy, 0.9f * u, core);
     if (scopeZoom_ >= 2) {
-        float dot = std::max(2.0f, sc(2.0f));
+        float dot = std::max(2.0f, sc(2.0f + blur * 2.4f));
+        D2D1_COLOR_F dotHair = rgba(0, 0, 0, lerpf(1.0f, 0.48f, blur) * alpha);
         for (int i = 1; i <= 4; ++i) {
             float d = gap + sc(18.0f) * static_cast<float>(i);
-            fillRect(cx - d - dot * 0.5f, cy - dot * 0.5f, dot, dot, hair);
-            fillRect(cx + d - dot * 0.5f, cy - dot * 0.5f, dot, dot, hair);
-            fillRect(cx - dot * 0.5f, cy - d - dot * 0.5f, dot, dot, hair);
-            fillRect(cx - dot * 0.5f, cy + d - dot * 0.5f, dot, dot, hair);
+            fillRect(cx - d - dot * 0.5f, cy - dot * 0.5f, dot, dot, dotHair);
+            fillRect(cx + d - dot * 0.5f, cy - dot * 0.5f, dot, dot, dotHair);
+            fillRect(cx - dot * 0.5f, cy - d - dot * 0.5f, dot, dot, dotHair);
+            fillRect(cx - dot * 0.5f, cy + d - dot * 0.5f, dot, dot, dotHair);
         }
     }
 }
@@ -790,10 +1337,56 @@ void Renderer::drawAcogOverlay(float alpha, bool redDot) {
     chevron(th * 0.38f, redDot ? rgba(1.0f, 0.72f, 0.58f, 0.90f * alpha) : rgba(0.78f, 1.0f, 0.82f, 0.90f * alpha));
 }
 
+void Renderer::drawFiringRangeHud(const GameState& s) {
+    const float W = float(width_);
+    // Top center compact range header pill below the compass
+    {
+        const float pw = sc(460), ph = sc(30);
+        const float px = W * 0.5f - pw * 0.5f, py = sc(46);
+        glass(px, py, pw, ph, sc(8), 0.72f);
+        textS("TACTICAL FIRING RANGE  \xC2\xB7  [B] GUNSMITH  \xC2\xB7  [K] SUPP  \xC2\xB7  [U] OPTIC",
+              px, py, pw, ph, tfSmall_, kAccent, DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+    // Left-side ballistic telemetry panel tucked cleanly below the minimap radar & callout pill
+    {
+        const auto& rs = s.rangeStats;
+        const float px = sc(16), py = sc(354), pw = sc(284), ph = sc(164);
+        glass(px, py, pw, ph, sc(10), 0.76f);
+        strokeRound(px + 0.5f, py + 0.5f, pw - 1, ph - 1, sc(10), rgba(0.95f, 0.62f, 0.15f, 0.35f));
+        float y = py + sc(10);
+        const float x = px + sc(14), rw = pw - sc(28);
+        text("BALLISTIC TELEMETRY", x, y, rw, sc(18), tfSmall_, kAccent);
+        y += sc(24);
+
+        char buf[96];
+        auto row = [&](const char* lbl, const char* val, D2D1_COLOR_F col) {
+            text(lbl, x, y, sc(88), sc(20), tfSmall_, kDim);
+            text(val, x + sc(84), y, rw - sc(84), sc(20), tfSmall_, col, DWRITE_TEXT_ALIGNMENT_TRAILING);
+            y += sc(24);
+        };
+        if (rs.lastDmg > 0.0f) {
+            std::snprintf(buf, sizeof(buf), "%.0f DMG%s \xC2\xB7 %.0fm", rs.lastDmg, rs.lastHeadshot ? " HEAD" : "", rs.lastDistM);
+            row("LAST HIT", buf, rs.lastHeadshot ? rgba(1.0f, 0.78f, 0.25f) : kWhite);
+        } else {
+            row("LAST HIT", "--", kFaintHud);
+        }
+        std::snprintf(buf, sizeof(buf), "%.0f / sec", rs.dps);
+        row("LIVE DPS", buf, rs.dps > 1.0f ? kGreen : kWhite);
+        const float acc = rs.shotsFired > 0 ? (100.0f * float(rs.shotsHit) / float(rs.shotsFired)) : 0.0f;
+        std::snprintf(buf, sizeof(buf), "%.0f%%  (%d/%d)", acc, rs.shotsHit, rs.shotsFired);
+        row("ACCURACY", buf, kWhite);
+        std::snprintf(buf, sizeof(buf), "%d KILLS  \xC2\xB7  %d HS", rs.kills, rs.headshots);
+        row("TARGETS", buf, kCyan);
+
+        y += sc(4);
+        text("10m \xC2\xB7 25m \xC2\xB7 45m Lanes \xC2\xB7 Infinite Reserve", x, y, rw, sc(18), tfTiny_, kFaintHud);
+    }
+}
+
 void Renderer::drawTopBar(const GameState& s) {
     float W = float(width_);
     float cx = W * 0.5f;
-    float y = sc(8);
+    float y = sc(44);
     float tw = sc(104), th = sc(52);
     fillRect(cx - tw * 0.5f, y, tw, th, kPanel);
     bool planted = s.bomb.state == BombState::Planted && s.phase == Phase::Live;
@@ -830,9 +1423,10 @@ void Renderer::drawTopBar(const GameState& s) {
         fillRect(bx, y + sc(6), box, th - sc(12), rgba(0, 0, 0, 0.45f));
         fillRect(bx + sc(2), y + sc(8), box - sc(4), th - sc(16), c);
     }
-    char buf[48];
-    std::snprintf(buf, sizeof(buf), "ROUND %d  ·  FIRST TO %d", s.round, s.roundsToWin);
-    textS(buf, cx - sc(200), y + th + sc(2), sc(400), sc(22), tfSmall_, kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
+    const std::string lbKey = activeBinds_ ? keyName(activeBinds_->key(BindAction::Scoreboard)) : "TAB";
+    char buf[96];
+    std::snprintf(buf, sizeof(buf), "ROUND %d  \xC2\xB7  FIRST TO %d  \xC2\xB7  %s: LEADERBOARD", s.round, s.roundsToWin, lbKey.c_str());
+    textS(buf, cx - sc(260), y + th + sc(2), sc(520), sc(22), tfSmall_, kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
 }
 
 void Renderer::drawKillFeed(const GameState& s, int localId) {
@@ -869,7 +1463,8 @@ void Renderer::drawKillFeed(const GameState& s, int localId) {
     }
 }
 
-void Renderer::drawRadar(const GameState& s, const Player& viewer, int localId) {
+void Renderer::drawRadar(const GameState& s, const Player* viewer, int localId, bool showAllTeams,
+                         const Vec3* freeCamPos, float freeCamYaw) {
     const GameMap& map = getGameMap();
     // The frame fits the map's shape (a wide map gets a wide, short radar), inside a rounded glass box.
     const float size = sc(280), pad = sc(8);
@@ -903,6 +1498,18 @@ void Renderer::drawRadar(const GameState& s, const Player& viewer, int localId) 
             fillCircle(rx(f.pos.x), ry(f.pos.z), sc(5), c);
         }
     }
+    if (s.mode == GameMode::Versus && s.versus.objective == Objective::Domination) {
+        for (int zi = 0; zi < 3; ++zi) {
+            const DomZone& z = s.versus.domZones[zi];
+            const D2D1_COLOR_F c = z.contested ? kRed : (z.owner == 0 ? teamColor(Team::T) : (z.owner == 1 ? teamColor(Team::CT) : rgba(0.86f, 0.88f, 0.92f)));
+            const float zx = rx(z.pos.x), zy = ry(z.pos.z);
+            fillCircle(zx, zy, std::max(sc(9), z.radius * k), rgba(c.r, c.g, c.b, 0.24f));
+            brush_->SetColor(c);
+            d2dRt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(zx, zy), std::max(sc(9), z.radius * k), std::max(sc(9), z.radius * k)), brush_, sc(1.6f));
+            const std::string lbl(1, z.label);
+            textS(lbl, zx - sc(10), zy - sc(9), sc(20), sc(18), tfSmall_, kWhite, DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+    }
     for (const auto& site : map.sites) {
         if (s.mode == GameMode::Versus && s.versus.objective != Objective::Bomb) break;
         std::string lbl(1, site.label);
@@ -911,10 +1518,35 @@ void Renderer::drawRadar(const GameState& s, const Player& viewer, int localId) 
     }
 
     const Player* local = findPlayer(s, localId);
-    Team myTeam = local ? local->team : viewer.team;
+    Team myTeam = local ? local->team : (viewer ? viewer->team : Team::T);
+    const float myUav = showAllTeams ? 0.0f : s.uavTimer[myTeam == Team::T ? 0 : 1];
+    // Active Recon UAV sweep ring & Supply / Artillery markers on minimap!
+    if (myUav > 0.0f) {
+        const float rcx = x0 + boxW * 0.5f, rcy = y0 + boxH * 0.5f;
+        const float sweepR = std::min(boxW, boxH) * 0.46f;
+        const float ang = s.uavSweepPhase[myTeam == Team::T ? 0 : 1];
+        brush_->SetColor(rgba(0.24f, 0.94f, 0.58f, 0.24f));
+        d2dRt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(rcx, rcy), sweepR, sweepR), brush_, sc(1.4f));
+        line(rcx, rcy, rcx + std::cos(ang) * sweepR, rcy + std::sin(ang) * sweepR, rgba(0.28f, 1.0f, 0.62f, 0.65f), sc(2.0f));
+        char ubuf[24];
+        std::snprintf(ubuf, sizeof(ubuf), "UAV %.0fs", std::ceil(myUav));
+        const float uw = sc(64), uh = sc(18);
+        fillRound(x0 + boxW - uw - sc(4), y0 + sc(4), uw, uh, sc(4), rgba(0.05f, 0.20f, 0.12f, 0.88f));
+        strokeRound(x0 + boxW - uw - sc(4), y0 + sc(4), uw, uh, sc(4), rgba(0.28f, 0.96f, 0.58f, 0.80f));
+        text(ubuf, x0 + boxW - uw - sc(4), y0 + sc(4), uw, uh, tfTiny_, rgba(0.45f, 1.0f, 0.72f), DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+    for (const auto& cr : s.supplyCrates) {
+        if (cr.opened || (!showAllTeams && cr.team != myTeam)) continue;
+        fillRect(rx(cr.pos.x) - sc(4), ry(cr.pos.z) - sc(4), sc(8), sc(8), rgba(0.28f, 0.96f, 0.46f, 0.95f));
+    }
+    for (const auto& as : s.artilleryStrikes) {
+        const float ar = std::max(sc(9), 7.5f * k);
+        brush_->SetColor(rgba(1.0f, 0.24f, 0.16f, 0.75f));
+        d2dRt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(rx(as.target.x), ry(as.target.z)), ar, ar), brush_, sc(1.8f));
+    }
     // Bomb
     const BombInfo& bomb = s.bomb;
-    bool showBomb = bomb.state == BombState::Planted || (bomb.state == BombState::Dropped && myTeam == Team::T);
+    bool showBomb = bomb.state == BombState::Planted || (bomb.state == BombState::Dropped && (showAllTeams || myTeam == Team::T));
     if (showBomb) {
         float bx = rx(bomb.pos.x), by = ry(bomb.pos.z);
         float pulse = bomb.state == BombState::Planted ? 0.5f + 0.5f * std::sin(s.time * 8.0f) : 1.0f;
@@ -922,32 +1554,54 @@ void Renderer::drawRadar(const GameState& s, const Player& viewer, int localId) 
     }
     for (const Player& p : s.players) {
         if (!p.alive) {
-            if (p.team == myTeam) {
+            if (showAllTeams || p.team == myTeam) {
                 float px = rx(p.pos.x), py = ry(p.pos.z);
-                line(px - sc(4), py - sc(4), px + sc(4), py + sc(4), rgba(0.8f, 0.2f, 0.2f, 0.8f), sc(2));
-                line(px - sc(4), py + sc(4), px + sc(4), py - sc(4), rgba(0.8f, 0.2f, 0.2f, 0.8f), sc(2));
+                const D2D1_COLOR_F dc = showAllTeams ? rgba(teamColor(p.team).r, teamColor(p.team).g, teamColor(p.team).b, 0.45f)
+                                                     : rgba(0.8f, 0.2f, 0.2f, 0.8f);
+                line(px - sc(3.5f), py - sc(3.5f), px + sc(3.5f), py + sc(3.5f), dc, sc(1.6f));
+                line(px - sc(3.5f), py + sc(3.5f), px + sc(3.5f), py - sc(3.5f), dc, sc(1.6f));
             }
             continue;
         }
         bool friendly = p.team == myTeam;
-        if (!friendly && p.spottedTimer <= 0.0f) continue;
+        if (!showAllTeams && !friendly && p.spottedTimer <= 0.0f && myUav <= 0.0f) continue;
         float px = rx(p.pos.x), py = ry(p.pos.z);
-        D2D1_COLOR_F c = friendly ? teamColor(p.team) : kRed;
-        bool isViewer = p.id == viewer.id;
-        float r = isViewer ? sc(6) : sc(5);
+        D2D1_COLOR_F c = (showAllTeams || friendly) ? teamColor(p.team) : kRed;
+        bool isViewer = !freeCamPos && viewer && p.id == viewer->id;
+        float r = isViewer ? sc(6) : sc(4.8f);
         Vec3 d = anglesToDir(p.yaw, 0.0f);
-        if (friendly) line(px, py, px + d.x * sc(13), py - d.z * sc(13), rgba(c.r, c.g, c.b, 0.9f), sc(2));
+        if (showAllTeams || friendly) line(px, py, px + d.x * sc(12), py - d.z * sc(12), rgba(c.r, c.g, c.b, 0.9f), sc(1.8f));
+        if (showAllTeams && p.bot.stuckTimer > 1.2f) {
+            const float sp = 0.55f + 0.45f * std::sin(frameTime_ * 10.0f);
+            brush_->SetColor(rgba(1.0f, 0.22f, 0.18f, sp));
+            d2dRt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(px, py), r + sc(4.5f), r + sc(4.5f)), brush_, sc(2.0f));
+        }
         fillCircle(px, py, r + 1.5f, rgba(0, 0, 0, 0.8f));
         fillCircle(px, py, r, isViewer ? kWhite : c);
-        if (friendly && myTeam == Team::T && bomb.state == BombState::Carried && bomb.carrierId == p.id) {
+        if (isViewer && showAllTeams) {
+            brush_->SetColor(kWhite);
+            d2dRt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(px, py), r + sc(3.0f), r + sc(3.0f)), brush_, sc(1.5f));
+        }
+        if ((showAllTeams || (friendly && myTeam == Team::T)) && bomb.state == BombState::Carried && bomb.carrierId == p.id) {
             brush_->SetColor(rgba(0.95f, 0.3f, 0.1f, 1));
             d2dRt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(px, py), r + sc(3), r + sc(3)), brush_, sc(2));
         }
     }
+    if (freeCamPos) {
+        const float cx = rx(freeCamPos->x), cy = ry(freeCamPos->z);
+        const Vec3 fd = anglesToDir(freeCamYaw, 0.0f);
+        const Vec3 fl = anglesToDir(freeCamYaw - 0.55f, 0.0f);
+        const Vec3 fr = anglesToDir(freeCamYaw + 0.55f, 0.0f);
+        line(cx, cy, cx + fl.x * sc(18), cy - fl.z * sc(18), rgba(0.30f, 0.90f, 1.0f, 0.72f), sc(1.4f));
+        line(cx, cy, cx + fr.x * sc(18), cy - fr.z * sc(18), rgba(0.30f, 0.90f, 1.0f, 0.72f), sc(1.4f));
+        line(cx, cy, cx + fd.x * sc(14), cy - fd.z * sc(14), kWhite, sc(1.8f));
+        fillCircle(cx, cy, sc(4.2f), kCyan);
+    }
 
-    // Money (classic rounds only: nothing is bought with the free arsenal) and where the viewer is, under the radar.
+    // Money (classic rounds only: nothing is bought with the free arsenal or Gun Game) and where the viewer is, under the radar.
     float y = y0 + boxH + pad + sc(10);
-    if (local && !s.freeArsenal) {
+    const bool isGunGame = s.mode == GameMode::Versus && s.versus.objective == Objective::GunGame;
+    if (local && !s.freeArsenal && !isGunGame) {
         textS(money(local->money), x0, y, sc(200), sc(40), tfLarge_, kGreen);
         if (local->alive && canPlayerBuy(s, *local)) {
             fillRound(x0 + sc(160), y + sc(8), sc(54), sc(26), sc(6), rgba(0.2f, 0.6f, 0.25f, 0.85f));
@@ -955,15 +1609,86 @@ void Renderer::drawRadar(const GameState& s, const Player& viewer, int localId) 
         }
         y += sc(40);
     }
-    std::string place = getCalloutAt(map, viewer.pos.x, viewer.pos.z);
+    const Vec3 locPos = freeCamPos ? *freeCamPos : (viewer ? viewer->pos : Vec3{});
+    std::string place = (freeCamPos || viewer) ? getCalloutAt(map, locPos.x, locPos.z) : std::string();
     if (place == "T Spawn" || place == "CT Spawn") {
         place = std::string(teamName(place[0] == 'T' ? Team::T : Team::CT)) + " Spawn";
     }
     if (!place.empty()) {
         const float pw = textWidth(place, tfBody_) + sc(36), ph = sc(30);
         glass(x0 - pad, y, pw, ph, ph * 0.5f, 0.70f);
-        fillCircle(x0 + sc(6), y + ph * 0.5f, sc(3.5f), kAmber);
+        fillCircle(x0 + sc(6), y + ph * 0.5f, sc(3.5f), showAllTeams ? kCyan : kAmber);
         text(place, x0 + sc(16), y, pw - sc(16), ph, tfBody_, kWhite);
+    }
+}
+
+void Renderer::drawWatchAiTelemetry(const GameState& s, const FrameParams& fp, const Player* spec) {
+    const GameMap& map = getGameMap();
+    const float rSize = sc(280), rPad = sc(8);
+    const float rAsp = map.depth / std::max(1.0f, map.width);
+    const float boxH = std::clamp(rSize * rAsp, sc(110), rSize);
+    const float x = sc(8);
+    const float y = sc(16) + boxH + rPad + sc(48);
+    const float w = rSize + rPad * 2;
+    const float rowH = sc(22);
+    const int nRows = std::min<int>(static_cast<int>(s.players.size()), 12);
+    const float maxH = std::max(sc(120), float(height_) - y - sc(148));
+    const float wantH = sc(34) + static_cast<float>(nRows) * rowH + sc(10);
+    const float ph = std::min(wantH, maxH);
+    if (ph < sc(90)) return;
+
+    int stuckCount = 0;
+    for (const Player& p : s.players) if (p.alive && p.bot.stuckTimer > 1.2f) ++stuckCount;
+
+    glass(x, y, w, ph, sc(10), 0.76f);
+    fillRound(x, y + sc(8), sc(3), sc(18), sc(1.5f), kCyan);
+    static const char* kSkillLbl[4] = {"RECRUIT", "VETERAN", "ELITE", "SPEC OPS"};
+    char hdr[64];
+    std::snprintf(hdr, sizeof(hdr), "AI MONITOR  \xC2\xB7  %s", kSkillLbl[std::clamp(s.botSkill, 0, 3)]);
+    text(hdr, x + sc(10), y + sc(6), w - sc(86), sc(20), tfTiny_, kCyan);
+
+    // Stuck bot warning badge (green 0 when clear, pulsing red if any bot is snagged!)
+    char stBuf[24];
+    std::snprintf(stBuf, sizeof(stBuf), "STUCK: %d", stuckCount);
+    const float stW = sc(68);
+    const float pulse = stuckCount > 0 ? (0.65f + 0.35f * std::sin(frameTime_ * 9.0f)) : 1.0f;
+    fillRound(x + w - stW - sc(8), y + sc(6), stW, sc(18), sc(4),
+              stuckCount > 0 ? rgba(0.92f, 0.20f, 0.16f, 0.30f * pulse) : rgba(0.24f, 0.90f, 0.50f, 0.14f));
+    text(stBuf, x + w - stW - sc(8), y + sc(6), stW, sc(18), tfTiny_,
+         stuckCount > 0 ? rgba(1.0f, 0.42f, 0.36f, pulse) : rgba(0.42f, 0.96f, 0.62f), DWRITE_TEXT_ALIGNMENT_CENTER);
+    fillRect(x + sc(8), y + sc(28), w - sc(16), sc(1), rgba(1, 1, 1, 0.10f));
+
+    float ry = y + sc(33);
+    for (size_t i = 0; i < s.players.size() && ry + rowH <= y + ph - sc(4); ++i) {
+        const Player& p = s.players[i];
+        const bool watched = spec && p.id == spec->id && fp.spectateCam != SpectateCamMode::FreeCam;
+        const D2D1_COLOR_F tc = teamColor(p.team);
+        const AiIntentTag intent = classifyBotIntent(s, p);
+        if (watched) {
+            fillRound(x + sc(5), ry, w - sc(10), rowH - sc(2), sc(4), rgba(tc.r, tc.g, tc.b, 0.22f));
+            strokeRound(x + sc(5), ry, w - sc(10), rowH - sc(2), sc(4), rgba(tc.r, tc.g, tc.b, 0.65f));
+        } else if (p.alive && p.bot.stuckTimer > 1.2f) {
+            fillRound(x + sc(5), ry, w - sc(10), rowH - sc(2), sc(4), rgba(0.92f, 0.18f, 0.15f, 0.22f));
+        }
+        // Key shortcut index [1..9, 0] + Name
+        char nBuf[40];
+        if (i < 10) std::snprintf(nBuf, sizeof(nBuf), "%d  %s", static_cast<int>((i + 1) % 10), p.name.c_str());
+        else std::snprintf(nBuf, sizeof(nBuf), "   %s", p.name.c_str());
+        text(nBuf, x + sc(10), ry, sc(106), rowH - sc(2), tfTiny_, p.alive ? (watched ? kWhite : tc) : kFaintHud);
+
+        // Mini HP bar / number
+        if (p.alive) {
+            const float hpF = clampf(p.health / 100.0f, 0.0f, 1.0f);
+            fillRound(x + sc(114), ry + sc(8), sc(36), sc(4), sc(2), rgba(1, 1, 1, 0.12f));
+            fillRound(x + sc(114), ry + sc(8), sc(36) * hpF, sc(4), sc(2), hpF > 0.35f ? rgba(0.32f, 0.94f, 0.54f) : kRed);
+        }
+        // AI state tag
+        text(intent.shortLbl, x + sc(155), ry, sc(74), rowH - sc(2), tfTiny_, intent.col, DWRITE_TEXT_ALIGNMENT_CENTER);
+        // K-D
+        char kdBuf[16];
+        std::snprintf(kdBuf, sizeof(kdBuf), "%d-%d", p.kills, p.deaths);
+        text(kdBuf, x + w - sc(56), ry, sc(46), rowH - sc(2), tfTiny_, p.alive ? kDim : kFaintHud, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        ry += rowH;
     }
 }
 
@@ -974,9 +1699,20 @@ void Renderer::drawVitals(const Player& p) {
     glass(x, y, pw, ph, sc(12), 0.74f);
     const float half = pw * 0.5f;
 
-    // Health: a cross, the number, and a bar (amber when hurt, red when low).
+    // Health: a cross, the number, and a bar (emerald adrenaline pulse when Med-Stim active, amber when hurt, red when low).
     const float hp = clampf(p.health / 100.0f, 0.0f, 1.0f);
-    const D2D1_COLOR_F hc = p.health <= 20.0f ? kRed : (p.health <= 50.0f ? kAmber : kWhite);
+    const D2D1_COLOR_F hc = p.adrenalineTimer > 0.0f ? kGreen
+                          : p.health <= 20.0f        ? kRed
+                          : p.health <= 50.0f        ? kAmber
+                                                     : kWhite;
+    if (p.adrenalineTimer > 0.0f) {
+        const float ap = 0.55f + 0.45f * std::sin(frameTime_ * 9.0f);
+        strokeRound(x + 0.5f, y + 0.5f, pw - 1, ph - 1, sc(12), rgba(0.30f, 0.96f, 0.48f, ap), sc(1.8f));
+        const float ax = x + pw + sc(10), ay = y + ph * 0.5f - sc(12);
+        fillRound(ax, ay, sc(96), sc(24), sc(6), rgba(0.05f, 0.22f, 0.10f, 0.85f));
+        strokeRound(ax + 0.5f, ay + 0.5f, sc(95), sc(23), sc(6), rgba(0.32f, 0.96f, 0.50f, ap));
+        text("ADRENALINE", ax, ay, sc(96), sc(24), tfTiny_, kGreen, DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
     float cx = x + sc(26), cy = y + sc(28);
     fillRound(cx - sc(4), cy - sc(11), sc(8), sc(22), sc(2), hc);
     fillRound(cx - sc(11), cy - sc(4), sc(22), sc(8), sc(2), hc);
@@ -1032,19 +1768,20 @@ void Renderer::drawAmmo(const Player& p) {
     const float x = W - pw - sc(16), y = H - ph - sc(16);
     glass(x, y, pw, ph, sc(12), 0.74f);
     if (spec.magSize > 0) {
+        const int cap = std::max(1, p.effectiveMagSize(w));
         int mag = p.activeSlot == WeaponSlot::Primary ? p.primaryMag : p.secondaryMag;
         int res = p.activeSlot == WeaponSlot::Primary ? p.primaryReserve : p.secondaryReserve;
-        const bool low = mag <= spec.magSize / 5;
+        const bool low = mag <= cap / 5;
         const D2D1_COLOR_F mc = low ? kRed : kWhite;
         text(spec.name, x + sc(18), y + sc(8), pw - sc(150), sc(22), tfSmall_, kDim);
         text(std::to_string(mag), x + pw - sc(170), y - sc(4), sc(100), sc(60), tfHuge_, mc, DWRITE_TEXT_ALIGNMENT_TRAILING);
         text("/ " + std::to_string(res), x + pw - sc(66), y + sc(10), sc(60), sc(40), tfMed_, kDim);
         // The magazine as pips (one per round; a bar for big magazines).
         const float bx = x + sc(18), by = y + ph - sc(18), bw = pw - sc(190);
-        const float frac = clampf(float(mag) / float(spec.magSize), 0.0f, 1.0f);
-        if (spec.magSize <= 12) {
-            const float gap = sc(2), pipW = (bw - gap * (spec.magSize - 1)) / spec.magSize;
-            for (int i = 0; i < spec.magSize; ++i)
+        const float frac = clampf(float(mag) / float(cap), 0.0f, 1.0f);
+        if (cap <= 12) {
+            const float gap = sc(2), pipW = (bw - gap * (cap - 1)) / cap;
+            for (int i = 0; i < cap; ++i)
                 fillRect(bx + i * (pipW + gap), by, pipW, sc(8), i < mag ? (low ? kRed : kAmber) : rgba(1, 1, 1, 0.12f));
         } else {
             fillRound(bx, by, bw, sc(6), sc(3), rgba(1, 1, 1, 0.12f));
@@ -1105,13 +1842,17 @@ void Renderer::drawAmmo(const Player& p) {
         ry += rowH + gap;
     }
 
-    // Active tactical gear pills (Flashlight, Laser, NVG) neatly above the ammo pill using live bound key names.
+    // Active tactical gear pills (Claymore, Med-Stim, Suppressor, Flares, Flashlight, Laser, NVG) neatly above ammo pill.
     {
         const std::string kFlash = activeBinds_ ? keyName(activeBinds_->key(BindAction::Flashlight)) : "T";
         const std::string kLaser = activeBinds_ ? keyName(activeBinds_->key(BindAction::Laser)) : "L";
         const std::string kNvg = activeBinds_ ? keyName(activeBinds_->key(BindAction::NightVision)) : "N";
         struct Tag { std::string txt; D2D1_COLOR_F col; bool on; };
-        const Tag tags[3] = {
+        const Tag tags[7] = {
+            {"CLAYMORE x" + std::to_string(p.claymores) + (gamepadActive_ ? " [LB]" : " [J]"), {1.0f, 0.48f, 0.24f, 1.0f}, p.claymores > 0},
+            {"STIM x" + std::to_string(p.medStims) + (gamepadActive_ ? " [RB]" : " [M]"),      {0.34f, 0.98f, 0.54f, 1.0f}, p.medStims > 0},
+            {gamepadActive_ ? "SUPP [K]" : "SUPP [K]", {0.72f, 0.84f, 0.98f, 1.0f}, p.isSuppressed()},
+            {"FLARE x" + std::to_string(p.flares) + " [H]", {1.0f, 0.36f, 0.30f, 1.0f}, p.flares > 0},
             {"FLASH [" + kFlash + "]", kAmber, flashlightOn_},
             {"LASER [" + kLaser + "]", kGreen, laserOn_},
             {"NVG [" + kNvg + "]",     kCyan,  nvgOn_},
@@ -1119,14 +1860,74 @@ void Renderer::drawAmmo(const Player& p) {
         float tx = x + pw;
         const float ty = y - sc(26);
         const float th = sc(20);
-        for (int i = 2; i >= 0; --i) {
+        for (int i = 6; i >= 0; --i) {
             if (!tags[i].on) continue;
-            float tw = textWidth(tags[i].txt, tfSmall_) + sc(16);
+            float tw = textWidth(tags[i].txt, tfSmall_) + sc(14);
             tx -= tw;
             glass(tx, ty, tw, th, sc(6), 0.78f);
             text(tags[i].txt, tx, ty, tw, th, tfSmall_, tags[i].col, DWRITE_TEXT_ALIGNMENT_CENTER);
-            tx -= sc(6);
+            tx -= sc(5);
         }
+    }
+}
+
+void Renderer::drawScorestreaks(const GameState& s, const Player& p) {
+    const float W = float(width_), H = float(height_);
+    const float dockW = sc(196), rowH = sc(30), gap = sc(4);
+    const float x = W - dockW - sc(16);
+    // Positioned cleanly mid-right, well clear of the weapon list below and killfeed above
+    const float topY = H * 0.44f;
+    const float uavRem = s.uavTimer[p.team == Team::T ? 0 : 1];
+
+    struct StreakRow {
+        const char* key;
+        const char* name;
+        int need;
+        bool ready;
+        bool active;
+        float activeSec;
+    };
+    const StreakRow rows[3] = {
+        {gamepadActive_ ? "D-UP" : "6", "RECON UAV",   3, p.uavReady,       uavRem > 0.0f, uavRem},
+        {gamepadActive_ ? "D-RT" : "7", "SUPPLY DROP", 5, p.supplyReady,    false,         0.0f},
+        {gamepadActive_ ? "D-DN" : "8", "ARTILLERY",   7, p.artilleryReady, false,         0.0f},
+    };
+
+    // Compact streak header pill
+    char hdr[40];
+    std::snprintf(hdr, sizeof(hdr), "STREAK  %d", p.killStreak);
+    text(hdr, x, topY - sc(20), dockW, sc(18), tfTiny_, p.killStreak > 0 ? kAccent : kFaintHud, DWRITE_TEXT_ALIGNMENT_TRAILING);
+
+    for (int i = 0; i < 3; ++i) {
+        const auto& r = rows[i];
+        const float y = topY + i * (rowH + gap);
+        const float prog = r.ready ? 1.0f : clampf(float(p.killStreak) / float(r.need), 0.0f, 1.0f);
+        glass(x, y, dockW, rowH, sc(7), r.ready ? 0.86f : 0.52f);
+        if (r.active) {
+            strokeRound(x + 0.5f, y + 0.5f, dockW - 1, rowH - 1, sc(7), rgba(0.28f, 0.96f, 0.58f, 0.90f), sc(1.4f));
+        } else if (r.ready) {
+            const float pulse = 0.65f + 0.35f * std::sin(frameTime_ * 6.5f);
+            strokeRound(x + 0.5f, y + 0.5f, dockW - 1, rowH - 1, sc(7), rgba(0.98f, 0.68f, 0.16f, pulse), sc(1.5f));
+        }
+        // Subtle progress fill along bottom edge
+        fillRect(x + sc(6), y + rowH - sc(3.5f), (dockW - sc(12)) * prog, sc(2.5f),
+                 r.active ? kGreen : (r.ready ? kAccent : rgba(0.55f, 0.62f, 0.72f, 0.45f)));
+
+        const float capW = keyCap(x + sc(8), y + rowH * 0.5f, r.key, tfTiny_);
+        textS(r.name, x + sc(14) + capW, y, sc(112), rowH - sc(2), tfTiny_, r.ready || r.active ? kWhite : kDim);
+
+        char st[20];
+        D2D1_COLOR_F stCol = kFaintHud;
+        if (r.active) {
+            std::snprintf(st, sizeof(st), "%.0fs", std::ceil(r.activeSec));
+            stCol = kGreen;
+        } else if (r.ready) {
+            std::snprintf(st, sizeof(st), "READY");
+            stCol = kAccent;
+        } else {
+            std::snprintf(st, sizeof(st), "%d/%d", std::min(p.killStreak, r.need), r.need);
+        }
+        text(st, x + dockW - sc(54), y, sc(46), rowH - sc(2), tfTiny_, stCol, DWRITE_TEXT_ALIGNMENT_TRAILING);
     }
 }
 
@@ -1137,9 +1938,9 @@ void Renderer::drawPrompts(const GameState& s, const Player& p) {
     float progress = -1.0f;
     std::string progressLabel;
 
-    const std::string useKey = activeBinds_ ? keyName(activeBinds_->key(BindAction::Use)) : "E";
-    const std::string fireKey = activeBinds_ ? keyName(activeBinds_->key(BindAction::Fire)) : "LMB";
-    const std::string buyKey = activeBinds_ ? keyName(activeBinds_->key(BindAction::Loadout)) : "B";
+    const std::string useKey = gamepadActive_ ? "X" : (activeBinds_ ? keyName(activeBinds_->key(BindAction::Use)) : "E");
+    const std::string fireKey = gamepadActive_ ? "RT" : (activeBinds_ ? keyName(activeBinds_->key(BindAction::Fire)) : "LMB");
+    const std::string buyKey = gamepadActive_ ? "BACK" : (activeBinds_ ? keyName(activeBinds_->key(BindAction::Loadout)) : "B");
 
     if (s.phase == Phase::Live) {
         char lbl;
@@ -1248,7 +2049,7 @@ void Renderer::drawBuyMenu(const GameState& s, const Player& p, POINT mouse) {
         {"PISTOLS", {}},
         {"RIFLES", {}},
         {"SNIPERS", {}},
-        {"GRENADES", {WeaponId::HeGrenade, WeaponId::Flashbang, WeaponId::SmokeGrenade, WeaponId::Molotov, WeaponId::Incendiary}},
+        {"GRENADES", {WeaponId::HeGrenade, WeaponId::Flashbang, WeaponId::SmokeGrenade}},
     };
     for (WeaponId id : kArsenalGuns) {
         WeaponCategory cat = getWeaponSpec(id).category;
@@ -1316,7 +2117,7 @@ void Renderer::drawBuyMenu(const GameState& s, const Player& p, POINT mouse) {
     button(px + pw - sc(150), py + ph - sc(96), sc(126), sc(44), "CLOSE", {UiAction::CloseBuy, 0}, mouse);
 }
 
-void Renderer::drawScoreboard(const GameState& s, int localId) {
+void Renderer::drawScoreboard(const GameState& s, int localId, bool toggleMode) {
     float W = float(width_), H = float(height_);
     const bool versus = s.mode == GameMode::Versus;
     const bool history = !versus || s.versus.objective == Objective::Bomb; // the strip of past rounds
@@ -1325,7 +2126,7 @@ void Renderer::drawScoreboard(const GameState& s, int localId) {
     // Full teams get tighter rows, so 24 players fit on the screen.
     const float rowH = count[0] + count[1] > 16 ? sc(23) : (count[0] + count[1] > 10 ? sc(28) : sc(34));
     const float pw = sc(980);
-    const float ph = sc(124) + rowH * (count[0] + count[1]) + rowH * 2 + sc(40) + (history ? sc(40) : 0.0f);
+    const float ph = sc(142) + rowH * (count[0] + count[1]) + rowH * 2 + sc(40) + (history ? sc(40) : 0.0f);
     const float px = W * 0.5f - pw * 0.5f, py = std::max(sc(70), H * 0.5f - ph * 0.5f - sc(20));
     glass(px, py, pw, ph, sc(14), 0.90f);
     const Player* local = findPlayer(s, localId);
@@ -1333,17 +2134,20 @@ void Renderer::drawScoreboard(const GameState& s, int localId) {
 
     fillRect(px + sc(28), py + sc(22), sc(40), sc(4), kAmber);
     fillRect(px + sc(72), py + sc(22), sc(12), sc(4), kCyan);
+    text("LEADERBOARD", px + sc(94), py + sc(14), sc(200), sc(20), tfSmall_, kAmber);
     char buf[128];
     if (versus && s.versus.objective == Objective::Flag) std::snprintf(buf, sizeof(buf), "Capture the Flag");
+    else if (versus && s.versus.objective == Objective::Domination) std::snprintf(buf, sizeof(buf), "Domination  \xC2\xB7  First to %d", VersusConfig::kDomPointsToWin);
+    else if (versus && s.versus.objective == Objective::GunGame) std::snprintf(buf, sizeof(buf), "Gun Game  \xC2\xB7  %d Weapon Escalation", VersusConfig::kGunGameTiers);
     else if (versus && s.versus.objective == Objective::Points) std::snprintf(buf, sizeof(buf), "Team Points  \xC2\xB7  First to %d", VersusConfig::kPointsToWin);
     else if (versus) std::snprintf(buf, sizeof(buf), "Bomb  \xC2\xB7  Round %d", s.round);
     else std::snprintf(buf, sizeof(buf), "Competitive  \xC2\xB7  Round %d", s.round);
-    text(buf, px + sc(28), py + sc(30), pw, sc(40), tfLarge_, kWhite);
-    text(getGameMap().name, px, py + sc(38), pw - sc(28), sc(30), tfBody_, kDim, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    text(buf, px + sc(28), py + sc(34), pw, sc(40), tfLarge_, kWhite);
+    text(getGameMap().name, px, py + sc(42), pw - sc(28), sc(30), tfBody_, kDim, DWRITE_TEXT_ALIGNMENT_TRAILING);
 
     float colName = px + sc(60), colMoney = px + sc(470), colK = px + sc(600), colA = px + sc(680), colD = px + sc(760),
           colS = px + sc(850);
-    float y = py + sc(84);
+    float y = py + sc(88);
     if (!s.freeArsenal) text("MONEY", colMoney, y, sc(100), rowH, tfSmall_, kFaintHud);
     if (versus) text("RESPAWNS", colMoney, y, sc(110), rowH, tfSmall_, kFaintHud);
     text("K", colK, y, sc(60), rowH, tfSmall_, kFaintHud);
@@ -1391,39 +2195,53 @@ void Renderer::drawScoreboard(const GameState& s, int localId) {
         y += sc(10);
     }
 
-    // Round history strip (rounds only)
-    if (!history) return;
-    float hx = px + sc(20), hy = y + sc(6);
-    float cell = sc(30);
-    for (const RoundRecord& r : s.roundHistory) {
-        D2D1_COLOR_F tc = teamColor(r.winner);
-        fillRound(hx, hy, cell - sc(4), cell - sc(4), sc(4), rgba(tc.r, tc.g, tc.b, 0.85f));
-        const char* glyph = "X";
-        switch (r.reason) {
-        case RoundEndReason::BombExploded: glyph = "B"; break;
-        case RoundEndReason::BombDefused: glyph = "D"; break;
-        case RoundEndReason::TimeExpired: glyph = "T"; break;
-        default: break;
+    // Round history strip (rounds only) + close hint
+    if (history) {
+        float hx = px + sc(20), hy = y + sc(6);
+        float cell = sc(30);
+        for (const RoundRecord& r : s.roundHistory) {
+            D2D1_COLOR_F tc = teamColor(r.winner);
+            fillRound(hx, hy, cell - sc(4), cell - sc(4), sc(4), rgba(tc.r, tc.g, tc.b, 0.85f));
+            const char* glyph = "X";
+            switch (r.reason) {
+            case RoundEndReason::BombExploded: glyph = "B"; break;
+            case RoundEndReason::BombDefused: glyph = "D"; break;
+            case RoundEndReason::TimeExpired: glyph = "T"; break;
+            default: break;
+            }
+            text(glyph, hx, hy, cell - sc(4), cell - sc(4), tfSmall_, rgba(0, 0, 0, 0.85f), DWRITE_TEXT_ALIGNMENT_CENTER);
+            hx += cell;
         }
-        text(glyph, hx, hy, cell - sc(4), cell - sc(4), tfSmall_, rgba(0, 0, 0, 0.85f), DWRITE_TEXT_ALIGNMENT_CENTER);
-        hx += cell;
+    }
+    if (s.phase != Phase::MatchOver) {
+        const std::string lbKey = activeBinds_ ? keyName(activeBinds_->key(BindAction::Scoreboard)) : "TAB";
+        const std::string hint = (toggleMode ? "Press " : "Release ") + lbKey + (toggleMode ? " or Esc to close" : " to close");
+        text(hint, px + sc(28), py + ph - sc(30), pw - sc(56), sc(22), tfSmall_, kFaintHud, DWRITE_TEXT_ALIGNMENT_TRAILING);
     }
 }
 
-void Renderer::drawMatchOver(const GameState& s, POINT mouse) {
+void Renderer::drawMatchOver(const GameState& s, POINT mouse, bool watchAi) {
     float W = float(width_);
     const Player* local = humanPlayer(s);
+    const bool aiView = watchAi || !local;
     bool won = local && local->team == s.matchWinner && !s.matchDraw;
     const float pw = sc(640), ph = sc(190);
     const float px = W * 0.5f - pw * 0.5f, py = sc(12);
     glass(px, py, pw, ph, sc(14), 0.92f);
-    const D2D1_COLOR_F wc = s.matchDraw ? kAmber : (won ? kGreen : kRed);
+    const D2D1_COLOR_F wc = s.matchDraw ? kAmber : (aiView ? teamColor(s.matchWinner) : (won ? kGreen : kRed));
     fillRound(px + pw * 0.5f - sc(40), py + sc(14), sc(80), sc(4), sc(2), wc);
-    text(s.matchDraw ? "DRAW" : (won ? "VICTORY" : "DEFEAT"), px, py + sc(14), pw, sc(70), tfHuge_, wc, DWRITE_TEXT_ALIGNMENT_CENTER);
+    std::string title;
+    if (s.matchDraw) title = "DRAW";
+    else if (aiView) title = std::string(teamName(s.matchWinner)) + " WINS";
+    else title = won ? "VICTORY" : "DEFEAT";
+    text(title, px, py + sc(14), pw, sc(70), tfHuge_, wc, DWRITE_TEXT_ALIGNMENT_CENTER);
     char buf[128];
     if (s.mode == GameMode::Versus) {
         const RoundEndReason why = s.roundHistory.empty() ? RoundEndReason::None : s.roundHistory.back().reason;
-        const char* unit = s.versus.objective == Objective::Flag ? "captures" : (s.versus.objective == Objective::Bomb ? "rounds" : "points");
+        const char* unit = s.versus.objective == Objective::Flag ? "captures"
+                         : s.versus.objective == Objective::Bomb ? "rounds"
+                         : s.versus.objective == Objective::GunGame ? "tiers"
+                                                                    : "points";
         const char* how = why == RoundEndReason::TimeExpired ? "Time ran out  \xC2\xB7  " : "";
         if (s.matchDraw) std::snprintf(buf, sizeof(buf), "%sLevel at %d %s each", how, s.scoreT, unit);
         else {
@@ -1438,7 +2256,7 @@ void Renderer::drawMatchOver(const GameState& s, POINT mouse) {
     text(buf, px, py + sc(80), pw, sc(34), tfBody_, kWhite, DWRITE_TEXT_ALIGNMENT_CENTER);
     const float bw = sc(260), bh = sc(52), gap = sc(16);
     const float bx = px + pw * 0.5f - bw - gap * 0.5f, by = py + ph - bh - sc(18);
-    menuButton(bx, by, bw, bh, "PLAY AGAIN", {UiAction::RestartMatch, 0}, mouse, 1, tfMed_);
+    menuButton(bx, by, bw, bh, aiView ? "WATCH AGAIN" : "PLAY AGAIN", {UiAction::RestartMatch, 0}, mouse, 1, tfMed_);
     menuButton(bx + bw + gap, by, bw, bh, "MAIN MENU", {UiAction::ReturnToMenu, 0}, mouse, 0, tfMed_);
 }
 
@@ -1446,60 +2264,99 @@ void Renderer::drawPauseMenu(const UiSettings& settings, bool muted, bool editor
                              int settingsTab, bool fromMainMenu, int rebindAction, float keybindScroll,
                              const std::string& levelName, const std::string& botBrainSummary) {
     const float W = float(width_), H = float(height_);
-    // In Menu Design (tab 3) keep the surrounding backdrop lighter so changes to characters, wraps, blur & darkness are visible live!
-    fillRect(0, 0, W, H, rgba(0.008f, 0.010f, 0.012f, (fromMainMenu && settingsTab == 3) ? 0.36f : 0.80f));
-    fillGradient(0, 0, W, H * 0.5f, rgba(0, 0, 0, 0.30f), rgba(0, 0, 0, 0.0f), true);
-    const float pw = sc(1080), ph = sc(740);
-    const float px = W * 0.5f - pw * 0.5f, py = H * 0.5f - ph * 0.5f;
-    glass(px, py, pw, ph, sc(14), 0.94f);
-
-    // Left: the title and navigation buttons.
-    const float lx = px + sc(38), lw = sc(300);
-    fillRect(lx, py + sc(36), sc(48), sc(4), kAmber);
-    fillRect(lx + sc(54), py + sc(36), sc(14), sc(4), kCyan);
-    text(fromMainMenu ? "SETTINGS" : "PAUSED", lx - sc(2), py + sc(46), lw, sc(68), tfHuge_, kWhite);
-    text(fromMainMenu ? "Esc to close" : "Esc to resume", lx, py + sc(114), lw, sc(24), tfSmall_, kFaintHud);
-    float y = py + sc(162);
-    if (fromMainMenu) {
-        menuButton(lx, y, lw, sc(62), "BACK TO MENU", {UiAction::CloseSettings, 0}, mouse, 1, tfLarge_);
-        y += sc(62) + sc(22);
-    } else {
-        menuButton(lx, y, lw, sc(62), "RESUME", {UiAction::ResumeGame, 0}, mouse, 1, tfLarge_);
-        y += sc(62) + sc(22);
-        if (!netClient) {
-            menuButton(lx, y, lw, sc(50), "RESTART MATCH", {UiAction::RestartMatch, 0}, mouse, 0, tfMed_);
-            y += sc(50) + sc(10);
+    // When editing Menu Design from the Main Menu, dock a sleek compact panel to the far left with no dimming over the
+    // right side so both menu players, their weapons/wraps, and the live backdrop stay completely unobstructed.
+    const bool dockLeft = fromMainMenu && settingsTab == 3;
+    const float pw = dockLeft ? sc(636) : sc(1080);
+    const float ph = dockLeft ? std::min(H - sc(32), sc(716)) : sc(740);
+    const float px = dockLeft ? sc(16) : (W * 0.5f - pw * 0.5f);
+    const float py = H * 0.5f - ph * 0.5f;
+    if (dockLeft) {
+        // Click-and-drag area over the open right-hand 3D stage to move characters directly on screen.
+        const float stageX = px + pw + sc(8);
+        if (W > stageX) {
+            clickTargets_.push_back({stageX, 0.0f, W - stageX, H, {UiAction::MenuStageDrag, 0}});
+            const float hintW = sc(390), hintH = sc(30);
+            const float hintX = W - hintW - sc(18), hintY = H - hintH - sc(16);
+            fillRound(hintX, hintY, hintW, hintH, sc(7), rgba(0.014f, 0.017f, 0.021f, 0.80f));
+            strokeRound(hintX + 0.5f, hintY + 0.5f, hintW - 1.0f, hintH - 1.0f, sc(7), rgba(1, 1, 1, 0.14f));
+            text("DRAG CHARACTER TO MOVE  \xC2\xB7  SCROLL FOR DEPTH", hintX, hintY, hintW, hintH, tfSmall_, kDim,
+                 DWRITE_TEXT_ALIGNMENT_CENTER);
         }
-        menuButton(lx, y, lw, sc(50), editorTest ? "BACK TO EDITOR" : "MAIN MENU", {UiAction::ReturnToMenu, 0}, mouse, 0, tfMed_);
-        y += sc(50) + sc(10);
-        menuButton(lx, y, lw, sc(50), "QUIT TO DESKTOP", {UiAction::QuitGame, 0}, mouse, 0, tfMed_);
-        y += sc(50) + sc(18);
+        fillGradient(0, 0, px + pw + sc(80), H, rgba(0.008f, 0.010f, 0.012f, 0.45f), rgba(0.008f, 0.010f, 0.012f, 0.0f), false);
+    } else {
+        fillRect(0, 0, W, H, rgba(0.008f, 0.010f, 0.012f, 0.80f));
+        fillGradient(0, 0, W, H * 0.5f, rgba(0.0f, 0.0f, 0.0f, 0.30f), rgba(0.0f, 0.0f, 0.0f, 0.0f), true);
     }
-    // GPU hardware badge on the left sidebar so players can see their graphics card and live MSAA/Shadow tier.
-    if (!gpuName_.empty()) {
-        const float gy = py + ph - sc(124);
-        fillRound(lx, gy, lw, sc(86), sc(10), rgba(1, 1, 1, 0.045f));
-        strokeRound(lx + 0.5f, gy + 0.5f, lw - 1, sc(86) - 1, sc(10), kEdge);
-        text("GRAPHICS ADAPTER", lx + sc(14), gy + sc(10), lw - sc(28), sc(18), tfSmall_, kFaintHud);
-        text(gpuName_, lx + sc(14), gy + sc(30), lw - sc(28), sc(24), tfSmall_, kWhite);
-        char ginfo[96];
-        std::snprintf(ginfo, sizeof(ginfo), "%d MB VRAM  \xC2\xB7  %dx%d  \xC2\xB7  %ux MSAA", gpuVramMb_, sceneW_, sceneH_, msaaSamples_);
-        text(ginfo, lx + sc(14), gy + sc(56), lw - sc(28), sc(20), tfSmall_, kCyan);
-    }
-    fillRect(px + sc(374), py + sc(34), sc(1), ph - sc(68), kEdge);
+    glass(px, py, pw, ph, sc(14), dockLeft ? 0.90f : 0.94f);
 
-    // Right: tabbed settings (GRAPHICS | CONTROLS | GAME & AUDIO | MENU DESIGN).
-    const float rx = px + sc(404), rw = pw - sc(404) - sc(36);
+    float rx, rw, tabsY, ryStart;
+    if (dockLeft) {
+        // Compact header bar across the top of the far-left Menu Design panel.
+        const float hx = px + sc(18);
+        fillRect(hx, py + sc(14), sc(36), sc(3), kAmber);
+        fillRect(hx + sc(40), py + sc(14), sc(12), sc(3), kCyan);
+        text("MENU DESIGN", hx - sc(1), py + sc(20), sc(260), sc(34), tfLarge_, kWhite);
+        text("Esc to close", hx + sc(268), py + sc(28), sc(120), sc(22), tfSmall_, kFaintHud);
+        menuButton(px + pw - sc(18) - sc(144), py + sc(18), sc(144), sc(36), "BACK TO MENU", {UiAction::CloseSettings, 0}, mouse, 1, tfSmall_);
+        rx = px + sc(18);
+        rw = pw - sc(36);
+        tabsY = py + sc(64);
+        ryStart = py + sc(112);
+    } else {
+        // Left: the title and navigation buttons.
+        const float lx = px + sc(38), lw = sc(300);
+        fillRect(lx, py + sc(36), sc(48), sc(4), kAmber);
+        fillRect(lx + sc(54), py + sc(36), sc(14), sc(4), kCyan);
+        text(fromMainMenu ? "SETTINGS" : "PAUSED", lx - sc(2), py + sc(46), lw, sc(68), tfHuge_, kWhite);
+        text(fromMainMenu ? "Esc to close" : "Esc to resume", lx, py + sc(114), lw, sc(24), tfSmall_, kFaintHud);
+        float y = py + sc(162);
+        if (fromMainMenu) {
+            menuButton(lx, y, lw, sc(62), "BACK TO MENU", {UiAction::CloseSettings, 0}, mouse, 1, tfLarge_);
+            y += sc(62) + sc(22);
+        } else {
+            menuButton(lx, y, lw, sc(62), "RESUME", {UiAction::ResumeGame, 0}, mouse, 1, tfLarge_);
+            y += sc(62) + sc(22);
+            if (!netClient) {
+                menuButton(lx, y, lw, sc(50), "RESTART MATCH", {UiAction::RestartMatch, 0}, mouse, 0, tfMed_);
+                y += sc(50) + sc(10);
+            }
+            menuButton(lx, y, lw, sc(50), editorTest ? "BACK TO EDITOR" : "MAIN MENU", {UiAction::ReturnToMenu, 0}, mouse, 0, tfMed_);
+            y += sc(50) + sc(10);
+            menuButton(lx, y, lw, sc(50), "QUIT TO DESKTOP", {UiAction::QuitGame, 0}, mouse, 0, tfMed_);
+            y += sc(50) + sc(18);
+        }
+        // GPU hardware badge on the left sidebar so players can see their graphics card and live MSAA/Shadow tier.
+        if (!gpuName_.empty()) {
+            const float gy = py + ph - sc(124);
+            fillRound(lx, gy, lw, sc(86), sc(10), rgba(1, 1, 1, 0.045f));
+            strokeRound(lx + 0.5f, gy + 0.5f, lw - 1, sc(86) - 1, sc(10), kEdge);
+            text("GRAPHICS ADAPTER", lx + sc(14), gy + sc(10), lw - sc(28), sc(18), tfSmall_, kFaintHud);
+            text(gpuName_, lx + sc(14), gy + sc(30), lw - sc(28), sc(24), tfSmall_, kWhite);
+            char ginfo[96];
+            std::snprintf(ginfo, sizeof(ginfo), "%d MB VRAM  \xC2\xB7  %dx%d  \xC2\xB7  %ux MSAA", gpuVramMb_, sceneW_, sceneH_, msaaSamples_);
+            text(ginfo, lx + sc(14), gy + sc(56), lw - sc(28), sc(20), tfSmall_, kCyan);
+        }
+        fillRect(px + sc(374), py + sc(34), sc(1), ph - sc(68), kEdge);
+
+        rx = px + sc(404);
+        rw = pw - sc(404) - sc(36);
+        tabsY = py + sc(28);
+        ryStart = py + sc(84);
+    }
+
+    // Tabbed settings (GRAPHICS | CONTROLS | GAME & AUDIO | MENU DESIGN).
     const float tabGap = sc(6), tabW = (rw - tabGap * 3.0f) / 4.0f;
-    menuButton(rx, py + sc(28), tabW, sc(42), "GRAPHICS", {UiAction::SettingsTab, 1}, mouse, settingsTab == 1 ? 2 : 0, tfSmall_);
-    menuButton(rx + (tabW + tabGap), py + sc(28), tabW, sc(42), "CONTROLS", {UiAction::SettingsTab, 2}, mouse, settingsTab == 2 ? 2 : 0, tfSmall_);
-    menuButton(rx + (tabW + tabGap) * 2.0f, py + sc(28), tabW, sc(42), "GAME & AUDIO", {UiAction::SettingsTab, 0}, mouse, settingsTab == 0 ? 2 : 0,
+    const float tabH = dockLeft ? sc(36) : sc(42);
+    menuButton(rx, tabsY, tabW, tabH, "GRAPHICS", {UiAction::SettingsTab, 1}, mouse, settingsTab == 1 ? 2 : 0, tfSmall_);
+    menuButton(rx + (tabW + tabGap), tabsY, tabW, tabH, "CONTROLS", {UiAction::SettingsTab, 2}, mouse, settingsTab == 2 ? 2 : 0, tfSmall_);
+    menuButton(rx + (tabW + tabGap) * 2.0f, tabsY, tabW, tabH, "GAME & AUDIO", {UiAction::SettingsTab, 0}, mouse, settingsTab == 0 ? 2 : 0,
                tfSmall_);
-    menuButton(rx + (tabW + tabGap) * 3.0f, py + sc(28), tabW, sc(42), "MENU DESIGN", {UiAction::SettingsTab, 3}, mouse, settingsTab == 3 ? 2 : 0,
+    menuButton(rx + (tabW + tabGap) * 3.0f, tabsY, tabW, tabH, "MENU DESIGN", {UiAction::SettingsTab, 3}, mouse, settingsTab == 3 ? 2 : 0,
                tfSmall_);
 
-    const float rowH = sc(48), gap = sc(7);
-    float ry = py + sc(84);
+    const float rowH = (settingsTab == 1) ? sc(33.5f) : sc(48), gap = (settingsTab == 1) ? sc(3.0f) : sc(7);
+    float ry = ryStart;
     const float re = rx + rw - sc(10);
     const float bsz = sc(34);
     const float valW = sc(170);
@@ -1527,7 +2384,7 @@ void Renderer::drawPauseMenu(const UiSettings& settings, bool muted, bool editor
         const bool hover = mouse.x >= rx && mouse.x <= rx + rw && mouse.y >= ry && mouse.y <= ry + rowH;
         rowBg(hover);
         text(label, rx + sc(18), ry, sc(300), rowH, tfBody_, kWhite);
-        const float vw = std::max(sc(96), textWidth(value, tfBody_) + sc(28)), vh = sc(30);
+        const float vw = std::max(sc(96), textWidth(value, tfBody_) + sc(28)), vh = std::min(sc(28), rowH - sc(7));
         const float vx = re - vw, vy = ry + (rowH - vh) * 0.5f;
         fillRound(vx, vy, vw, vh, vh * 0.5f, on ? rgba(0.98f, 0.64f, 0.16f, 0.22f) : rgba(1, 1, 1, 0.08f));
         strokeRound(vx + 0.5f, vy + 0.5f, vw - 1, vh - 1, vh * 0.5f, on ? kAmber : rgba(1, 1, 1, 0.25f));
@@ -1574,13 +2431,63 @@ void Renderer::drawPauseMenu(const UiSettings& settings, bool muted, bool editor
         static const char* kMood[] = {"DAYLIGHT", "GOLDEN HOUR", "OVERCAST", "NIGHT OPS [F8]"};
         toggle("Lighting mood", kMood[std::clamp(settings.lightingMood, 0, 3)], settings.lightingMood > 0, {UiAction::CycleLightingMood, 0});
 
+        static const char* kWeather[] = {"CLEAR", "RAIN & PUDDLES", "SANDSTORM", "MIST [F9]"};
+        toggle("Weather", kWeather[std::clamp(settings.weather, 0, 3)], settings.weather > 0, {UiAction::CycleWeather, 0});
+
+        toggle("Photorealism (SSGI/AgX)", settings.realismFx ? "ON" : "OFF", settings.realismFx, {UiAction::ToggleRealismFx, 0});
+        toggle("PiP optical scopes", settings.pipScopes ? "ON (DUAL RENDER)" : "OFF", settings.pipScopes, {UiAction::TogglePipScopes, 0});
         toggle("Gun reflections", settings.gunReflections ? "ON" : "OFF", settings.gunReflections, {UiAction::ToggleGunReflections, 0});
+        toggle("Comic Mall style", settings.comicPencilArt ? "PENCIL ART" : "COLOR", settings.comicPencilArt,
+               {UiAction::ToggleComicPencilArt, 0});
         toggle("VSync", settings.vsync ? "ON" : "OFF", settings.vsync, {UiAction::ToggleVsync, 0});
         toggle("FPS counter", settings.showFps ? "ON" : "OFF", settings.showFps, {UiAction::ToggleFps, 0});
     } else if (settingsTab == 2) {
+        // ---- Native XInput Controller strip cleanly above the scrollable Keyboard/Mouse bindings ----
+        const float gpY = py + sc(84);
+        const float gpH = sc(96);
+        fillRound(rx, gpY, rw, gpH, sc(9), rgba(0.03f, 0.045f, 0.065f, 0.78f));
+        strokeRound(rx + 0.5f, gpY + 0.5f, rw - 1, gpH - 1, sc(9),
+                    gamepadConnected_ ? rgba(0.28f, 0.94f, 0.58f, 0.65f) : rgba(0.28f, 0.84f, 1.0f, 0.30f));
+        fillRound(rx, gpY + sc(10), sc(4), gpH - sc(20), sc(2), gamepadConnected_ ? kGreen : kCyan);
+        text("XINPUT CONTROLLER (XBOX / GAMEPAD)", rx + sc(16), gpY + sc(8), rw - sc(180), sc(20), tfSmall_, kWhite);
+        const char* gpSt = gamepadConnected_ ? "CONNECTED" : "PLUG & PLAY";
+        const D2D1_COLOR_F gpCol = gamepadConnected_ ? kGreen : kCyan;
+        fillRound(rx + rw - sc(118), gpY + sc(8), sc(104), sc(20), sc(4), rgba(gpCol.r * 0.2f, gpCol.g * 0.2f, gpCol.b * 0.2f, 0.85f));
+        text(gpSt, rx + rw - sc(118), gpY + sc(8), sc(104), sc(20), tfTiny_, gpCol, DWRITE_TEXT_ALIGNMENT_CENTER);
+
+        // 3 compact inline controls: Look Sens stepper, Aim Assist toggle, Rumble toggle
+        const float cy = gpY + sc(34), ch = sc(30);
+        const float segW = (rw - sc(40)) / 3.0f;
+        // 1) Look Sens
+        {
+            const float sx = rx + sc(14);
+            text("LOOK", sx, cy, sc(46), ch, tfTiny_, kDim);
+            menuButton(sx + sc(44), cy, sc(26), ch, "-", {UiAction::CtrlSensDown, 0}, mouse, 0, tfSmall_);
+            char cs[24];
+            std::snprintf(cs, sizeof(cs), "%.2fx", settings.controllerSens);
+            text(cs, sx + sc(72), cy, sc(50), ch, tfSmall_, kWhite, DWRITE_TEXT_ALIGNMENT_CENTER);
+            menuButton(sx + sc(124), cy, sc(26), ch, "+", {UiAction::CtrlSensUp, 0}, mouse, 0, tfSmall_);
+        }
+        // 2) Aim Assist
+        {
+            const float sx = rx + sc(16) + segW;
+            const std::string lbl = std::string("AIM ASSIST: ") + (settings.controllerAimAssist ? "ON" : "OFF");
+            menuButton(sx, cy, segW - sc(8), ch, lbl.c_str(), {UiAction::ToggleCtrlAimAssist, 0}, mouse,
+                       settings.controllerAimAssist ? 2 : 0, tfTiny_);
+        }
+        // 3) Haptic Rumble
+        {
+            const float sx = rx + sc(18) + segW * 2.0f;
+            const std::string lbl = std::string("RUMBLE: ") + (settings.controllerVibration ? "ON" : "OFF");
+            menuButton(sx, cy, segW - sc(8), ch, lbl.c_str(), {UiAction::ToggleCtrlVibration, 0}, mouse,
+                       settings.controllerVibration ? 2 : 0, tfTiny_);
+        }
+        text("LT/RT: Aim/Fire  \xC2\xB7  A: Jump  \xC2\xB7  B: Crouch/Prone  \xC2\xB7  X: Reload/Use  \xC2\xB7  Y: Swap  \xC2\xB7  LB/RB: Gear  \xC2\xB7  D-Pad: Streaks/Squad",
+             rx + sc(16), gpY + sc(70), rw - sc(32), sc(20), tfTiny_, kDim);
+
         // Scrollable Keybindings Editor (keyboard + mouse buttons, auto-swaps conflicts, persisted in settings.txt).
-        const float listY = py + sc(84);
-        const float listH = ph - sc(84) - sc(74);
+        const float listY = gpY + gpH + sc(10);
+        const float listH = std::max(sc(120), ph - (listY - py) - sc(74));
         const float listW = rw - sc(16);
         keybindListRect_ = {rx, listY, rw, listH, {}};
 
@@ -1660,23 +2567,23 @@ void Renderer::drawPauseMenu(const UiSettings& settings, bool muted, bool editor
         const float footY = py + ph - sc(56);
         fillRect(rx, footY - sc(10), rw, 1.0f, kEdge);
         const char* hint = rebindAction >= 0
-                               ? "Press any keyboard key or mouse button  \xC2\xB7  Esc to cancel"
-                               : "Click an action to rebind  \xC2\xB7  Scroll for all controls  \xC2\xB7  Conflicts auto-swap";
+                               ? "Press any key or mouse button  \xC2\xB7  Esc to cancel"
+                               : "Click to rebind  \xC2\xB7  Scroll list  \xC2\xB7  Conflicts swap";
         text(hint, rx + sc(4), footY, rw - sc(184), sc(36), tfSmall_, rebindAction >= 0 ? kAmber : kFaintHud);
         menuButton(rx + rw - sc(172), footY, sc(172), sc(36), "RESET DEFAULTS", {UiAction::ResetKeybinds, 0}, mouse, 0, tfSmall_);
     } else if (settingsTab == 3) {
-        // ---- Menu Design: Independent Menu Players, Weapons, Wraps, Poses, Rotation & Custom Backdrop ----
-        const float mRowH = sc(34), mGap = sc(4), mBsz = sc(28);
+        // ---- Menu Design: Independent Menu Players, Weapons, Wraps, Poses, Rotation, Screen Position & Custom Backdrop ----
+        const float mRowH = sc(31), mGap = sc(3.5f), mBsz = sc(25);
         auto mRowBg = [&]() { fillRound(rx, ry, rw, mRowH, sc(7), rgba(1, 1, 1, 0.035f)); };
         auto subHead = [&](const char* hdr) {
-            fillRect(rx + sc(4), ry + sc(7), sc(14), sc(2.5f), kAmber);
-            text(hdr, rx + sc(24), ry, rw - sc(24), sc(18), tfSmall_, kAmber);
-            ry += sc(21);
+            fillRect(rx + sc(4), ry + sc(6), sc(14), sc(2.5f), kAmber);
+            text(hdr, rx + sc(24), ry, rw - sc(24), sc(17), tfSmall_, kAmber);
+            ry += sc(19);
         };
         auto cycleStep = [&](const char* label, const std::string& val, UiAction prevAct, UiAction nextAct) {
             mRowBg();
-            text(label, rx + sc(14), ry, sc(195), mRowH, tfSmall_, kWhite);
-            const float vw2 = sc(250);
+            text(label, rx + sc(14), ry, sc(165), mRowH, tfSmall_, kWhite);
+            const float vw2 = dockLeft ? sc(224) : sc(250);
             const float px2 = re - mBsz;
             const float vx2 = px2 - sc(6) - vw2;
             const float mx2 = vx2 - sc(6) - mBsz;
@@ -1688,9 +2595,9 @@ void Renderer::drawPauseMenu(const UiSettings& settings, bool muted, bool editor
         auto poseYawRow = [&](int poseIdx, int yawDeg, UiAction poseAct, UiAction yawPrev, UiAction yawNext) {
             static const char* kPoseNames[4] = {"STANDING", "CROUCH", "AIMING", "HIDDEN"};
             mRowBg();
-            text("Pose & Angle", rx + sc(14), ry, sc(150), mRowH, tfSmall_, kWhite);
+            text("Pose / Angle", rx + sc(14), ry, sc(112), mRowH, tfSmall_, kWhite);
             const float px2 = re - mBsz;
-            const float angW = sc(64);
+            const float angW = dockLeft ? sc(54) : sc(64);
             const float angX = px2 - sc(4) - angW;
             const float mx2 = angX - sc(4) - mBsz;
             menuButton(mx2, ry + (mRowH - mBsz) * 0.5f, mBsz, mBsz, "<", yawPrev, mouse, 0, tfSmall_);
@@ -1698,12 +2605,35 @@ void Renderer::drawPauseMenu(const UiSettings& settings, bool muted, bool editor
             std::snprintf(buf, sizeof(buf), "%+d\xC2\xB0", yawDeg);
             text(buf, angX, ry, angW, mRowH, tfSmall_, kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
             // Compact 4-button pose bar
-            const float poseX = rx + sc(170), poseAvail = mx2 - poseX - sc(12);
+            const float poseX = rx + (dockLeft ? sc(130) : sc(170)), poseAvail = mx2 - poseX - sc(10);
             const float pGap = sc(4), pW = (poseAvail - pGap * 3.0f) / 4.0f;
             const int curPose = std::clamp(poseIdx, 0, 3);
             for (int pi = 0; pi < 4; ++pi) {
                 menuButton(poseX + pi * (pW + pGap), ry + (mRowH - mBsz) * 0.5f, pW, mBsz, kPoseNames[pi],
                            {poseAct.type, pi}, mouse, curPose == pi ? 2 : 0, tfSmall_);
+            }
+            ry += mRowH + mGap;
+        };
+        auto posRow = [&](float posX, float posY, float posZ, UiAction::Type ax, UiAction::Type ay, UiAction::Type az) {
+            mRowBg();
+            text("Position", rx + sc(14), ry, sc(96), mRowH, tfSmall_, kWhite);
+            const float gx0 = rx + sc(118);
+            const float gGap = sc(10);
+            const float gW = (re - gx0 - gGap * 2.0f) / 3.0f;
+            const struct { const char* tag; float v; UiAction::Type act; } axes[3] = {
+                {"X", posX, ax}, {"Y", posY, ay}, {"Z", posZ, az}
+            };
+            for (int ai = 0; ai < 3; ++ai) {
+                const float gx = gx0 + ai * (gW + gGap);
+                text(axes[ai].tag, gx, ry, sc(16), mRowH, tfSmall_, kAmber);
+                const float lx = gx + sc(18);
+                const float rx2 = gx + gW - mBsz;
+                const float vx = lx + mBsz + sc(2);
+                const float vw = std::max(sc(32), rx2 - vx - sc(2));
+                menuButton(lx, ry + (mRowH - mBsz) * 0.5f, mBsz, mBsz, "<", {axes[ai].act, -1}, mouse, 0, tfSmall_);
+                menuButton(rx2, ry + (mRowH - mBsz) * 0.5f, mBsz, mBsz, ">", {axes[ai].act, 1}, mouse, 0, tfSmall_);
+                std::snprintf(buf, sizeof(buf), "%+.1f", axes[ai].v);
+                text(buf, vx, ry, vw, mRowH, tfSmall_, kWhite, DWRITE_TEXT_ALIGNMENT_CENTER);
             }
             ry += mRowH + mGap;
         };
@@ -1732,36 +2662,48 @@ void Renderer::drawPauseMenu(const UiSettings& settings, bool muted, bool editor
             return w == WeaponId::None ? std::string("UNARMED") : std::string(getWeaponSpec(w).name);
         };
 
-        subHead("REAR MENU PLAYER (LOCKED INDEPENDENT OF PLAYABLE OPERATOR)");
+        subHead("REAR MENU PLAYER");
         cycleStep("Character", opLabel(settings.menuHeroRear, false), {UiAction::MenuHeroRear, -1}, {UiAction::MenuHeroRear, 1});
         cycleStep("Weapon", gunLabel(settings.menuRearWeapon), {UiAction::MenuRearWeapon, -1}, {UiAction::MenuRearWeapon, 1});
         cycleStep("Weapon wrap / skin", finishLabel(std::max(0, settings.menuRearSkin), settings.wraps),
                   {UiAction::MenuRearSkin, -1}, {UiAction::MenuRearSkin, 1});
         poseYawRow(settings.menuRearPose, settings.menuRearYaw, {UiAction::MenuRearPose, 0},
                    {UiAction::MenuRearYaw, -15}, {UiAction::MenuRearYaw, 15});
+        posRow(settings.menuRearPosX, settings.menuRearPosY, settings.menuRearPosZ,
+               UiAction::MenuRearPosX, UiAction::MenuRearPosY, UiAction::MenuRearPosZ);
 
-        ry += sc(5);
-        subHead("FRONT MENU PLAYER (LOCKED INDEPENDENT OF PLAYABLE OPERATOR)");
+        ry += sc(4);
+        subHead("FRONT MENU PLAYER");
         cycleStep("Character", opLabel(settings.menuHeroFront, true), {UiAction::MenuHeroFront, -1}, {UiAction::MenuHeroFront, 1});
         cycleStep("Weapon", gunLabel(settings.menuFrontWeapon), {UiAction::MenuFrontWeapon, -1}, {UiAction::MenuFrontWeapon, 1});
         cycleStep("Weapon wrap / skin", finishLabel(std::max(0, settings.menuFrontSkin), settings.wraps),
                   {UiAction::MenuFrontSkin, -1}, {UiAction::MenuFrontSkin, 1});
         poseYawRow(settings.menuFrontPose, settings.menuFrontYaw, {UiAction::MenuFrontPose, 0},
                    {UiAction::MenuFrontYaw, -15}, {UiAction::MenuFrontYaw, 15});
+        posRow(settings.menuFrontPosX, settings.menuFrontPosY, settings.menuFrontPosZ,
+               UiAction::MenuFrontPosX, UiAction::MenuFrontPosY, UiAction::MenuFrontPosZ);
 
-        ry += sc(5);
+        ry += sc(4);
         subHead("BACKGROUND IMAGE, BLUR & DARKNESS");
         {
             mRowBg();
-            text("Background image", rx + sc(14), ry, sc(165), mRowH, tfSmall_, kWhite);
+            text("Background image", rx + sc(14), ry, sc(150), mRowH, tfSmall_, kWhite);
             std::string bgLabel = "DEFAULT BATTLEFIELD";
             if (!settings.menuBgPath.empty()) {
                 size_t sl = settings.menuBgPath.find_last_of("\\/");
                 bgLabel = sl == std::string::npos ? settings.menuBgPath : settings.menuBgPath.substr(sl + 1);
             }
-            text(bgLabel, rx + sc(180), ry, rw - sc(420), mRowH, tfSmall_, kDim);
-            menuButton(re - sc(222), ry + (mRowH - mBsz) * 0.5f, sc(130), mBsz, "CHOOSE IMAGE", {UiAction::MenuBgPick, 0}, mouse, 2, tfSmall_);
-            menuButton(re - sc(84), ry + (mRowH - mBsz) * 0.5f, sc(84), mBsz, "DEFAULT", {UiAction::MenuBgReset, 0}, mouse, 0, tfSmall_,
+            const float bgTextX = rx + sc(172);
+            const float bgBtnLeft = re - sc(216);
+            const float bgMaxW = std::max(sc(60), bgBtnLeft - bgTextX - sc(10));
+            // Clip long filenames cleanly with an ellipsis so they never overlap the CHOOSE IMAGE / DEFAULT buttons.
+            if (textWidth(bgLabel, tfSmall_) > bgMaxW) {
+                while (bgLabel.size() > 4 && textWidth(bgLabel + "...", tfSmall_) > bgMaxW) bgLabel.pop_back();
+                bgLabel += "...";
+            }
+            text(bgLabel, bgTextX, ry, bgMaxW, mRowH, tfSmall_, kDim);
+            menuButton(bgBtnLeft, ry + (mRowH - mBsz) * 0.5f, sc(126), mBsz, "CHOOSE IMAGE", {UiAction::MenuBgPick, 0}, mouse, 2, tfSmall_);
+            menuButton(re - sc(82), ry + (mRowH - mBsz) * 0.5f, sc(82), mBsz, "DEFAULT", {UiAction::MenuBgReset, 0}, mouse, 0, tfSmall_,
                        !settings.menuBgPath.empty());
             ry += mRowH + mGap;
         }
@@ -1772,13 +2714,15 @@ void Renderer::drawPauseMenu(const UiSettings& settings, bool muted, bool editor
         std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(std::lround(clampf(settings.menuBgDarkness, 0.0f, 0.90f) * 100.0f)));
         compactBar("Background darkness", buf, darkNorm, {UiAction::MenuBgDark, -1}, {UiAction::MenuBgDark, 1});
 
-        const float footY = py + ph - sc(50);
+        const float footY = py + ph - sc(48);
         fillRect(rx, footY - sc(8), rw, 1.0f, kEdge);
-        text("Menu players & weapons stay fixed when you change your playable operator", rx + sc(4), footY, rw - sc(200), sc(34),
-             tfSmall_, kFaintHud);
-        menuButton(rx + rw - sc(188), footY, sc(188), sc(34), "RESET MENU DESIGN", {UiAction::MenuDesignReset, 0}, mouse, 0, tfSmall_);
+        const float resetW = dockLeft ? sc(168) : sc(188);
+        text(dockLeft ? "Players & weapons stay locked independently"
+                      : "Menu players & weapons stay fixed when you change your playable operator",
+             rx + sc(4), footY, rw - resetW - sc(12), sc(34), tfSmall_, kFaintHud);
+        menuButton(rx + rw - resetW, footY, resetW, sc(34), "RESET MENU DESIGN", {UiAction::MenuDesignReset, 0}, mouse, 0, tfSmall_);
     } else {
-        const float gRowH = sc(40), gGap = sc(5), gBsz = sc(30);
+        const float gRowH = sc(33), gGap = sc(3.5f), gBsz = sc(25);
         auto gStepper = [&](const char* label, const std::string& value, float bar, UiAction down, UiAction up) {
             fillRound(rx, ry, rw, gRowH, sc(7), rgba(1, 1, 1, 0.035f));
             text(label, rx + sc(16), ry, sc(240), gRowH, tfBody_, kWhite);
@@ -1819,29 +2763,33 @@ void Renderer::drawPauseMenu(const UiSettings& settings, bool muted, bool editor
             gStepper(volNames[ch], buf, off ? 0.0f : volValues[ch], {UiAction::Volume, ch * 2}, {UiAction::Volume, ch * 2 + 1});
         }
         gToggle("Scope", settings.scopeHold ? "TAP OR HOLD" : "TAP TO TOGGLE", settings.scopeHold, {UiAction::ToggleScopeMode, 0});
+        gToggle("Leaderboard (Tab)", settings.leaderboardToggle ? "PRESS TO TOGGLE" : "HOLD", settings.leaderboardToggle,
+                {UiAction::ToggleLeaderboardMode, 0});
         gToggle("Gun position", settings.centredGun ? "CENTRE" : "RIGHT", settings.centredGun, {UiAction::ToggleGunPosition, 0});
         gToggle("Corner slice", settings.cornerSlice ? "AUTO" : "OFF", settings.cornerSlice, {UiAction::ToggleCornerSlice, 0});
-        static const char* kEnemyLbls[3] = {"OFF", "AIM ONLY", "ALWAYS"};
-        const int elm = std::clamp(settings.enemyLabelMode, 0, 2);
-        gToggle("Enemy labels", kEnemyLbls[elm], elm > 0, {UiAction::CycleEnemyLabels, 0});
+        gToggle("Follow recoil", settings.followRecoilCrosshair ? "ON" : "OFF", settings.followRecoilCrosshair, {UiAction::ToggleFollowRecoil, 0});
+        gToggle("Teammate labels", settings.teammateLabels ? "ON" : "OFF", settings.teammateLabels, {UiAction::ToggleTeammateLabels, 0});
+        gToggle("Enemy labels", settings.enemyLabels ? "ON" : "OFF", settings.enemyLabels, {UiAction::ToggleEnemyLabels, 0});
 
         // ---- Bot AI Skill & Per-Map Bot Training ----
         static const char* kBotSkills[4] = {"RECRUIT", "VETERAN", "ELITE", "SPEC OPS"};
         gToggle("Bot skill tier", kBotSkills[std::clamp(settings.botSkill, 0, 3)], settings.botSkill >= 2, {UiAction::CycleBotSkill, 0});
         {
-            const float cardH = sc(66);
+            const float cardH = sc(60);
             fillRound(rx, ry, rw, cardH, sc(9), rgba(0.98f, 0.64f, 0.16f, 0.08f));
             strokeRound(rx + 0.5f, ry + 0.5f, rw - 1, cardH - 1, sc(9), rgba(0.98f, 0.64f, 0.16f, 0.35f));
             std::string mapLbl = levelName.empty() ? "ACTIVE MAP" : levelName;
             for (char& c : mapLbl) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-            text("BOT MAP TRAINING  \xC2\xB7  " + mapLbl, rx + sc(16), ry + sc(8), rw - sc(244), sc(20), tfSmall_, kAmber);
+            text("BOT MAP TRAINING  \xC2\xB7  " + mapLbl, rx + sc(16), ry + sc(6), rw - sc(244), sc(20), tfSmall_, kAmber);
             const std::string stats = botBrainSummary.empty() ? "Untrained \xE2\x80\x94 click TRAIN BOTS to teach lanes & cover"
                                                               : botBrainSummary;
-            text(stats, rx + sc(16), ry + sc(30), rw - sc(244), sc(28), tfSmall_, kDim);
-            menuButton(rx + rw - sc(214), ry + sc(12), sc(198), sc(42), "TRAIN BOTS (+6 RDS)", {UiAction::TrainBotsOnMap, 0}, mouse, 1, tfSmall_);
+            text(stats, rx + sc(16), ry + sc(28), rw - sc(244), sc(26), tfSmall_, kDim);
+            menuButton(rx + rw - sc(214), ry + sc(10), sc(198), sc(40), "TRAIN BOTS (+6 RDS)", {UiAction::TrainBotsOnMap, 0}, mouse, 1, tfSmall_);
             ry += cardH + gGap;
         }
         gToggle("Gun reflections", settings.gunReflections ? "ON" : "OFF", settings.gunReflections, {UiAction::ToggleGunReflections, 0});
+        gToggle("Comic Mall style", settings.comicPencilArt ? "PENCIL ART" : "COLOR", settings.comicPencilArt,
+                {UiAction::ToggleComicPencilArt, 0});
         gToggle("VSync", settings.vsync ? "ON" : "OFF", settings.vsync, {UiAction::ToggleVsync, 0});
         gToggle("FPS counter", settings.showFps ? "ON" : "OFF", settings.showFps, {UiAction::ToggleFps, 0});
     }
@@ -1854,7 +2802,7 @@ void Renderer::drawPauseMenu(const UiSettings& settings, bool muted, bool editor
 void Renderer::drawVersusBar(const GameState& s) {
     const VersusState& V = s.versus;
     const float W = float(width_);
-    const float cx = W * 0.5f, y = sc(12), tw = sc(116), th = sc(54), sw = sc(100), gap = sc(6);
+    const float cx = W * 0.5f, y = sc(44), tw = sc(116), th = sc(48), sw = sc(100), gap = sc(6);
     glass(cx - tw * 0.5f, y, tw, th, sc(12), 0.76f);
     const float t = (s.phase == Phase::Post || s.phase == Phase::MatchOver) ? 0.0f : s.phaseTime;
     const D2D1_COLOR_F tc = (s.phase == Phase::Live && t <= 30.0f) ? kRed : (s.phase == Phase::Freeze ? kAmber : kWhite);
@@ -1939,22 +2887,68 @@ void Renderer::drawVersusBar(const GameState& s) {
         std::snprintf(buf, sizeof(buf), "  \xC2\xB7  FIRST TO %d ROUNDS", VersusConfig::kBombRoundsToWin);
         line += buf;
         if (planted) lc = kAmber;
+    } else if (V.objective == Objective::Domination) {
+        std::snprintf(buf, sizeof(buf), "DOMINATION  \xC2\xB7  HOLD A / B / C  \xC2\xB7  FIRST TO %d", VersusConfig::kDomPointsToWin);
+        line = buf;
+        lc = kCyan;
+    } else if (V.objective == Objective::GunGame) {
+        const int myTier = me ? std::clamp(me->gunGameTier, 0, VersusConfig::kGunGameTiers - 1) : 0;
+        const WeaponId curW = kGunGameLadder[myTier];
+        if (myTier + 1 < VersusConfig::kGunGameTiers) {
+            const WeaponId nxtW = kGunGameLadder[myTier + 1];
+            std::snprintf(buf, sizeof(buf), "GUN GAME  \xC2\xB7  TIER %d/%d: %s  \xE2\x86\x92  NEXT: %s",
+                          myTier + 1, VersusConfig::kGunGameTiers, getWeaponSpec(curW).name, getWeaponSpec(nxtW).name);
+        } else {
+            std::snprintf(buf, sizeof(buf), "GUN GAME FINALE  \xC2\xB7  TIER 14/14: %s KILL TO WIN!", getWeaponSpec(curW).name);
+        }
+        line = buf;
+        lc = kAmber;
     } else {
         std::snprintf(buf, sizeof(buf), "FIRST TEAM TO %d  \xC2\xB7  A KILL SCORES %d", VersusConfig::kPointsToWin, V.killPoints);
         line = buf;
     }
-    if (me) {
+    if (me && V.objective != Objective::Domination && V.objective != Objective::GunGame) {
         std::snprintf(buf, sizeof(buf), "  \xC2\xB7  %d RESPAWN%s LEFT", me->respawnsLeft, me->respawnsLeft == 1 ? "" : "S");
         line += buf;
     }
-    const float lw = textWidth(line, tfSmall_) + sc(32), lh = sc(28), ly = y + th + sc(8);
+    const float lw = textWidth(line, tfSmall_) + sc(32), lh = sc(24), ly = y + th + sc(6);
     glass(cx - lw * 0.5f, ly, lw, lh, lh * 0.5f, 0.66f);
     text(line, cx - lw * 0.5f, ly, lw, lh, tfSmall_, lc, DWRITE_TEXT_ALIGNMENT_CENTER);
+    float extraH = 0.0f;
+    // Domination: live A / B / C capture badge strip right below the mode pill!
+    if (V.objective == Objective::Domination) {
+        const float bw = sc(76), bh = sc(24), bgap = sc(8);
+        const float bx0 = cx - (bw * 3.0f + bgap * 2.0f) * 0.5f;
+        const float by0 = ly + lh + sc(5);
+        for (int zi = 0; zi < 3; ++zi) {
+            const DomZone& z = V.domZones[zi];
+            const float bx = bx0 + zi * (bw + bgap);
+            const D2D1_COLOR_F zc = z.contested ? kRed : (z.owner == 0 ? teamColor(Team::T) : (z.owner == 1 ? teamColor(Team::CT) : rgba(0.75f, 0.78f, 0.84f)));
+            glass(bx, by0, bw, bh, sc(6), 0.76f);
+            const float prog = std::fabs(z.progress);
+            const D2D1_COLOR_F fc = z.progress >= 0.0f ? teamColor(Team::T) : teamColor(Team::CT);
+            if (prog > 0.02f) fillRound(bx + sc(2), by0 + bh - sc(4.5f), (bw - sc(4)) * prog, sc(3), sc(1.5f), fc);
+            strokeRound(bx + 0.5f, by0 + 0.5f, bw - 1, bh - 1, sc(6), rgba(zc.r, zc.g, zc.b, 0.85f), sc(1.3f));
+            char zb[20];
+            std::snprintf(zb, sizeof(zb), z.contested ? "%c !" : "%c  %d%%", z.label, static_cast<int>(std::lround(prog * 100.0f)));
+            textS(zb, bx, by0, bw, bh - sc(2), tfSmall_, z.contested ? kRed : kWhite, DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+        extraH = bh + sc(6);
+    }
     if (s.enemyHoldFire) {
         const std::string hold = "TEST PLAY  \xC2\xB7  ENEMIES HOLD FIRE";
-        const float hw = textWidth(hold, tfSmall_) + sc(32), hy = ly + lh + sc(6);
+        const float hw = textWidth(hold, tfSmall_) + sc(32), hy = ly + lh + sc(6) + extraH;
         glass(cx - hw * 0.5f, hy, hw, lh, lh * 0.5f, 0.66f);
         text(hold, cx - hw * 0.5f, hy, hw, lh, tfSmall_, kAmber, DWRITE_TEXT_ALIGNMENT_CENTER);
+        extraH += lh + sc(6);
+    }
+    {
+        const std::string lbKey = activeBinds_ ? keyName(activeBinds_->key(BindAction::Scoreboard)) : "TAB";
+        const std::string lbHint = humanPlayer(s)
+            ? (lbKey + ": LEADERBOARD  \xC2\xB7  HOLD ALT: TACTICAL WHEEL")
+            : ("AI SPECTATOR MODE  \xC2\xB7  " + lbKey + ": LEADERBOARD");
+        const float hintY = ly + lh + sc(3) + extraH;
+        textS(lbHint, cx - sc(160), hintY, sc(320), sc(18), tfSmall_, rgba(0.74f, 0.78f, 0.84f, 0.78f), DWRITE_TEXT_ALIGNMENT_CENTER);
     }
 }
 
@@ -1992,7 +2986,589 @@ void Renderer::drawVersusMarkers(const GameState& s, const Player* local) {
                 marker(Vec3{site.x, site.y + 2.0f, site.z}, rgba(0.95f, 0.45f, 0.25f, 0.9f), label);
             }
         }
+    } else if (s.versus.objective == Objective::Domination) {
+        for (int zi = 0; zi < 3; ++zi) {
+            const DomZone& z = s.versus.domZones[zi];
+            const D2D1_COLOR_F c = z.contested ? kRed : (z.owner == 0 ? teamColor(Team::T) : (z.owner == 1 ? teamColor(Team::CT) : rgba(0.88f, 0.90f, 0.94f)));
+            char lbl[16];
+            std::snprintf(lbl, sizeof(lbl), "FLAG %c", z.label);
+            marker(z.pos + Vec3{0.0f, 2.7f, 0.0f}, c, lbl);
+            // If local player is standing inside this capture ring, draw a prominent center capture progress bar!
+            if (local && local->alive && distXZ(local->pos, z.pos) <= z.radius && std::fabs(local->pos.y - z.pos.y) <= 2.4f) {
+                const float W = float(width_), H = float(height_);
+                const float bw = sc(280), bh = sc(38);
+                const float bx = W * 0.5f - bw * 0.5f, by = H * 0.72f;
+                glass(bx, by, bw, bh, sc(8), 0.82f);
+                const float prog = std::fabs(z.progress);
+                const D2D1_COLOR_F fc = z.contested ? kRed : (z.progress >= 0.0f ? teamColor(Team::T) : teamColor(Team::CT));
+                fillRound(bx + sc(12), by + bh - sc(10), (bw - sc(24)) * prog, sc(5), sc(2.5f), fc);
+                char capTxt[64];
+                if (z.contested) std::snprintf(capTxt, sizeof(capTxt), "OBJECTIVE %c  \xC2\xB7  CONTESTED", z.label);
+                else if (z.owner == sideIndex(local->team)) std::snprintf(capTxt, sizeof(capTxt), "OBJECTIVE %c  \xC2\xB7  SECURED", z.label);
+                else std::snprintf(capTxt, sizeof(capTxt), "CAPTURING %c  \xC2\xB7  %d%%", z.label, static_cast<int>(std::lround(prog * 100.0f)));
+                textS(capTxt, bx, by + sc(4), bw, sc(22), tfSmall_, z.contested ? kRed : kWhite, DWRITE_TEXT_ALIGNMENT_CENTER);
+            }
+        }
     }
+}
+
+void Renderer::drawCompass(const GameState& s, const Player& viewer, float camYaw) {
+    const float W = float(width_);
+    const float cx = W * 0.5f;
+    const float rw = sc(460), rh = sc(24), rx = cx - rw * 0.5f, ry = sc(4);
+    const float halfFovDeg = 58.0f;
+    const float pxPerDeg = (rw * 0.5f) / halfFovDeg;
+    const float heading = yawToBearingDeg(camYaw);
+
+    // Translucent dark tactical ribbon with crisp edge border and gold hairline.
+    fillRound(rx, ry, rw, rh, sc(7), rgba(0.014f, 0.018f, 0.024f, 0.72f));
+    strokeRound(rx + 0.5f, ry + 0.5f, rw - 1.0f, rh - 1.0f, sc(7), rgba(1.0f, 1.0f, 1.0f, 0.11f));
+
+    d2dRt_->PushAxisAlignedClip(D2D1::RectF(rx + sc(4), ry, rx + rw - sc(4), ry + rh), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    const int baseDeg = static_cast<int>(std::floor((heading - halfFovDeg) / 5.0f)) * 5;
+    for (int d = baseDeg - 5; d <= baseDeg + 130; d += 5) {
+        const int norm = ((d % 360) + 360) % 360;
+        const float delta = bearingDeltaDeg(static_cast<float>(norm), heading);
+        if (std::fabs(delta) > halfFovDeg + 4.0f) continue;
+        const float tx = cx + delta * pxPerDeg;
+        const float edgeFade = clampf(1.0f - (std::fabs(delta) / halfFovDeg) * (std::fabs(delta) / halfFovDeg) * 0.82f, 0.12f, 1.0f);
+        const char* card = cardinalLabel(norm);
+        const bool major = (norm % 15 == 0);
+        const float tickH = card ? sc(6.5f) : (major ? sc(5.0f) : sc(3.0f));
+        const D2D1_COLOR_F tickCol = (norm == 0) ? rgba(0.98f, 0.68f, 0.18f, 0.95f * edgeFade)
+                                                 : rgba(0.84f, 0.88f, 0.94f, (major ? 0.72f : 0.34f) * edgeFade);
+        line(tx, ry + sc(2), tx, ry + sc(2) + tickH, tickCol, card ? sc(1.7f) : sc(1.1f));
+        if (card) {
+            const bool primary = (norm % 90 == 0);
+            const D2D1_COLOR_F cCol = (norm == 0) ? rgba(1.0f, 0.76f, 0.24f, 0.98f * edgeFade)
+                                      : primary   ? rgba(1.0f, 1.0f, 1.0f, 0.95f * edgeFade)
+                                                  : rgba(0.74f, 0.80f, 0.88f, 0.86f * edgeFade);
+            textS(card, tx - sc(18), ry + sc(8), sc(36), sc(16), tfSmall_, cCol, DWRITE_TEXT_ALIGNMENT_CENTER);
+        } else if (norm % 30 == 0) {
+            char nb[8];
+            std::snprintf(nb, sizeof(nb), "%03d", norm);
+            textS(nb, tx - sc(18), ry + sc(8), sc(36), sc(16), tfTiny_ ? tfTiny_ : tfSmall_,
+                  rgba(0.68f, 0.74f, 0.80f, 0.72f * edgeFade), DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+    }
+
+    auto plotWorldMarker = [&](const Vec3& wp, D2D1_COLOR_F col, float r, bool diamond) {
+        Vec3 to = wp - viewer.pos;
+        if (to.x * to.x + to.z * to.z < 0.25f) return;
+        const float bDeg = yawToBearingDeg(std::atan2(to.x, to.z));
+        const float delta = bearingDeltaDeg(bDeg, heading);
+        const bool clamped = std::fabs(delta) > halfFovDeg - 4.0f;
+        const float cDelta = clampf(delta, -(halfFovDeg - 4.0f), halfFovDeg - 4.0f);
+        const float mx = cx + cDelta * pxPerDeg;
+        const float my = ry + rh * 0.56f;
+        D2D1_COLOR_F mc = col;
+        if (clamped) mc.a *= 0.55f;
+        if (diamond) {
+            line(mx, my - r, mx + r, my, mc, sc(2.0f));
+            line(mx + r, my, mx, my + r, mc, sc(2.0f));
+            line(mx, my + r, mx - r, my, mc, sc(2.0f));
+            line(mx - r, my, mx, my - r, mc, sc(2.0f));
+            fillCircle(mx, my, r * 0.48f, mc);
+        } else {
+            fillCircle(mx, my, r, rgba(0.0f, 0.0f, 0.0f, 0.65f * mc.a));
+            fillCircle(mx, my, r * 0.72f, mc);
+        }
+    };
+
+    // Unsuppressed enemy gunfire bearing blips (pulsing crimson diamonds).
+    for (const CompassBlip& b : compassBlips_) {
+        const float a = clampf(b.ttl / std::max(0.1f, b.maxTtl), 0.0f, 1.0f);
+        const float pulse = 1.0f + 0.25f * std::sin((b.maxTtl - b.ttl) * 14.0f);
+        plotWorldMarker(b.pos, rgba(1.0f, 0.22f, 0.16f, 0.96f * a), sc(4.4f) * pulse, true);
+    }
+    // Team tactical pings projected onto the compass.
+    for (const TacticalPing& pg : s.pings) {
+        if (pg.team != viewer.team || pg.ttl <= 0.0f) continue;
+        const float a = clampf(pg.ttl / 1.0f, 0.0f, 1.0f);
+        D2D1_COLOR_F pc = pg.kind == PingKind::Enemy  ? rgba(1.0f, 0.26f, 0.20f, 0.95f * a)
+                        : pg.kind == PingKind::Defend ? rgba(0.98f, 0.68f, 0.16f, 0.95f * a)
+                                                      : rgba(0.28f, 0.86f, 1.0f, 0.95f * a);
+        plotWorldMarker(pg.pos, pc, sc(4.2f), true);
+    }
+    // Active Recon UAV reveals all living enemies directly on the magnetic bearing compass!
+    if (s.uavTimer[viewer.team == Team::T ? 0 : 1] > 0.0f) {
+        const float pulse = 0.72f + 0.28f * std::sin(frameTime_ * 8.0f);
+        for (const Player& ep : s.players) {
+            if (!ep.alive || ep.team == viewer.team) continue;
+            plotWorldMarker(ep.pos, rgba(1.0f, 0.24f, 0.20f, 0.92f * pulse), sc(4.2f), true);
+        }
+    }
+    // Planted C4 / Versus Flag objective bearings.
+    if (s.bomb.state == BombState::Planted && s.phase == Phase::Live) {
+        const float pulse = 0.65f + 0.35f * std::sin(s.time * 9.0f);
+        plotWorldMarker(s.bomb.pos, rgba(1.0f, 0.18f, 0.14f, pulse), sc(5.0f), false);
+    }
+    if (s.mode == GameMode::Versus && s.versus.objective == Objective::Flag) {
+        const Team enemyTeam = viewer.team == Team::T ? Team::CT : Team::T;
+        const TeamFlag& ef = s.versus.flags[sideIndex(enemyTeam)];
+        if (ef.carrier != viewer.id) plotWorldMarker(ef.pos, teamColor(enemyTeam), sc(4.6f), false);
+    } else if (s.mode == GameMode::Versus && s.versus.objective == Objective::Domination) {
+        for (int zi = 0; zi < 3; ++zi) {
+            const DomZone& z = s.versus.domZones[zi];
+            const D2D1_COLOR_F zc = z.contested ? kRed : (z.owner == 0 ? teamColor(Team::T) : (z.owner == 1 ? teamColor(Team::CT) : rgba(0.86f, 0.88f, 0.92f)));
+            plotWorldMarker(z.pos, zc, sc(4.6f), false);
+        }
+    }
+    d2dRt_->PopAxisAlignedClip();
+
+    // Center golden caret + crisp numeric bearing readout tucked cleanly below the ribbon (zero overlap with 'N').
+    line(cx - sc(4.5f), ry - sc(1.0f), cx, ry + sc(4.0f), kAmber, sc(2.0f));
+    line(cx + sc(4.5f), ry - sc(1.0f), cx, ry + sc(4.0f), kAmber, sc(2.0f));
+    char hBuf[16];
+    const int degI = static_cast<int>(std::lround(heading)) % 360;
+    std::snprintf(hBuf, sizeof(hBuf), "%03d\xC2\xB0", degI);
+    const float pillW = sc(42), pillH = sc(13);
+    const float pillY = ry + rh + sc(1);
+    fillRound(cx - pillW * 0.5f, pillY, pillW, pillH, sc(4), rgba(0.02f, 0.025f, 0.032f, 0.92f));
+    strokeRound(cx - pillW * 0.5f + 0.5f, pillY + 0.5f, pillW - 1.0f, pillH - 1.0f, sc(4), rgba(0.98f, 0.68f, 0.18f, 0.72f));
+    text(hBuf, cx - pillW * 0.5f, pillY, pillW, pillH, tfTiny_ ? tfTiny_ : tfSmall_, kAmber, DWRITE_TEXT_ALIGNMENT_CENTER);
+}
+
+void Renderer::drawRadialWheel(const GameState& s, const Player& local, int sector, float rx, float ry) {
+    (void)s;
+    const float W = float(width_), H = float(height_);
+    const float cx = W * 0.5f, cy = H * 0.5f;
+    const float outerR = sc(172), innerR = sc(58);
+
+    auto countNade = [&](WeaponId nid) {
+        int c = 0;
+        for (WeaponId g : local.grenades)
+            if (g == nid) ++c;
+        return c;
+    };
+    const int nHe = countNade(WeaponId::HeGrenade);
+    const int nSm = countNade(WeaponId::SmokeGrenade);
+    const int nFl = countNade(WeaponId::Flashbang);
+    const bool nightMode = (lightingMood_ == 3);
+
+    struct WedgeMeta {
+        const char* title;
+        std::string sub;
+        bool avail;
+        bool active;
+    };
+    const WedgeMeta wedges[8] = {
+        {"HE GRENADE",  nHe > 0 ? ("x" + std::to_string(nHe)) : "EMPTY", nHe > 0, local.activeWeapon() == WeaponId::HeGrenade},
+        {"SMOKE",       nSm > 0 ? ("x" + std::to_string(nSm)) : "EMPTY", nSm > 0, local.activeWeapon() == WeaponId::SmokeGrenade},
+        {"FLASHBANG",   nFl > 0 ? ("x" + std::to_string(nFl)) : "EMPTY", nFl > 0, local.activeWeapon() == WeaponId::Flashbang},
+        {"ROAD FLARE",  local.flares > 0 ? ("x" + std::to_string(local.flares) + " [H]") : "EMPTY", local.flares > 0, false},
+        {"SUPPRESSOR",  local.isSuppressed() ? "ON [K]" : "OFF [K]", true, local.isSuppressed()},
+        {"OPTIC DOT",   "CYCLE [U]", true, false},
+        {"FLASHLIGHT",  flashlightOn_ ? "ON [T]" : "OFF [T]", true, flashlightOn_},
+        {nightMode ? "NIGHT VISION" : "LASER SIGHT",
+         nightMode ? (nvgOn_ ? "ON [N]" : "OFF [N]") : (laserOn_ ? "ON [L]" : "OFF [L]"),
+         true, nightMode ? nvgOn_ : laserOn_},
+    };
+
+    // Soft dark frosted ring backdrop.
+    fillCircle(cx, cy, outerR + sc(4), rgba(0.012f, 0.016f, 0.022f, 0.62f));
+    brush_->SetColor(rgba(1.0f, 1.0f, 1.0f, 0.14f));
+    d2dRt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), outerR + sc(4), outerR + sc(4)), brush_, sc(1.4f));
+
+    // Draw each of the 8 annular wedges using Direct2D PathGeometry.
+    if (d2dFactory_) {
+        for (int i = 0; i < 8; ++i) {
+            const bool hov = (i == sector);
+            const float a0 = (static_cast<float>(i) * 45.0f - 22.5f - 90.0f) * (kPi / 180.0f);
+            const float a1 = (static_cast<float>(i) * 45.0f + 22.5f - 90.0f) * (kPi / 180.0f);
+            const float rOut = hov ? (outerR + sc(8)) : outerR;
+            const float rIn = innerR + sc(2);
+            ID2D1PathGeometry* path = nullptr;
+            if (SUCCEEDED(d2dFactory_->CreatePathGeometry(&path)) && path) {
+                ID2D1GeometrySink* sink = nullptr;
+                if (SUCCEEDED(path->Open(&sink)) && sink) {
+                    D2D1_POINT_2F p0 = D2D1::Point2F(cx + std::cos(a0) * rIn, cy + std::sin(a0) * rIn);
+                    D2D1_POINT_2F p1 = D2D1::Point2F(cx + std::cos(a0) * rOut, cy + std::sin(a0) * rOut);
+                    D2D1_POINT_2F p2 = D2D1::Point2F(cx + std::cos(a1) * rOut, cy + std::sin(a1) * rOut);
+                    D2D1_POINT_2F p3 = D2D1::Point2F(cx + std::cos(a1) * rIn, cy + std::sin(a1) * rIn);
+                    sink->BeginFigure(p0, D2D1_FIGURE_BEGIN_FILLED);
+                    sink->AddLine(p1);
+                    sink->AddArc(D2D1::ArcSegment(p2, D2D1::SizeF(rOut, rOut), 0.0f, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
+                    sink->AddLine(p3);
+                    sink->AddArc(D2D1::ArcSegment(p0, D2D1::SizeF(rIn, rIn), 0.0f, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
+                    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                    sink->Close();
+                    sink->Release();
+                }
+                D2D1_COLOR_F fillCol = hov ? (wedges[i].avail ? rgba(0.98f, 0.64f, 0.16f, 0.34f) : rgba(0.85f, 0.24f, 0.20f, 0.25f))
+                                           : (wedges[i].active ? rgba(0.24f, 0.68f, 0.88f, 0.18f) : rgba(0.03f, 0.04f, 0.055f, 0.56f));
+                D2D1_COLOR_F edgeCol = hov ? kAmber : rgba(1.0f, 1.0f, 1.0f, 0.10f);
+                brush_->SetColor(fillCol);
+                d2dRt_->FillGeometry(path, brush_);
+                brush_->SetColor(edgeCol);
+                d2dRt_->DrawGeometry(path, brush_, hov ? sc(2.2f) : sc(1.0f));
+                path->Release();
+            }
+        }
+    }
+
+    // Wedge labels positioned cleanly along each sector midpoint radius.
+    const float labelR = (innerR + outerR) * 0.52f;
+    for (int i = 0; i < 8; ++i) {
+        const float midA = (static_cast<float>(i) * 45.0f - 90.0f) * (kPi / 180.0f);
+        const float lx = cx + std::cos(midA) * labelR;
+        const float ly = cy + std::sin(midA) * labelR;
+        const bool hov = (i == sector);
+        const D2D1_COLOR_F tCol = !wedges[i].avail ? rgba(0.50f, 0.52f, 0.56f, 0.72f)
+                                : hov              ? kWhite
+                                                   : rgba(0.90f, 0.93f, 0.96f, 0.92f);
+        const D2D1_COLOR_F sCol = !wedges[i].avail ? rgba(0.65f, 0.32f, 0.30f, 0.80f)
+                                : hov              ? kAmber
+                                : wedges[i].active ? kCyan
+                                                   : kDim;
+        textS(wedges[i].title, lx - sc(54), ly - sc(16), sc(108), sc(18), tfSmall_, tCol, DWRITE_TEXT_ALIGNMENT_CENTER);
+        textS(wedges[i].sub, lx - sc(48), ly + sc(1), sc(96), sc(16), tfTiny_ ? tfTiny_ : tfSmall_, sCol, DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+
+    // Center dark glass hub + directional cursor pip.
+    fillCircle(cx, cy, innerR, rgba(0.016f, 0.020f, 0.028f, 0.92f));
+    brush_->SetColor(sector >= 0 ? kAmber : rgba(1.0f, 1.0f, 1.0f, 0.25f));
+    d2dRt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), innerR, innerR), brush_, sc(1.8f));
+    if (sector >= 0 && sector < 8) {
+        textS(wedges[sector].title, cx - innerR + sc(6), cy - sc(18), (innerR - sc(6)) * 2.0f, sc(20), tfSmall_, kAmber,
+              DWRITE_TEXT_ALIGNMENT_CENTER);
+        textS("RELEASE ALT", cx - innerR + sc(6), cy + sc(2), (innerR - sc(6)) * 2.0f, sc(16), tfTiny_ ? tfTiny_ : tfSmall_, kDim,
+              DWRITE_TEXT_ALIGNMENT_CENTER);
+    } else {
+        textS("TACTICAL", cx - innerR + sc(6), cy - sc(18), (innerR - sc(6)) * 2.0f, sc(20), tfSmall_, kWhite,
+              DWRITE_TEXT_ALIGNMENT_CENTER);
+        textS("FLICK TO USE", cx - innerR + sc(6), cy + sc(2), (innerR - sc(6)) * 2.0f, sc(16), tfTiny_ ? tfTiny_ : tfSmall_, kDim,
+              DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+    // Live virtual selector pip showing where the mouse flick points!
+    const float px = cx + clampf(rx, -outerR, outerR);
+    const float py = cy + clampf(ry, -outerR, outerR);
+    if (rx * rx + ry * ry > 16.0f) {
+        line(cx, cy, px, py, rgba(0.98f, 0.68f, 0.18f, 0.45f), sc(1.8f));
+    }
+    fillCircle(px, py, sc(5.0f), kAmber);
+    fillCircle(px, py, sc(2.2f), kWhite);
+}
+
+void Renderer::drawMatchPodiumHud(const GameState& s, POINT mouse, bool scoreboardOpen,
+                                  const CareerProfile* profile, const MatchXpSummary* matchXp) {
+    const float W = float(width_), H = float(height_);
+    const Player* local = humanPlayer(s);
+    const bool won = local && local->team == s.matchWinner && !s.matchDraw;
+    const D2D1_COLOR_F wc = s.matchDraw ? kAmber : (won ? kGreen : kRed);
+
+    // Subtle cinematic top/bottom edge gradients to make text pop over the 3D podium without obscuring operators.
+    fillGradient(0, 0, W, sc(148), rgba(0.008f, 0.010f, 0.016f, 0.78f), rgba(0.008f, 0.010f, 0.016f, 0.0f), true);
+    fillGradient(0, H - sc(180), W, sc(180), rgba(0.008f, 0.010f, 0.016f, 0.0f), rgba(0.008f, 0.010f, 0.016f, 0.86f), true);
+
+    // Compact top victory/defeat headline banner (leaves the entire center stage open for the 3D squad!).
+    const float pw = sc(560), ph = sc(102);
+    const float px = W * 0.5f - pw * 0.5f, py = sc(14);
+    glass(px, py, pw, ph, sc(14), 0.84f);
+    fillRound(px + pw * 0.5f - sc(48), py + sc(10), sc(96), sc(4), sc(2), wc);
+    textS(s.matchDraw ? "MATCH DRAW" : (won ? "VICTORY" : "DEFEAT"), px, py + sc(14), pw, sc(52), tfHuge_, wc,
+          DWRITE_TEXT_ALIGNMENT_CENTER);
+    char buf[128];
+    if (s.mode == GameMode::Versus) {
+        const RoundEndReason why = s.roundHistory.empty() ? RoundEndReason::None : s.roundHistory.back().reason;
+        const char* unit = s.versus.objective == Objective::Flag ? "captures"
+                         : s.versus.objective == Objective::Bomb ? "rounds"
+                         : s.versus.objective == Objective::GunGame ? "tiers"
+                                                                    : "points";
+        const char* how = why == RoundEndReason::TimeExpired ? "Time ran out  \xC2\xB7  " : "";
+        if (s.matchDraw) std::snprintf(buf, sizeof(buf), "%sLevel at %d %s each  \xC2\xB7  %s", how, s.scoreT, unit, getGameMap().name.c_str());
+        else {
+            const bool tWon = s.matchWinner == Team::T;
+            std::snprintf(buf, sizeof(buf), "%s%s wins %d - %d %s  \xC2\xB7  %s", how, teamName(s.matchWinner),
+                          tWon ? s.scoreT : s.scoreCT, tWon ? s.scoreCT : s.scoreT, unit, getGameMap().name.c_str());
+        }
+    } else {
+        std::snprintf(buf, sizeof(buf), "%s wins %d - %d  \xC2\xB7  %s", teamName(s.matchWinner),
+                      std::max(s.scoreT, s.scoreCT), std::min(s.scoreT, s.scoreCT), getGameMap().name.c_str());
+    }
+    text(buf, px, py + sc(66), pw, sc(28), tfBody_, kWhite, DWRITE_TEXT_ALIGNMENT_CENTER);
+
+    // Top-left Career Rank & Match XP Progression Card + Top-right Match Medals Summary (never obscures 3D squad!)
+    if (profile && !scoreboardOpen) {
+        const float cx = sc(20), cy = sc(14), cw = sc(330), ch = sc(110);
+        glass(cx, cy, cw, ch, sc(12), 0.84f);
+        strokeRound(cx + 0.5f, cy + 0.5f, cw - 1, ch - 1, sc(12), rgba(0.98f, 0.72f, 0.22f, 0.36f));
+        const int rIdx = profile->rankIndex();
+        char rbuf[96];
+        std::snprintf(rbuf, sizeof(rbuf), "RANK %d  \xC2\xB7  %s", rIdx + 1, profile->rankName());
+        textS(rbuf, cx + sc(14), cy + sc(10), cw - sc(28), sc(24), tfMed_, rgba(1.0f, 0.80f, 0.26f));
+        const int earnedXp = matchXp ? matchXp->matchXp : 0;
+        const bool promoted = matchXp && matchXp->newRank > matchXp->prevRank;
+        std::snprintf(rbuf, sizeof(rbuf), "%s+%d XP", promoted ? "RANK UP!  " : "", earnedXp);
+        text(rbuf, cx + sc(14), cy + sc(36), cw - sc(28), sc(18), tfSmall_, promoted ? kGreen : rgba(0.45f, 0.96f, 0.60f));
+        std::snprintf(rbuf, sizeof(rbuf), "%d XP TO NEXT", profile->xpToNextRank());
+        text(rbuf, cx + sc(14), cy + sc(36), cw - sc(28), sc(18), tfTiny_, kDim, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        // Smooth XP progress bar
+        const float bx = cx + sc(14), by = cy + sc(60), bw = cw - sc(28), bh = sc(8);
+        fillRound(bx, by, bw, bh, sc(4), rgba(1, 1, 1, 0.14f));
+        fillRound(bx, by, std::max(sc(6), bw * profile->rankProgress()), bh, sc(4), rgba(0.98f, 0.72f, 0.20f));
+        std::snprintf(rbuf, sizeof(rbuf), "CAREER K/D %.2f  \xC2\xB7  WINS %d  \xC2\xB7  BEST %.0fm",
+                      profile->kdRatio(), profile->wins, profile->longestKillM);
+        text(rbuf, cx + sc(14), cy + sc(78), cw - sc(28), sc(18), tfTiny_, kDim);
+
+        // Top-right Tactical Medals Earned card
+        if (matchXp) {
+            int totalMedals = 0;
+            for (int i = 0; i < kMedalCount; ++i) totalMedals += matchXp->medalCounts[i];
+            const float mx = W - cw - sc(20);
+            glass(mx, cy, cw, ch, sc(12), 0.84f);
+            strokeRound(mx + 0.5f, cy + 0.5f, cw - 1, ch - 1, sc(12), rgba(0.32f, 0.86f, 1.0f, 0.32f));
+            std::snprintf(rbuf, sizeof(rbuf), "TACTICAL MEDALS  (%d)", totalMedals);
+            textS(rbuf, mx + sc(14), cy + sc(10), cw - sc(28), sc(22), tfSmall_, kCyan);
+            float my = cy + sc(36);
+            int shown = 0;
+            for (int i = 0; i < kMedalCount && shown < 3; ++i) {
+                if (matchXp->medalCounts[i] <= 0) continue;
+                const MedalInfo& mi = medalInfo(static_cast<MedalKind>(i));
+                std::snprintf(rbuf, sizeof(rbuf), "%s  x%d", mi.name, matchXp->medalCounts[i]);
+                text(rbuf, mx + sc(14), my, cw - sc(92), sc(20), tfSmall_, kWhite);
+                std::snprintf(rbuf, sizeof(rbuf), "+%d XP", mi.xp * matchXp->medalCounts[i]);
+                text(rbuf, mx + cw - sc(86), my, sc(72), sc(20), tfSmall_, kAmber, DWRITE_TEXT_ALIGNMENT_TRAILING);
+                my += sc(22);
+                ++shown;
+            }
+            if (shown == 0) {
+                text("Earn First Blood, Headhunter, Longshot & Multi-Kills", mx + sc(14), cy + sc(48), cw - sc(28), sc(36), tfTiny_, kDim);
+            }
+        }
+    }
+
+    // Floating MVP Award Plaques positioned directly under each 3D podium operator!
+    const D2D1_COLOR_F rankCols[3] = {
+        rgba(0.98f, 0.76f, 0.22f), // #1 Gold
+        rgba(0.78f, 0.84f, 0.94f), // #2 Silver
+        rgba(0.86f, 0.58f, 0.36f), // #3 Bronze
+    };
+    if (!scoreboardOpen) {
+        for (int k = 0; k < 3; ++k) {
+            const PodiumTag& pt = podiumTags_[k];
+            if (!pt.ok) continue;
+            const Player* p = findPlayer(s, pt.playerId);
+            if (!p) continue;
+            const float cw = (k == 0) ? sc(236) : sc(206);
+            const float ch = (k == 0) ? sc(96) : sc(86);
+            const float cx0 = clampf(pt.x - cw * 0.5f, sc(16), W - cw - sc(16));
+            const float cy0 = clampf(pt.y + sc(6), H * 0.58f, H - ch - sc(92));
+            glass(cx0, cy0, cw, ch, sc(10), 0.86f);
+            fillRound(cx0 + sc(10), cy0, cw - sc(20), sc(3.5f), sc(1.75f), rankCols[k]);
+            char badge[64];
+            std::snprintf(badge, sizeof(badge), "#%d  %s", k + 1, pt.award);
+            textS(badge, cx0 + sc(10), cy0 + sc(8), cw - sc(20), sc(18), tfSmall_, rankCols[k], DWRITE_TEXT_ALIGNMENT_CENTER);
+            textS(p->name, cx0 + sc(10), cy0 + sc(26), cw - sc(20), sc(26), k == 0 ? tfMed_ : tfBody_, kWhite, DWRITE_TEXT_ALIGNMENT_CENTER);
+            char stBuf[64];
+            std::snprintf(stBuf, sizeof(stBuf), "%d K  \xC2\xB7  %d A  \xC2\xB7  %d D  \xC2\xB7  %d PTS", p->kills, p->assists, p->deaths, p->score);
+            text(stBuf, cx0 + sc(8), cy0 + ch - sc(26), cw - sc(16), sc(20), tfSmall_, teamColor(p->team), DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+    }
+
+    // Bottom center action dock: PLAY AGAIN · TACTICAL REPLAY · SCOREBOARD · MAIN MENU.
+    const float bw = sc(192), bh = sc(46), gap = sc(12);
+    const float totalW = bw * 4.0f + gap * 3.0f;
+    const float bx = W * 0.5f - totalW * 0.5f, by = H - bh - sc(20);
+    menuButton(bx, by, bw, bh, "PLAY AGAIN", {UiAction::RestartMatch, 0}, mouse, 1, tfMed_);
+    menuButton(bx + (bw + gap) * 1.0f, by, bw, bh, matchReplayOpen_ ? "HIDE REPLAY" : "TACTICAL REPLAY",
+               {UiAction::ToggleMatchReplay, 0}, mouse, matchReplayOpen_ ? 2 : 0, tfSmall_);
+    menuButton(bx + (bw + gap) * 2.0f, by, bw, bh, scoreboardOpen ? "HIDE STATS [TAB]" : "SCOREBOARD [TAB]",
+               {UiAction::ToggleScoreboard, 0}, mouse, scoreboardOpen ? 2 : 0, tfSmall_);
+    menuButton(bx + (bw + gap) * 3.0f, by, bw, bh, "MAIN MENU", {UiAction::ReturnToMenu, 0}, mouse, 0, tfMed_);
+
+    if (scoreboardOpen) {
+        drawScoreboard(s, local ? local->id : -1, true);
+    } else if (matchReplayOpen_) {
+        drawMatchReplayPanel(s, mouse);
+    }
+}
+
+void Renderer::drawMatchReplayPanel(const GameState& s, POINT mouse) {
+    const float W = float(width_), H = float(height_);
+    const GameMap& map = getGameMap();
+    const auto& log = s.replayLog;
+    const float dur = std::max(1.0f, log.duration);
+    if (matchReplayPlaying_ && !log.frames.empty()) {
+        matchReplayTime_ += frameDt_ * matchReplaySpeed_;
+        if (matchReplayTime_ > dur) matchReplayTime_ = 0.0f;
+    }
+    const float pw = std::min(W * 0.72f, sc(820));
+    const float ph = std::min(H * 0.72f, sc(610));
+    const float px = W * 0.5f - pw * 0.5f;
+    const float py = H * 0.47f - ph * 0.5f;
+
+    glass(px, py, pw, ph, sc(14), 0.92f);
+    strokeRound(px + 0.5f, py + 0.5f, pw - 1.0f, ph - 1.0f, sc(14), rgba(0.32f, 0.86f, 1.0f, 0.42f), sc(1.4f));
+
+    // Header
+    char hdr[128];
+    std::snprintf(hdr, sizeof(hdr), "TACTICAL MINIMAP REPLAY  \xC2\xB7  %zu KILLS  \xC2\xB7  %zu GRENADES",
+                  log.kills.size(), log.nades.size());
+    textS(hdr, px + sc(20), py + sc(15), pw - sc(168), sc(24), tfBody_, kWhite);
+    char spdBuf[32];
+    std::snprintf(spdBuf, sizeof(spdBuf), "%.0fX SPEED", matchReplaySpeed_);
+    menuButton(px + pw - sc(136), py + sc(12), sc(116), sc(28), spdBuf, {UiAction::ReplaySpeed, 0}, mouse, 0, tfTiny_);
+
+    // Square map viewport
+    const float mapAreaH = ph - sc(138);
+    const float mapAreaW = pw - sc(40);
+    const float mapSide = std::min(mapAreaW, mapAreaH);
+    const float mx = px + (pw - mapSide) * 0.5f;
+    const float my = py + sc(50);
+    const float mapSpan = std::max(1.0f, std::max(map.width, map.depth));
+    const float pad = sc(10);
+    const float inner = mapSide - pad * 2.0f;
+    const float ox = mx + pad + (inner - inner * (map.width / mapSpan)) * 0.5f;
+    const float oy = my + pad + (inner - inner * (map.depth / mapSpan)) * 0.5f;
+    const float scale = inner / mapSpan;
+    auto toMap = [&](float wx, float wz) -> D2D1_POINT_2F {
+        return D2D1::Point2F(ox + wx * scale, oy + (map.depth - wz) * scale);
+    };
+
+    fillRound(mx, my, mapSide, mapSide, sc(10), rgba(0.028f, 0.036f, 0.048f, 0.94f));
+    strokeRound(mx + 0.5f, my + 0.5f, mapSide - 1, mapSide - 1, sc(10), rgba(1, 1, 1, 0.14f));
+    d2dRt_->PushAxisAlignedClip(D2D1::RectF(mx + sc(2), my + sc(2), mx + mapSide - sc(2), my + mapSide - sc(2)),
+                                D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+
+    // 1) Map geometry footprint
+    for (const MapBox& b : map.boxes) {
+        if (b.broken || b.maxY - b.minY < 0.35f) continue;
+        const D2D1_POINT_2F p0 = toMap(b.minX, b.maxZ);
+        const D2D1_POINT_2F p1 = toMap(b.maxX, b.minZ);
+        const float bw2 = std::max(1.0f, p1.x - p0.x);
+        const float bh2 = std::max(1.0f, p1.y - p0.y);
+        const bool tall = (b.maxY - b.minY) >= 2.2f;
+        fillRect(p0.x, p0.y, bw2, bh2, tall ? rgba(0.24f, 0.28f, 0.34f, 0.78f) : rgba(0.18f, 0.21f, 0.26f, 0.55f));
+    }
+    for (const BombSite& site : map.sites) {
+        const D2D1_POINT_2F sp = toMap(site.x, site.z);
+        const float sr = std::max(sc(10), site.radius * scale);
+        fillCircle(sp.x, sp.y, sr, rgba(0.95f, 0.45f, 0.18f, 0.16f));
+        char sl[4] = {site.label, 0};
+        textS(sl, sp.x - sc(12), sp.y - sc(10), sc(24), sc(20), tfSmall_, rgba(1.0f, 0.72f, 0.38f, 0.85f), DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+
+    // 2) Optional Kill-Density Heatmap layer (warm crimson/amber engagement hotspots)
+    if (matchReplayHeatmap_) {
+        for (const auto& km : log.kills) {
+            const D2D1_POINT_2F vp = toMap(km.victimPos.x, km.victimPos.z);
+            fillCircle(vp.x, vp.y, sc(24), rgba(0.96f, 0.22f, 0.12f, 0.12f));
+            fillCircle(vp.x, vp.y, sc(12), rgba(1.0f, 0.52f, 0.14f, 0.20f));
+        }
+    }
+
+    // 3) Grenade & Smoke rings near current timestamp
+    for (const auto& nm : log.nades) {
+        const float age = matchReplayTime_ - nm.time;
+        if (age < 0.0f) continue;
+        const float maxAge = (nm.type == WeaponId::SmokeGrenade) ? 10.0f : 2.2f;
+        if (age > maxAge) continue;
+        const D2D1_POINT_2F np = toMap(nm.pos.x, nm.pos.z);
+        const float fade = clampf(1.0f - age / maxAge, 0.0f, 1.0f);
+        if (nm.type == WeaponId::SmokeGrenade) {
+            const float r = std::max(sc(8), 3.8f * scale * clampf(age / 0.8f, 0.25f, 1.0f));
+            fillCircle(np.x, np.y, r, rgba(0.68f, 0.80f, 0.88f, 0.32f * fade));
+            brush_->SetColor(rgba(0.75f, 0.90f, 1.0f, 0.55f * fade));
+            d2dRt_->DrawEllipse(D2D1::Ellipse(np, r, r), brush_, sc(1.4f));
+        } else if (nm.type == WeaponId::HeGrenade) {
+            const float r = sc(6) + sc(16) * (age / maxAge);
+            brush_->SetColor(rgba(1.0f, 0.52f, 0.16f, 0.85f * fade));
+            d2dRt_->DrawEllipse(D2D1::Ellipse(np, r, r), brush_, sc(2.0f));
+        } else if (nm.type == WeaponId::Flashbang) {
+            const float r = sc(5) + sc(14) * (age / maxAge);
+            brush_->SetColor(rgba(1.0f, 1.0f, 0.90f, 0.85f * fade));
+            d2dRt_->DrawEllipse(D2D1::Ellipse(np, r, r), brush_, sc(1.8f));
+        }
+    }
+
+    // 4) Movement trails (last 6 seconds behind each player)
+    const float trailStart = std::max(0.0f, matchReplayTime_ - 6.0f);
+    for (size_t fi = 1; fi < log.frames.size(); ++fi) {
+        const auto& fA = log.frames[fi - 1];
+        const auto& fB = log.frames[fi];
+        if (fB.time < trailStart || fA.time > matchReplayTime_) continue;
+        const float alpha = clampf((fB.time - trailStart) / 6.0f, 0.08f, 0.65f);
+        for (const auto& pb : fB.players) {
+            if (!pb.alive) continue;
+            for (const auto& pa : fA.players) {
+                if (pa.id != pb.id || !pa.alive) continue;
+                if (std::hypot(pb.x - pa.x, pb.z - pa.z) > 10.0f) break;
+                const D2D1_COLOR_F tc = teamColor(pb.team);
+                brush_->SetColor(rgba(tc.r, tc.g, tc.b, alpha * 0.65f));
+                d2dRt_->DrawLine(toMap(pa.x, pa.z), toMap(pb.x, pb.z), brush_, sc(1.6f));
+                break;
+            }
+        }
+    }
+
+    // 5) Kill sightlines (bright tracer during 3.5 s window around kill) + persistent skull pips
+    for (const auto& km : log.kills) {
+        if (km.time > matchReplayTime_) continue;
+        const D2D1_POINT_2F kp = toMap(km.killerPos.x, km.killerPos.z);
+        const D2D1_POINT_2F vp = toMap(km.victimPos.x, km.victimPos.z);
+        const float age = matchReplayTime_ - km.time;
+        if (age < 3.5f) {
+            const float f = 1.0f - age / 3.5f;
+            const D2D1_COLOR_F lc = km.headshot ? rgba(1.0f, 0.85f, 0.20f, 0.92f * f) : rgba(1.0f, 0.30f, 0.22f, 0.85f * f);
+            brush_->SetColor(lc);
+            d2dRt_->DrawLine(kp, vp, brush_, sc(2.0f));
+        }
+        const float xs = sc(3.8f);
+        brush_->SetColor(rgba(1.0f, 0.28f, 0.24f, age < 3.5f ? 0.95f : 0.48f));
+        d2dRt_->DrawLine(D2D1::Point2F(vp.x - xs, vp.y - xs), D2D1::Point2F(vp.x + xs, vp.y + xs), brush_, sc(1.6f));
+        d2dRt_->DrawLine(D2D1::Point2F(vp.x + xs, vp.y - xs), D2D1::Point2F(vp.x - xs, vp.y + xs), brush_, sc(1.6f));
+    }
+
+    // 6) Interpolated live player markers & facing ticks at matchReplayTime_
+    std::vector<GameState::MatchReplayLog::PlayerSample> curPlayers;
+    if (sampleMatchReplay(log, matchReplayTime_, curPlayers)) {
+        for (const auto& ps : curPlayers) {
+            if (!ps.alive) continue;
+            const D2D1_POINT_2F pp = toMap(ps.x, ps.z);
+            const D2D1_COLOR_F tc = teamColor(ps.team);
+            const float dirX = std::sin(ps.yaw), dirZ = std::cos(ps.yaw);
+            brush_->SetColor(rgba(1, 1, 1, 0.85f));
+            d2dRt_->DrawLine(pp, D2D1::Point2F(pp.x + dirX * sc(9), pp.y - dirZ * sc(9)), brush_, sc(1.8f));
+            fillCircle(pp.x, pp.y, sc(5.5f), rgba(0, 0, 0, 0.75f));
+            fillCircle(pp.x, pp.y, sc(4.2f), tc);
+        }
+    } else {
+        text("Play a match to record tactical minimap telemetry", mx, my + mapSide * 0.46f, mapSide, sc(26), tfBody_, kDim,
+             DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+    d2dRt_->PopAxisAlignedClip();
+
+    // Bottom playback dock: PLAY/PAUSE · HEATMAP · interactive scrubber bar with kill ticks · clock
+    const float ctrlY = my + mapSide + sc(14);
+    const float ctrlH = sc(34);
+    menuButton(px + sc(20), ctrlY, sc(110), ctrlH, matchReplayPlaying_ ? "PAUSE" : "PLAY",
+               {UiAction::ReplayPlayPause, 0}, mouse, matchReplayPlaying_ ? 1 : 0, tfSmall_);
+    menuButton(px + sc(138), ctrlY, sc(130), ctrlH, matchReplayHeatmap_ ? "HEATMAP ON" : "HEATMAP OFF",
+               {UiAction::ReplayToggleHeatmap, 0}, mouse, matchReplayHeatmap_ ? 2 : 0, tfSmall_);
+
+    const float barX = px + sc(282);
+    const float barW = pw - sc(386);
+    const float barY = ctrlY + ctrlH * 0.5f - sc(6);
+    const float barH = sc(12);
+    replayTimelineRect_ = {barX, ctrlY, barW, ctrlH, {UiAction::ReplayScrub, 0}};
+    clickTargets_.push_back(replayTimelineRect_);
+    fillRound(barX, barY, barW, barH, sc(6), rgba(1, 1, 1, 0.12f));
+    const float frac = clampf(matchReplayTime_ / dur, 0.0f, 1.0f);
+    fillRound(barX, barY, std::max(sc(6), barW * frac), barH, sc(6), kCyan);
+    // Kill event tick pips along the scrubber bar
+    for (const auto& km : log.kills) {
+        const float kf = clampf(km.time / dur, 0.0f, 1.0f);
+        fillRect(barX + barW * kf - sc(1), barY - sc(4), sc(2.2f), barH + sc(8),
+                 km.headshot ? kAmber : rgba(1.0f, 0.34f, 0.26f, 0.90f));
+    }
+    fillCircle(barX + barW * frac, barY + barH * 0.5f, sc(7), kWhite);
+
+    char tbuf[32];
+    const int curS = static_cast<int>(matchReplayTime_);
+    const int totS = static_cast<int>(dur);
+    std::snprintf(tbuf, sizeof(tbuf), "%d:%02d / %d:%02d", curS / 60, curS % 60, totS / 60, totS % 60);
+    text(tbuf, barX + barW + sc(10), ctrlY, sc(84), ctrlH, tfSmall_, kWhite, DWRITE_TEXT_ALIGNMENT_TRAILING);
 }
 
 } // namespace us

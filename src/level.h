@@ -42,6 +42,8 @@ struct LevelData {
     bool hasFlag = false, hasExtract = false;
     Vec3 flagSpot{}, extractSpot{};
     float extractRadius = 3.0f;
+    int defaultMood = -1;    // -1 = Auto (user setting), 0 Daylight, 1 Golden Hour, 2 Overcast, 3 Night Ops
+    int defaultWeather = -1; // -1 = Auto (user setting), 0 Clear, 1 Rain & Puddles, 2 Sandstorm, 3 Mist
 };
 
 struct LevelEntry {
@@ -54,10 +56,36 @@ std::string levelPathForName(const std::string& name);
 std::vector<LevelEntry> listLevels(); // built-in de_dustyard first, then levels\*.lvl
 bool loadLevelFile(const std::string& path, LevelData& out, std::string* error = nullptr);
 bool saveLevelFile(const std::string& path, const LevelData& level, std::string* error = nullptr);
+bool deleteLevelFile(const LevelEntry& entry, std::string* error = nullptr);
 
-// What stops the level from being playable (missing spawns or bombsites, a prop standing on a spawn); empty when it
-// is ready.
+// What stops the level from being playable (missing spawns or bombsites, a wall or prop standing on a spawn);
+// empty when it is ready. Fast enough to run live in the editor UI.
 std::vector<std::string> validateLevel(const LevelData& level);
+
+// Full AI navigation & reachability report compiled from NavGrid + A* pathfinding across spawns and objectives.
+struct AiPlayabilityReport {
+    bool ok = false;
+    int walkableCells = 0;
+    int blockedSpawnsT = 0;
+    int blockedSpawnsCT = 0;
+    bool teamAToTeamB = false;
+    bool teamAToSiteA = false;
+    bool teamAToSiteB = false;
+    bool teamBToSiteA = false;
+    bool teamBToSiteB = false;
+    bool flagReachable = true;
+    bool extractReachable = true;
+    std::vector<std::string> warnings;
+};
+
+// Audits full AI bot playability on a level (NavGrid connectivity between teams, sites, flag & extract).
+AiPlayabilityReport auditLevelAiPlayability(const LevelData& level);
+// Ensures a newly created, modified, or imported level is AI-playable: creates missing spawns/sites if absent,
+// relocates spawns/objectives trapped inside solid brushes or props onto the nearest reachable walkable cell,
+// prunes blocked patrol waypoints, and returns the post-repair AI playability report.
+AiPlayabilityReport ensureLevelAiPlayable(LevelData& level, std::vector<std::string>* autoFixes = nullptr);
+// Deletes stale per-map botbrain cache files for a level path/name after geometry changes.
+void invalidateLevelBotCache(const std::string& path, const std::string& levelName = "");
 // Compiles authoring data into the runtime map: stairs become solid steps you climb, ramps become slopes,
 // and missing bot patrol routes / callouts are generated from the spawns and sites.
 GameMap buildGameMap(const LevelData& level);
@@ -78,5 +106,11 @@ LevelData makeDowntownLevel();
 
 const char* materialName(SurfaceMat m);
 const char* materialLabel(SurfaceMat m); // short UI label
+const char* moodPresetName(int mood);    // level files: daylight, golden, overcast, night (empty for auto/-1)
+const char* moodPresetLabel(int mood);   // UI: Auto, Daylight, Golden Hour, Overcast, Night Ops
+int moodPresetFromName(const std::string& s);
+const char* weatherPresetName(int weather);  // level files: clear, rain, sandstorm, mist (empty for auto/-1)
+const char* weatherPresetLabel(int weather); // UI: Auto, Clear, Rain, Sandstorm, Mist
+int weatherPresetFromName(const std::string& s);
 
 } // namespace us

@@ -331,6 +331,10 @@ struct J {
         const J* p = find(k);
         return (p && p->type == NUM) ? static_cast<int>(p->n) : fallback;
     }
+    float fnum(const char* k, float fallback = 0.0f) const {
+        const J* p = find(k);
+        return (p && p->type == NUM) ? static_cast<float>(p->n) : fallback;
+    }
     const std::string& str(const char* k) const {
         static const std::string empty;
         const J* p = find(k);
@@ -1250,6 +1254,38 @@ static int materialOrmTex(const J& root, int matIndex) {
     const J* t = mats.a[matIndex].key("pbrMetallicRoughness").find("metallicRoughnessTexture");
     return t ? t->inum("index", -1) : -1;
 }
+static int materialOcclusionTex(const J& root, int matIndex) {
+    const J& mats = root.key("materials");
+    if (matIndex < 0 || matIndex >= static_cast<int>(mats.a.size())) return -1;
+    const J* t = mats.a[matIndex].find("occlusionTexture");
+    return t ? t->inum("index", -1) : -1;
+}
+static float materialNormalScale(const J& root, int matIndex) {
+    const J& mats = root.key("materials");
+    if (matIndex < 0 || matIndex >= static_cast<int>(mats.a.size())) return 1.0f;
+    const J* t = mats.a[matIndex].find("normalTexture");
+    if (!t) return 1.0f;
+    const J* sc = t->find("scale");
+    return (sc && sc->type == J::NUM) ? clampf(static_cast<float>(sc->n), 0.0f, 2.5f) : 1.0f;
+}
+static float materialEmissiveStrength(const J& root, int matIndex) {
+    const J& mats = root.key("materials");
+    if (matIndex < 0 || matIndex >= static_cast<int>(mats.a.size())) return 0.0f;
+    const J& m = mats.a[matIndex];
+    float em = 0.0f;
+    if (const J* ef = m.find("emissiveFactor"); ef && ef->type == J::ARR && ef->a.size() >= 3) {
+        em = std::max({static_cast<float>(ef->a[0].n), static_cast<float>(ef->a[1].n), static_cast<float>(ef->a[2].n)});
+    }
+    if (em > 0.01f) {
+        if (const J* ext = m.find("extensions")) {
+            if (const J* es = ext->find("KHR_materials_emissive_strength")) {
+                if (const J* v = es->find("emissiveStrength"); v && v->type == J::NUM)
+                    em *= clampf(static_cast<float>(v->n), 0.1f, 8.0f);
+            }
+        }
+    }
+    return clampf(em, 0.0f, 6.0f);
+}
 
 // Albedo image paths a glTF file's materials use (for decoding them ahead of time); with allMaps also the normal and
 // occlusion / roughness / metal maps (characters).
@@ -1275,6 +1311,7 @@ static void albedoPaths(const std::string& gltfPath, std::vector<std::string>& o
         if (allMaps) {
             add(materialNormalTex(root, static_cast<int>(m)));
             add(materialOrmTex(root, static_cast<int>(m)));
+            add(materialOcclusionTex(root, static_cast<int>(m)));
         }
     }
     if (allMaps) {
@@ -1338,6 +1375,12 @@ static void characterSurface(Gpu& gpu, const GltfBin& bin, int mat, ModelPart& p
     } else if (!isRobot && has("eye")) {
         part.shade = ModelPart::Eye;
         part.rough = 0.08f;
+    } else if (!isRobot && has("glove")) {
+        // Tactical combat gloves: crisp full-res tangent normal stitching/weave + ORM contrast between matte
+        // ballistic nylon, suede palm grip, and satin molded carbon knuckle armor.
+        part.shade = ModelPart::Hard;
+        part.rough = 0.72f;
+        part.normalStrength = 1.0f;
     } else if (flag("F_CLOTH_SHADING") ||
                (!isRobot && !has("exo") && !has("metal") && !has("visor") && !has("goggle") && !has("stormtrooper") &&
                 (has("cloth") || has("uniform") || has("fabric") || has("desert") || has("engineer") || has("medic") ||
@@ -1421,7 +1464,7 @@ static void findMovingParts(const std::vector<Vec3>& body, const std::vector<Vec
 
     // Magazine: its top end up in the well, the part a hand closes round (the middle of what sticks out below the gun) and
     // the floor plate.
-    if (mag.size() >= 50) {
+    if (mag.size() >= 12) {
         float top = -1e9f, bot = 1e9f, z0 = 1e9f, z1 = -1e9f;
         for (const Vec3& p : mag) {
             top = std::max(top, p.y);
@@ -1435,17 +1478,106 @@ static void findMovingParts(const std::vector<Vec3>& body, const std::vector<Vec
             if (q.z > z0 + 0.005f && q.z < z1 - 0.005f && std::fabs(q.x) < 0.03f && q.y < well) well = q.y;
         well = clampf(well, bot, top);
         float grabY = well - bot > 0.03f ? 0.5f * (well + bot) : top - 0.55f * h;
-        Slab sTop = slabY(mag, top - 0.15f * h, top), sGrab = slabY(mag, grabY - 0.04f * h, grabY + 0.04f * h);
-        Slab sBase = slabY(mag, bot, bot + 0.06f * h);
+        Slab sTop = slabY(mag, top - 0.22f * h, top);
+        Slab sBase = slabY(mag, bot, bot + 0.18f * h);
+        Slab sGrab = slabY(mag, grabY - 0.08f * h, grabY + 0.08f * h);
+        if (!sGrab.n && sTop.n && sBase.n) {
+            // Straight-walled magazine shafts (e.g. MP7, pistols) may only have verts near top & bottom: interpolate grab!
+            const float t = clampf((grabY - bot) / std::max(1e-4f, h), 0.15f, 0.85f);
+            sGrab.c = sBase.c + (sTop.c - sBase.c) * t;
+            sGrab.mn = sBase.mn + (sTop.mn - sBase.mn) * t;
+            sGrab.mx = sBase.mx + (sTop.mx - sBase.mx) * t;
+            sGrab.n = sTop.n + sBase.n;
+        }
         if (h > 0.03f && sTop.n && sGrab.n && sBase.n) {
             rig.hasMag = true;
             rig.magTop = sTop.c;
             rig.magGrab = sGrab.c;
-            rig.magBase = sBase.c;
-            rig.magAxis = normalize(sTop.c - sGrab.c);
+            const Vec3 mainSpan = length(sTop.c - sBase.c) > 0.01f ? normalize(sTop.c - sBase.c) : Vec3{0.0f, 1.0f, 0.0f};
+            rig.magAxis = length(sTop.c - sGrab.c) > 0.008f ? normalize(sTop.c - sGrab.c) : mainSpan;
             rig.magDepth = std::max(sGrab.mx.z - sGrab.mn.z, 0.015f);
             rig.magWidth = std::max(sGrab.mx.x - sGrab.mn.x, 0.012f);
             rig.mag = sGrab.c;
+
+            // Exact floorplate normal & centroid: fit the lowest-Y bottom envelope across 6 Z bins in the bottom 24mm
+            // so horizontal floorplates (pistols, MP7) stay flush & level while curved rifle mags (M4 PMAG) match their exact tilt!
+            float bMinZ = 1e9f, bMaxZ = -1e9f;
+            for (const Vec3& p : mag)
+                if (p.y <= bot + 0.024f) {
+                    bMinZ = std::min(bMinZ, p.z);
+                    bMaxZ = std::max(bMaxZ, p.z);
+                }
+            Vec3 baseAxis{0.0f, 1.0f, 0.0f};
+            if (bMaxZ - bMinZ > 0.012f) {
+                constexpr int kBins = 6;
+                float binZ[kBins]{}, binMinY[kBins]{};
+                int binN[kBins]{};
+                for (int b = 0; b < kBins; ++b) binMinY[b] = 1e9f;
+                for (const Vec3& p : mag) {
+                    if (p.y > bot + 0.024f) continue;
+                    const int bi = std::clamp(static_cast<int>(((p.z - bMinZ) / (bMaxZ - bMinZ)) * kBins), 0, kBins - 1);
+                    if (p.y < binMinY[bi]) {
+                        binMinY[bi] = p.y;
+                        binZ[bi] = p.z;
+                    }
+                    ++binN[bi];
+                }
+                float sumZ = 0.0f, sumY = 0.0f;
+                int used = 0;
+                for (int b = 0; b < kBins; ++b)
+                    if (binN[b] > 0) {
+                        sumZ += binZ[b];
+                        sumY += binMinY[b];
+                        ++used;
+                    }
+                if (used >= 2) {
+                    const float meanZ = sumZ / static_cast<float>(used);
+                    const float meanY = sumY / static_cast<float>(used);
+                    float cov = 0.0f, varZ = 0.0f;
+                    for (int b = 0; b < kBins; ++b)
+                        if (binN[b] > 0) {
+                            const float dz = binZ[b] - meanZ;
+                            cov += dz * (binMinY[b] - meanY);
+                            varZ += dz * dz;
+                        }
+                    if (varZ > 1e-6f) {
+                        const float slope = clampf(cov / varZ, -0.38f, 0.38f);
+                        baseAxis = normalize(Vec3{0.0f, 1.0f, -slope});
+                    }
+                }
+            }
+            rig.magBaseAxis = baseAxis;
+
+            float minProj = 1e9f;
+            for (const Vec3& p : mag) minProj = std::min(minProj, dot(p, baseAxis));
+            Vec3 fpSum{};
+            int fpN = 0;
+            float fpMinX = 1e9f, fpMaxX = -1e9f;
+            Vec3 fwdTan = normalize(Vec3{0.0f, -baseAxis.z, baseAxis.y});
+            float fpMinF = 1e9f, fpMaxF = -1e9f;
+            for (const Vec3& p : mag) {
+                if (dot(p, baseAxis) <= minProj + 0.010f) {
+                    fpSum += p;
+                    ++fpN;
+                    fpMinX = std::min(fpMinX, p.x);
+                    fpMaxX = std::max(fpMaxX, p.x);
+                    const float pf = dot(p, fwdTan);
+                    fpMinF = std::min(fpMinF, pf);
+                    fpMaxF = std::max(fpMaxF, pf);
+                }
+            }
+            if (fpN >= 4) {
+                // Exact bounding-box center along X and fwdTan (immune to uneven vertex density at one end of floorplate!)
+                const float midX = 0.5f * (fpMinX + fpMaxX);
+                const float midF = 0.5f * (fpMinF + fpMaxF);
+                rig.magBase = baseAxis * minProj + fwdTan * midF + Vec3{midX, 0.0f, 0.0f};
+                rig.magBaseWidth = clampf(fpMaxX - fpMinX, 0.018f, 0.042f);
+                rig.magBaseDepth = clampf(fpMaxF - fpMinF, 0.028f, 0.078f);
+            } else {
+                rig.magBase = sBase.c;
+                rig.magBaseWidth = clampf(rig.magWidth, 0.018f, 0.042f);
+                rig.magBaseDepth = clampf(rig.magDepth, 0.028f, 0.078f);
+            }
         }
     }
 
@@ -1693,6 +1825,10 @@ static bool loadWeaponFile(Gpu& gpu, const std::string& path, WeaponId id, Weapo
                 if (part.albedo) part.albedo->AddRef();
                 part.alpha = materialAlpha(bin.root, mat);
                 part.glass = glass;
+                part.foldedSight = contains(mn, "folded_buis");
+                part.ironSight = !part.foldedSight &&
+                                 (contains(mn, "ironsight") || contains(mn, "front_sight") || contains(mn, "buis") ||
+                                  contains(mn, "_fiber") || mn == "m4_sight" || mn == "mp7_sights");
                 materialFinish(bin.root, mat, part.keepFinish, part.finishRef, part.finishRefPaint);
                 // Surface maps (tools/wpnbuild.cpp): tangent normals, green up; occlusion / roughness / metal.
                 part.normal = mapFor(gpu, bin, materialNormalTex(bin.root, mat));
@@ -1873,7 +2009,150 @@ static bool loadWeaponFile(Gpu& gpu, const std::string& path, WeaponId id, Weapo
             out.rig.ownScope = true;
             out.rig.scopeEye = scopeEye;
         }
+
+        // Precision Gunsmith accessory mounting interfaces: honor explicit Blender empty markers first,
+        // and fall back to exact geometry-measured bore axis, top Picatinny rail, lower & side handguard rails!
+        Vec3 mkPos{};
+        if (marker("muzzle_tip", mkPos)) {
+            out.rig.muzzle = mkPos;
+        } else {
+            // Measure true barrel bore Y from the median Y of vertices within 16mm of the front tip (avoids front sight posts)
+            std::vector<float> my;
+            for (const Vec3& q : allPts)
+                if (q.z >= bmax.z - 0.016f && std::fabs(q.x) <= 0.022f) my.push_back(q.y);
+            if (my.size() >= 6) {
+                std::sort(my.begin(), my.end());
+                out.rig.muzzle = {0.0f, my[my.size() / 2], bmax.z};
+            }
+        }
+
+        if (marker("rail_top", mkPos)) {
+            out.rig.railTop = mkPos;
+            out.rig.hasRailTop = true;
+        } else {
+            // Scan multiple narrow Z slices over the receiver top and take the 33rd-percentile height
+            // so tall narrow rear iron sight rings are rejected and optics clamp dead-flush onto the flat Picatinny rail!
+            const float rzBase = out.rig.sight.z;
+            std::vector<float> sliceTops;
+            for (int k = 0; k < 7; ++k) {
+                const float z0 = rzBase - 0.01f + k * 0.018f;
+                float ymax = -1e9f;
+                for (const Vec3& q : allPts)
+                    if (std::fabs(q.x) <= 0.012f && std::fabs(q.z - z0) <= 0.008f) ymax = std::max(ymax, q.y);
+                if (ymax > -1e8f) sliceTops.push_back(ymax);
+            }
+            if (!sliceTops.empty()) {
+                std::sort(sliceTops.begin(), sliceTops.end());
+                out.rig.railTop = {0.0f, sliceTops[sliceTops.size() / 3], rzBase + 0.035f};
+                out.rig.hasRailTop = true;
+            }
+        }
+
+        if (marker("rail_under", mkPos)) {
+            out.rig.underMount = mkPos;
+            out.rig.hasUnderMount = true;
+        } else {
+            const float hz = out.rig.hasHold ? out.rig.hold.z : out.rig.fore.z;
+            float minY = 1e9f;
+            for (const Vec3& q : allPts) {
+                if (std::fabs(q.z - hz) <= 0.024f && std::fabs(q.x) <= 0.020f &&
+                    q.y >= out.rig.muzzle.y - 0.080f && q.y <= out.rig.muzzle.y + 0.020f) {
+                    minY = std::min(minY, q.y);
+                }
+            }
+            if (minY < 1e8f) {
+                out.rig.underMount = {0.0f, minY, hz};
+                out.rig.hasUnderMount = true;
+            }
+        }
+
+        if (marker("rail_side", mkPos)) {
+            out.rig.sideMount = mkPos;
+            out.rig.hasSideMount = true;
+        } else {
+            const float hz = (out.rig.hasHold ? out.rig.hold.z : out.rig.fore.z) + 0.032f;
+            float maxX = -1e9f;
+            for (const Vec3& q : allPts) {
+                if (std::fabs(q.z - hz) <= 0.026f && std::fabs(q.y - out.rig.muzzle.y) <= 0.026f) {
+                    maxX = std::max(maxX, q.x);
+                }
+            }
+            if (maxX > 0.008f) {
+                out.rig.sideMount = {maxX, out.rig.muzzle.y, hz};
+                out.rig.hasSideMount = true;
+            }
+        }
     }
+    out.ok = true;
+    return true;
+}
+
+// Loads a static PBR Gunsmith accessory glTF (models/weapons/attachments/*.gltf) preserving local origin at the mount seam.
+static bool loadAttachmentFile(Gpu& gpu, const std::string& path, WeaponAsset& out) {
+    GltfBin bin;
+    if (!openGltf(path, bin)) return false;
+    const J& meshes = bin.root.key("meshes");
+    Vec3 bmin{1e9f, 1e9f, 1e9f}, bmax{-1e9f, -1e9f, -1e9f};
+    for (const J& mesh : meshes.a) {
+        for (const J& prim : mesh.key("primitives").a) {
+            if (prim.inum("mode", 4) != 4) continue;
+            const int mat = prim.inum("material", -1);
+            const std::string mn = materialName(bin.root, mat);
+            const J& at = prim.key("attributes");
+            std::vector<float> pos, nrm, uv;
+            std::vector<uint32_t> idx;
+            if (!readVec(bin, at.inum("POSITION", -1), 3, pos) || !readIndices(bin, prim.inum("indices", -1), idx)) continue;
+            readVec(bin, at.inum("NORMAL", -1), 3, nrm);
+            readVec(bin, at.inum("TEXCOORD_0", -1), 2, uv);
+            float mtint[3] = {1.0f, 1.0f, 1.0f};
+            materialTint(bin.root, mat, mtint);
+            std::vector<StaticVert> verts(pos.size() / 3);
+            for (size_t i = 0; i < verts.size(); ++i) {
+                Vec3 p{pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]};
+                Vec3 n{0.0f, 1.0f, 0.0f};
+                if (nrm.size() >= pos.size()) n = {nrm[i * 3], nrm[i * 3 + 1], nrm[i * 3 + 2]};
+                transformPoint(p, n, false);
+                bmin = {std::min(bmin.x, p.x), std::min(bmin.y, p.y), std::min(bmin.z, p.z)};
+                bmax = {std::max(bmax.x, p.x), std::max(bmax.y, p.y), std::max(bmax.z, p.z)};
+                StaticVert& v = verts[i];
+                v.px = p.x; v.py = p.y; v.pz = p.z;
+                v.nx = n.x; v.ny = n.y; v.nz = n.z;
+                v.u = uv.size() >= verts.size() * 2 ? uv[i * 2] : 0.0f;
+                v.v = uv.size() >= verts.size() * 2 ? uv[i * 2 + 1] : 0.0f;
+                v.r = mtint[0]; v.g = mtint[1]; v.b = mtint[2]; v.a = 1.0f;
+            }
+            ModelPart part;
+            if (!gpu.mesh(verts, idx, part)) continue;
+            const int ti = materialBaseTex(bin.root, mat);
+            part.albedo = albedoFor(gpu, bin, ti);
+            if (part.albedo) part.albedo->AddRef();
+            part.alpha = materialAlpha(bin.root, mat);
+            part.glass = contains(mn, "_lens_");
+            materialFinish(bin.root, mat, part.keepFinish, part.finishRef, part.finishRefPaint);
+            part.normal = mapFor(gpu, bin, materialNormalTex(bin.root, mat));
+            part.normalY = 1;
+            part.orm = mapFor(gpu, bin, materialOrmTex(bin.root, mat));
+            part.ormKind = part.orm ? 1 : 0;
+            part.rough = 0.45f;
+            part.metal = 0.10f;
+            out.parts.push_back(part);
+            if (part.glass && !verts.empty()) {
+                Vec3 c{};
+                for (const StaticVert& v : verts) c += Vec3{v.px, v.py, v.pz};
+                c = c / static_cast<float>(verts.size());
+                float r = 0.0f;
+                for (const StaticVert& v : verts) r = std::max(r, std::hypot(v.px - c.x, v.py - c.y));
+                WeaponAsset::Lens lens;
+                lens.c = c;
+                lens.r = r;
+                lens.facing = contains(mn, "_lens_rear") ? -1.0f : 1.0f;
+                out.lenses.push_back(lens);
+            }
+        }
+    }
+    if (out.parts.empty()) return false;
+    out.bmin = bmin;
+    out.bmax = bmax;
     out.ok = true;
     return true;
 }
@@ -1997,7 +2276,9 @@ static int findJoint(const std::vector<std::string>& names, const char* want) {
     return -1;
 }
 
-static bool loadCharacterFile(Gpu& gpu, const std::string& path, ModelLibrary::CharacterAsset& out) {
+static bool loadCharacterFile(Gpu& gpu, const std::string& path, ModelLibrary::CharacterAsset& out,
+                              bool armsOnly = false,
+                              const std::unordered_map<std::string, std::string>* albedoOverrides = nullptr) {
     GltfBin bin;
     if (!openGltf(path, bin)) return false;
     // tools/charbuild.cpp marks characters whose own arms belong in first person (asset.extras.viewArms = "own" for
@@ -2014,30 +2295,32 @@ static bool loadCharacterFile(Gpu& gpu, const std::string& path, ModelLibrary::C
             }
         }
         if (const J* md = ax->find("modular"); md && md->type == J::BOOL) out.modular = md->b;
-        if (const J* camos = ax->find("camos"); camos && camos->type == J::ARR && !camos->a.empty()) {
-            // Collect stable group names across all camo presets.
-            std::vector<std::string> groupNames;
-            for (const J& cm : camos->a) {
-                if (const J* tx = cm.find("textures"); tx && tx->type == J::OBJ) {
-                    for (const auto& [gk, gv] : tx->o) {
-                        if (camoGroupIndex.find(gk) == camoGroupIndex.end()) {
-                            camoGroupIndex[gk] = static_cast<int>(groupNames.size());
-                            groupNames.push_back(gk);
+        if (!armsOnly) {
+            if (const J* camos = ax->find("camos"); camos && camos->type == J::ARR && !camos->a.empty()) {
+                // Collect stable group names across all camo presets.
+                std::vector<std::string> groupNames;
+                for (const J& cm : camos->a) {
+                    if (const J* tx = cm.find("textures"); tx && tx->type == J::OBJ) {
+                        for (const auto& [gk, gv] : tx->o) {
+                            if (camoGroupIndex.find(gk) == camoGroupIndex.end()) {
+                                camoGroupIndex[gk] = static_cast<int>(groupNames.size());
+                                groupNames.push_back(gk);
+                            }
                         }
                     }
                 }
-            }
-            out.camoAlbedos.assign(camos->a.size(), std::vector<ID3D11ShaderResourceView*>(groupNames.size(), nullptr));
-            for (size_t ci = 0; ci < camos->a.size(); ++ci) {
-                const J* tx = camos->a[ci].find("textures");
-                if (!tx || tx->type != J::OBJ) continue;
-                for (const auto& [gk, gv] : tx->o) {
-                    if (gv.type != J::STR || gv.s.empty()) continue;
-                    int gi = camoGroupIndex[gk];
-                    ID3D11ShaderResourceView* srv = gpu.texture(joinPath(bin.dir, gv.s));
-                    if (srv && srv != gpu.white) {
-                        srv->AddRef();
-                        out.camoAlbedos[ci][gi] = srv;
+                out.camoAlbedos.assign(camos->a.size(), std::vector<ID3D11ShaderResourceView*>(groupNames.size(), nullptr));
+                for (size_t ci = 0; ci < camos->a.size(); ++ci) {
+                    const J* tx = camos->a[ci].find("textures");
+                    if (!tx || tx->type != J::OBJ) continue;
+                    for (const auto& [gk, gv] : tx->o) {
+                        if (gv.type != J::STR || gv.s.empty()) continue;
+                        int gi = camoGroupIndex[gk];
+                        ID3D11ShaderResourceView* srv = gpu.texture(joinPath(bin.dir, gv.s));
+                        if (srv && srv != gpu.white) {
+                            srv->AddRef();
+                            out.camoAlbedos[ci][gi] = srv;
+                        }
                     }
                 }
             }
@@ -2170,6 +2453,31 @@ static bool loadCharacterFile(Gpu& gpu, const std::string& path, ModelLibrary::C
         for (const J& prim : meshes.a[mi].key("primitives").a) {
             if (prim.inum("mode", 4) != 4) continue;
             const J& at = prim.key("attributes");
+            int mat = prim.inum("material", -1);
+            bool matNotArms = false;
+            std::string matCamoGroup;
+            if (mat >= 0 && mat < static_cast<int>(bin.root.key("materials").a.size())) {
+                if (const J* mx = bin.root.key("materials").a[mat].find("extras"); mx && mx->type == J::OBJ) {
+                    if (const J* na = mx->find("notArms"); na && na->type == J::BOOL) matNotArms = na->b;
+                    matCamoGroup = mx->str("camoGroup");
+                }
+            }
+            if (armsOnly && matNotArms) {
+                // Keep exact full-body Y height for scale parity without uploading non-arm meshes or textures.
+                if (third) {
+                    int posAcc = at.inum("POSITION", -1);
+                    const J& accs = bin.root.key("accessors");
+                    if (posAcc >= 0 && posAcc < static_cast<int>(accs.a.size())) {
+                        const J* mn = accs.a[posAcc].find("min");
+                        const J* mx = accs.a[posAcc].find("max");
+                        if (mn && mx && mn->a.size() >= 2 && mx->a.size() >= 2) {
+                            bmin.y = std::min(bmin.y, static_cast<float>(mn->a[1].n));
+                            bmax.y = std::max(bmax.y, static_cast<float>(mx->a[1].n));
+                        }
+                    }
+                }
+                continue;
+            }
             std::vector<float> pos, nrm, uv, joints, weights;
             std::vector<uint32_t> idx;
             if (!readVec(bin, at.inum("POSITION", -1), 3, pos)) continue;
@@ -2185,8 +2493,13 @@ static bool loadCharacterFile(Gpu& gpu, const std::string& path, ModelLibrary::C
                 }
             ModelPart part;
             if (!gpu.skinMesh(pos, nrm, uv, joints, weights, idx, part)) continue;
-            int mat = prim.inum("material", -1);
-            part.albedo = albedoFor(gpu, bin, materialBaseTex(bin.root, mat));
+            ID3D11ShaderResourceView* ovAlb = nullptr;
+            if (albedoOverrides && !matCamoGroup.empty()) {
+                auto oit = albedoOverrides->find(matCamoGroup);
+                if (oit != albedoOverrides->end() && !oit->second.empty())
+                    ovAlb = gpu.texture(joinPath(bin.dir, oit->second));
+            }
+            part.albedo = (ovAlb && ovAlb != gpu.white) ? ovAlb : albedoFor(gpu, bin, materialBaseTex(bin.root, mat));
             if (part.albedo) part.albedo->AddRef();
             const std::string amode = materialAlphaMode(bin.root, mat);
             part.cutout = amode == "MASK";
@@ -2198,9 +2511,8 @@ static bool loadCharacterFile(Gpu& gpu, const std::string& path, ModelLibrary::C
                 if (const J* mx = bin.root.key("materials").a[mat].find("extras"); mx && mx->type == J::OBJ) {
                     part.modSlot = static_cast<int8_t>(mx->inum("modSlot", -1));
                     part.modMask = static_cast<uint16_t>(mx->inum("modMask", 0));
-                    if (const J* na = mx->find("notArms"); na && na->type == J::BOOL) part.notArms = na->b;
-                    const std::string cg = mx->str("camoGroup");
-                    auto it = camoGroupIndex.find(cg);
+                    part.notArms = matNotArms;
+                    auto it = camoGroupIndex.find(matCamoGroup);
                     if (it != camoGroupIndex.end()) part.modCamoGroup = static_cast<int8_t>(it->second);
                 }
             }
@@ -2392,6 +2704,7 @@ struct ModelBuilder {
 
 void ModelLibrary::release() {
     for (WeaponAsset& w : weapons_) ModelBuilder::releaseAsset(w);
+    for (WeaponAsset& a : attachments_) ModelBuilder::releaseAsset(a);
     ModelBuilder::releaseAsset(knifeT_);
     ModelBuilder::releaseAsset(defuser_);
     ModelBuilder::releaseAsset(optic_);
@@ -2455,21 +2768,46 @@ bool ModelLibrary::load(ID3D11Device* device, ID3D11DeviceContext* ctx) {
         {WeaponId::M4A4, "weapons\\models\\m4\\m4.gltf", false, false},
         {WeaponId::Sg553, "weapons\\models\\ar15c\\ar15c.gltf", false, false},
         {WeaponId::M4A1S, "weapons\\models\\tacm4\\tacm4.gltf", false, false},
+        {WeaponId::SilverStrike, "weapons\\models\\silver_strike\\silver_strike.gltf", false, false},
         {WeaponId::Mp9, "weapons\\models\\mp7\\mp7.gltf", false, false},
         {WeaponId::Mac10, "weapons\\models\\fennec\\fennec.gltf", false, false},
+        {WeaponId::Cv9k, "weapons\\models\\cv9k\\cv9k.gltf", false, false},
         {WeaponId::Awp, "weapons\\models\\sniper\\sniper.gltf", false, false},
         // Blender-authored tactical handguns (skin-parted slide + magazine) and tanto combat knife.
         {WeaponId::UspS, "weapons\\models\\pistol_tac\\pistol_tac.gltf", false, false},
-        {WeaponId::Glock18, "weapons\\models\\pistol_comp\\pistol_comp.gltf", false, false},
-        {WeaponId::P250, "weapons\\models\\pistol_comp\\pistol_comp.gltf", false, false},
+        {WeaponId::Glock18, "weapons\\models\\glock18\\glock18.gltf", false, false},
+        {WeaponId::P250, "weapons\\models\\p250\\p250.gltf", false, false},
         {WeaponId::Deagle, "weapons\\models\\deagle\\deagle.gltf", false, false},
         {WeaponId::Knife, "weapons\\models\\knife_tac\\knife_tac.gltf", false, false},
         {WeaponId::Knife, "weapons\\models\\knife_tac\\knife_tac.gltf", true, false},
-        // The grenades (tools/nadebuild.cpp): an M67 frag, an M84 flashbang, an M18 smoke and a molotov cocktail.
+        // The grenades (tools/nadebuild.cpp): an M67 frag, an M84 flashbang and an M18 smoke.
         {WeaponId::HeGrenade, "weapons\\models\\nade_frag\\nade_frag.gltf", false, false},
         {WeaponId::Flashbang, "weapons\\models\\nade_flash\\nade_flash.gltf", false, false},
         {WeaponId::SmokeGrenade, "weapons\\models\\nade_smoke\\nade_smoke.gltf", false, false},
-        {WeaponId::Molotov, "weapons\\models\\nade_molotov\\nade_molotov.gltf", false, false},
+    };
+    struct AttachItem {
+        AttachModelId id;
+        const char* path;
+    };
+    const AttachItem attachItems[] = {
+        {AttachModelId::MuzzleComp,  "weapons\\attachments\\muzzle_comp.gltf"},
+        {AttachModelId::MuzzleFlash, "weapons\\attachments\\muzzle_flash.gltf"},
+        {AttachModelId::MuzzleSupp,  "weapons\\attachments\\muzzle_supp.gltf"},
+        {AttachModelId::UnderVGrip,  "weapons\\attachments\\under_vgrip.gltf"},
+        {AttachModelId::UnderAfg,    "weapons\\attachments\\under_afg.gltf"},
+        {AttachModelId::UnderPeq15,  "weapons\\attachments\\under_peq15.gltf"},
+        {AttachModelId::MagFast,     "weapons\\attachments\\mag_fast.gltf"},
+        {AttachModelId::MagExt,      "weapons\\attachments\\mag_ext.gltf"},
+        {AttachModelId::OpticReflex,  "weapons\\attachments\\optic_reflex.gltf"},
+        {AttachModelId::OpticHolo,    "weapons\\attachments\\optic_holo.gltf"},
+        {AttachModelId::OpticMag,     "weapons\\attachments\\optic_mag.gltf"},
+        {AttachModelId::OpticMicroT2,  "weapons\\attachments\\optic_micro_t2.gltf"},
+        {AttachModelId::OpticAcro,     "weapons\\attachments\\optic_acro.gltf"},
+        {AttachModelId::OpticSro,      "weapons\\attachments\\optic_sro.gltf"},
+        {AttachModelId::Cv9kComp,      "weapons\\attachments\\cv9k_muzzle_comp.gltf"},
+        {AttachModelId::Cv9kOpticRd1,  "weapons\\attachments\\cv9k_optic_rd1.gltf"},
+        {AttachModelId::Cv9kForegrip,  "weapons\\attachments\\cv9k_foregrip.gltf"},
+        {AttachModelId::Cv9kLightLumo, "weapons\\attachments\\cv9k_light_lumo.gltf"},
     };
     int loaded = 0;
     const ULONGLONG loadStart = GetTickCount64();
@@ -2498,12 +2836,18 @@ bool ModelLibrary::load(ID3D11Device* device, ID3D11DeviceContext* ctx) {
         // Decoding the large texture images is most of the load time: do them all in parallel first.
         std::vector<std::string> images;
         for (const Item& it : items) albedoPaths(root + it.path, images, true); // with the normal and ORM maps
+        for (const AttachItem& at : attachItems) albedoPaths(root + at.path, images, true);
         gpu.prefetch(images);
     }
     for (const Item& it : items) {
         WeaponAsset* dst = it.defuser ? &defuser_ : (it.knifeT ? &knifeT_ : &weapons_[static_cast<int>(it.id)]);
         if (loadWeaponFile(gpu, root + it.path, it.defuser ? WeaponId::None : it.id, *dst)) ++loaded;
     }
+    int attLoaded = 0;
+    for (const AttachItem& at : attachItems) {
+        if (loadAttachmentFile(gpu, root + at.path, attachments_[static_cast<int>(at.id)])) ++attLoaded;
+    }
+    (void)attLoaded;
     // No fitted rifle optic any more: every rifle in play aims through its own sights (M4A1-S irons, SG 553 built-in
     // scope). The loader for one (loadOpticFile, e.g. the AUG's scope) is kept for guns without sights.
     // Wait for motion capture before characters map their skeletons onto it.
@@ -2559,6 +2903,12 @@ const WeaponAsset* ModelLibrary::weapon(WeaponId id, Team team) const {
     return weapons_[i].ok ? &weapons_[i] : nullptr;
 }
 
+const WeaponAsset* ModelLibrary::attachment(AttachModelId id) const {
+    const int i = static_cast<int>(id);
+    if (i < 0 || i >= static_cast<int>(AttachModelId::Count)) return nullptr;
+    return attachments_[i].ok ? &attachments_[i] : nullptr;
+}
+
 bool ModelLibrary::hasCharacter(int slot) const {
     const CharacterAsset* c = character(slot);
     return c && c->ok;
@@ -2597,6 +2947,8 @@ bool ModelLibrary::loadLevelModel(const std::string& relPath, std::vector<ModelP
     };
     const bool isLit = bin.root.key("asset").key("extras").find("lit") != nullptr &&
                        bin.root.key("asset").key("extras").key("lit").b;
+    const bool isToon = bin.root.key("asset").key("extras").find("toon") != nullptr &&
+                        bin.root.key("asset").key("extras").key("toon").b;
     size_t totalPrims = 0, donePrims = 0;
     for (const J& mesh : bin.root.key("meshes").a) totalPrims += mesh.key("primitives").a.size();
     for (const J& mesh : bin.root.key("meshes").a) {
@@ -2609,11 +2961,14 @@ bool ModelLibrary::loadLevelModel(const std::string& relPath, std::vector<ModelP
             }
             if (prim.inum("mode", 4) != 4) continue;
             const J& at = prim.key("attributes");
-            std::vector<float> pos, nrm, uv;
+            std::vector<float> pos, nrm, uv, col4, col3;
             std::vector<uint32_t> idx;
             if (!readVec(bin, at.inum("POSITION", -1), 3, pos) || !readIndices(bin, prim.inum("indices", -1), idx)) continue;
             readVec(bin, at.inum("NORMAL", -1), 3, nrm);
             readVec(bin, at.inum("TEXCOORD_0", -1), 2, uv);
+            const int colAcc = at.inum("COLOR_0", -1);
+            const bool hasCol4 = colAcc >= 0 && readVec(bin, colAcc, 4, col4);
+            const bool hasCol3 = !hasCol4 && colAcc >= 0 && readVec(bin, colAcc, 3, col3);
             std::vector<StaticVert> verts(pos.size() / 3);
             for (size_t i = 0; i < verts.size(); ++i) {
                 StaticVert& v = verts[i];
@@ -2626,7 +2981,19 @@ bool ModelLibrary::loadLevelModel(const std::string& relPath, std::vector<ModelP
                 v.nz = hasN ? nrm[i * 3 + 2] : 0.0f;
                 v.u = uv.size() >= verts.size() * 2 ? uv[i * 2] : 0.0f;
                 v.v = uv.size() >= verts.size() * 2 ? uv[i * 2 + 1] : 0.0f;
-                v.r = v.g = v.b = v.a = 1.0f;
+                if (hasCol4 && col4.size() >= verts.size() * 4) {
+                    v.r = col4[i * 4];
+                    v.g = col4[i * 4 + 1];
+                    v.b = col4[i * 4 + 2];
+                    v.a = col4[i * 4 + 3];
+                } else if (hasCol3 && col3.size() >= verts.size() * 3) {
+                    v.r = col3[i * 3];
+                    v.g = col3[i * 3 + 1];
+                    v.b = col3[i * 3 + 2];
+                    v.a = 1.0f;
+                } else {
+                    v.r = v.g = v.b = v.a = 1.0f;
+                }
             }
             ModelPart part;
             if (!gpu.mesh(verts, idx, part)) continue;
@@ -2635,19 +3002,37 @@ bool ModelLibrary::loadLevelModel(const std::string& relPath, std::vector<ModelP
             if (part.albedo) part.albedo->AddRef();
             part.normal = mapFor(gpu, bin, materialNormalTex(bin.root, mat));
             part.normalY = 1;
+            part.normalStrength = materialNormalScale(bin.root, mat);
             part.orm = mapFor(gpu, bin, materialOrmTex(bin.root, mat));
-            part.ormKind = part.orm ? 1 : 0;
+            if (part.orm) {
+                part.ormKind = 1;
+            } else {
+                part.orm = mapFor(gpu, bin, materialOcclusionTex(bin.root, mat));
+                part.ormKind = part.orm ? 2 : 0;
+            }
             const J& mats = bin.root.key("materials");
             if (mat >= 0 && mat < static_cast<int>(mats.a.size())) {
                 if (const J* pbr = mats.a[mat].find("pbrMetallicRoughness")) {
                     if (const J* rf = pbr->find("roughnessFactor")) part.rough = clampf(static_cast<float>(rf->n), 0.05f, 1.0f);
                     if (const J* mf = pbr->find("metallicFactor")) part.metal = clampf(static_cast<float>(mf->n), 0.0f, 1.0f);
                 }
+                if (const J* mx = mats.a[mat].find("extras"); mx && mx->type == J::OBJ) {
+                    part.windAmp = clampf(mx->fnum("windAmp", 0.0f), 0.0f, 2.0f);
+                    part.subsurface = clampf(mx->fnum("subsurface", 0.0f), 0.0f, 1.5f);
+                    part.pomDepth = clampf(mx->fnum("pomDepth", 0.0f), 0.0f, 0.12f);
+                    part.puddleLevel = clampf(mx->fnum("puddleLevel", 0.0f), 0.0f, 0.95f);
+                    part.microDetail = clampf(mx->fnum("microDetail", 0.0f), 0.0f, 1.5f);
+                    const J* hh = mx->find("hasHeight");
+                    if (hh && hh->type == J::BOOL && hh->b && part.orm && part.ormKind == 1) part.ormKind = 3;
+                }
             }
             part.alpha = materialAlpha(bin.root, mat);
             part.cutout = materialAlphaMode(bin.root, mat) == "MASK";
-            part.emissive = glow(materialName(bin.root, mat));
+            const std::string matNm = materialName(bin.root, mat);
+            part.emissive = std::max(glow(matNm), isToon ? 0.0f : materialEmissiveStrength(bin.root, mat));
             part.lit = isLit;
+            part.toon = isToon;
+            part.inkHull = isToon && contains(matNm, "Ink_Outline");
             materialTint(bin.root, mat, part.tint); // (props without a texture; lit level models also use tint)
             out.push_back(part);
         }
@@ -2813,7 +3198,8 @@ static Mat4 transl(const Vec3& t) { return Mat4::translation(t.x, t.y, t.z); }
 static Vec3 lerpv3(const Vec3& a, const Vec3& b, float t) { return a + (b - a) * t; }
 
 WeaponHold computeWeaponHold(const wm::Rig& rig, WeaponCategory cat, const CharacterMotion& mo, float pitch, float aim,
-                             float kick, float gait, float gaitPhase, float sprint, float tacSprint, float slide) {
+                             float kick, float gait, float gaitPhase, float sprint, float tacSprint, float slide,
+                             float reloadPhase, bool dryReload, const Vec3& accel, float land) {
     WeaponHold h;
     // Character landmarks (pre-scale, engine axes): right shoulder joint ~(0.18, 1.57, -0.09), eyes ~1.84.
     const Vec3 shoulderR{0.16f, 1.54f, -0.07f};
@@ -2823,57 +3209,199 @@ WeaponHold computeWeaponHold(const wm::Rig& rig, WeaponCategory cat, const Chara
     bool longGun = cat == WeaponCategory::Rifle || cat == WeaponCategory::Sniper || cat == WeaponCategory::Shotgun ||
                    cat == WeaponCategory::SMG;
     bool shouldered = longGun && stockLen > 0.15f;
-    bool compact = longGun && !shouldered; // stockless SMG (MAC-10): held out like a big pistol
+    bool compact = longGun && !shouldered; // stockless SMG: held out like a big pistol
 
     Vec3 anchorW = rig.grip; // weapon-space point placed at anchorC
     Vec3 anchorC{0.12f, 1.20f, 0.20f};
     Vec3 pivot = shoulderR;  // aim pitch swings the weapon about this point
+    Vec3 rightW = rig.grip;
     Vec3 leftW = rig.grip;
+    // Weapon-space hand frames (knuckle line pinky->index & palm direction) + character-space elbow poles.
+    // Negative Z on palm aligns each hand's wrist-to-knuckles naturally from its own shoulder (right from +X, left from -X).
+    Vec3 acrossRW{0.0f, 1.0f, 0.28f}, palmRW{-0.98f, 0.0f, -0.18f};
+    Vec3 acrossLW{0.0f, 1.0f, 0.28f}, palmLW{0.96f, 0.0f, -0.22f};
     float rest = 0.0f, yawIn = 0.0f, pitchK = 1.0f;
+    h.orientHands = true;
+    h.triggerRight = true;
+    h.gripRadR = 0.016f;
+    h.gripRadL = 0.022f;
+    h.gripLeft = 0.94f;
 
     if (shouldered) {
-        // Butt in the shoulder pocket (just inside and in front of the shoulder joint, a little below it),
+        // Butt flush against the front of the tactical vest / shoulder pocket (never clipping into the chest),
         // muzzle slightly down at rest, toed in toward the eye line. Scoping shrugs the stock up to the cheek.
-        anchorW = {0.0f, rig.grip.y + 0.05f, stockZ + 0.02f};
-        pivot = lerpv3({0.13f, 1.47f, -0.06f}, {0.10f, 1.53f, -0.05f}, aim);
+        anchorW = {0.0f, rig.grip.y + 0.05f, stockZ + 0.015f};
+        pivot = lerpv3({0.135f, 1.46f, -0.015f}, {0.105f, 1.52f, -0.005f}, aim);
         anchorC = pivot;
-        rest = 0.05f * (1.0f - aim);
+        rest = 0.045f * (1.0f - aim);
         yawIn = -0.04f;
-        // Support hand on the handguard; IK drives the wrist, which sits under and behind the palm.
-        // Capped so long barrels (AWP, M4A1-S) don't pull the support arm out of reach.
-        Vec3 toFore = rig.fore - rig.grip;
-        float foreLen = length(toFore);
-        float reach = std::min(0.72f * foreLen, 0.27f);
-        Vec3 fore = foreLen > 1e-4f ? rig.grip + toFore * (reach / foreLen) : rig.grip;
-        leftW = fore + Vec3{-0.045f, -0.055f, -0.05f};
+        h.poleR = cat == WeaponCategory::Sniper ? Vec3{0.62f, -0.74f, -0.24f} : Vec3{0.56f, -0.78f, -0.28f};
+
+        if (rig.hasForegrip && rig.hasHold) {
+            // Vertical foregrip (VP-9K, Tactical M4, Fennec .45): palm pressed to the left side of the vertical shaft,
+            // fingers wrapped around the front, left elbow tucked cleanly underneath.
+            Vec3 toHold = rig.hold - rig.grip;
+            float holdLen = length(toHold);
+            leftW = holdLen > 0.34f ? (rig.grip + toHold * (0.34f / holdLen)) : rig.hold;
+            Vec3 axis = length(rig.holdAxis) > 1e-4f ? normalize(rig.holdAxis) : Vec3{0.0f, 1.0f, 0.0f};
+            if (axis.y < 0.0f) axis = axis * -1.0f;
+            acrossLW = axis;
+            palmLW = {0.96f, 0.0f, -0.26f};
+            h.gripRadL = clampf(rig.holdRadius, 0.014f, 0.026f);
+            h.poleL = {-0.34f, -0.93f, -0.10f};
+        } else {
+            // Handguard / forend cup (M4, Custom AR-15, MP7, AWP, Nova): palm cupped underneath facing up,
+            // forearm running forward-right under the rail, fingers curling up the right side.
+            if (rig.hasHold) {
+                Vec3 toHold = rig.hold - rig.grip;
+                float holdLen = length(toHold);
+                leftW = holdLen > 0.32f ? (rig.grip + toHold * (0.32f / holdLen)) : rig.hold;
+                h.gripRadL = clampf(rig.holdRadius, 0.018f, 0.032f);
+            } else {
+                Vec3 toFore = rig.fore - rig.grip;
+                float foreLen = length(toFore);
+                float reach = std::min(0.72f * foreLen, 0.28f);
+                leftW = foreLen > 1e-4f ? rig.grip + toFore * (reach / foreLen) : rig.grip;
+                h.gripRadL = 0.024f;
+            }
+            acrossLW = {-0.80f, -0.10f, 0.59f};
+            palmLW = {-0.10f, 0.99f, 0.0f};
+            h.poleL = cat == WeaponCategory::Sniper ? Vec3{-0.22f, -0.96f, -0.12f}
+                    : cat == WeaponCategory::SMG    ? Vec3{-0.30f, -0.94f, -0.14f}
+                                                    : Vec3{-0.36f, -0.92f, -0.12f};
+        }
         h.ikLeft = rig.twoHanded;
-        h.twist = 0.45f;
+        h.twist = cat == WeaponCategory::Sniper ? 0.48f : 0.44f;
     } else if (cat == WeaponCategory::Pistol || compact) {
-        // Two-handed, arms pushed out to just below eye line; the support hand wraps the firing hand.
-        anchorC = compact ? Vec3{0.09f, 1.34f, 0.32f} : Vec3{0.07f, 1.40f, 0.36f};
-        rest = 0.03f;
-        leftW = compact ? rig.grip + (rig.fore - rig.grip) * 0.8f + Vec3{-0.04f, -0.05f, -0.03f}
-                        : rig.grip + Vec3{-0.045f, -0.035f, -0.015f};
+        // Modern two-handed thumbs-forward combat pistol stance: arms extended smoothly toward the eye line,
+        // support hand locked forward over the firing hand's fingers and exposed left grip panel.
+        anchorC = compact ? lerpv3({0.07f, 1.36f, 0.33f}, {0.04f, 1.46f, 0.34f}, aim)
+                          : lerpv3({0.04f, 1.42f, 0.37f}, {0.02f, 1.50f, 0.36f}, aim);
+        rest = 0.03f * (1.0f - aim);
+        if (compact) {
+            leftW = rig.hasHold ? rig.hold : (rig.grip + (rig.fore - rig.grip) * 0.78f);
+            acrossLW = rig.hasForegrip ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{-0.76f, -0.08f, 0.64f};
+            palmLW = rig.hasForegrip ? Vec3{0.98f, 0.0f, 0.16f} : Vec3{-0.08f, 0.99f, 0.0f};
+            h.gripRadL = rig.hasHold ? rig.holdRadius : 0.022f;
+        } else {
+            leftW = rig.grip + Vec3{-0.014f, -0.014f, 0.012f};
+            acrossLW = {0.0f, 0.94f, 0.32f};
+            palmLW = {0.92f, 0.04f, -0.38f};
+            palmRW = {-0.96f, 0.0f, -0.26f};
+            h.gripRadL = 0.028f;
+        }
+        h.poleR = {0.48f, -0.82f, -0.30f};
+        h.poleL = {-0.48f, -0.82f, -0.30f};
         h.ikLeft = true;
-        h.twist = 0.10f;
+        h.twist = 0.08f;
     } else if (cat == WeaponCategory::Melee) {
-        anchorC = {0.20f, 1.10f, 0.26f}; // knife low and forward, blade angled down
-        rest = 0.25f;
+        // Saber grip: handle angled cleanly forward through the fist, blade ready ahead of the guard.
+        anchorC = {0.20f, 1.13f, 0.27f};
+        rest = 0.20f;
         pitchK = 0.35f;
+        acrossRW = {0.0f, 0.45f, 0.89f};
+        palmRW = {-1.0f, 0.0f, 0.0f};
+        h.gripRadR = 0.018f;
+        h.poleR = {0.58f, -0.76f, -0.28f};
+        h.triggerRight = false;
     } else if (cat == WeaponCategory::Grenade) {
-        anchorC = {0.20f, 1.30f, 0.16f}; // cocked by the shoulder, ready to throw
+        anchorC = {0.21f, 1.33f, 0.17f}; // cocked by the shoulder, ready to throw
         pitchK = 0.5f;
+        rightW = rig.grip + Vec3{0.0f, -0.025f, -0.008f};
+        acrossRW = {0.0f, 0.86f, 0.51f};
+        palmRW = {-0.92f, 0.22f, 0.32f};
+        h.gripRadR = 0.028f;
+        h.poleR = {0.65f, -0.68f, -0.34f};
+        h.triggerRight = false;
     } else if (cat == WeaponCategory::Bomb) {
         anchorC = {0.10f, 1.12f, 0.25f}; // carried at the waist in both hands
         pivot = {0.0f, 1.30f, 0.0f};
         pitchK = 0.0f;
         leftW = {-rig.grip.x, rig.grip.y, rig.grip.z};
+        acrossLW = {0.0f, 1.0f, 0.28f};
+        palmLW = {1.0f, 0.0f, 0.12f};
+        h.poleR = {0.55f, -0.80f, -0.20f};
+        h.poleL = {-0.55f, -0.80f, -0.20f};
+        h.triggerRight = false;
+        h.ikLeft = true;
+    }
+
+    // 3rd-person live reload choreography: cant the weapon visibly, pull empty mag down to chest/belt,
+    // seat fresh mag firmly with a subtle tactile bump, and slap bolt catch / rack slide on dry reloads.
+    float reloadRoll = 0.0f, reloadPitch = 0.0f, reloadYaw = 0.0f;
+    Vec3 reloadOff{};
+    const bool reloading = reloadPhase >= 0.0f && reloadPhase <= 1.0f && (shouldered || cat == WeaponCategory::Pistol || compact);
+    if (reloading) {
+        const float ph = reloadPhase;
+        auto sm = [](float t) {
+            t = clampf(t, 0.0f, 1.0f);
+            return t * t * (3.0f - 2.0f * t);
+        };
+        const float env = ph < 0.12f ? sm(ph / 0.12f) : (ph < 0.82f ? 1.0f : 1.0f - sm((ph - 0.82f) / 0.18f));
+        reloadRoll = -0.46f * env;
+        reloadPitch = -0.22f * env;
+        reloadYaw = -0.18f * env;
+        reloadOff = Vec3{-0.03f, 0.04f, 0.04f} * env;
+        // Seat bump when fresh magazine locks home (~0.68..0.75)
+        if (ph > 0.68f && ph < 0.76f) {
+            float j = std::sin((ph - 0.68f) / 0.08f * kPi);
+            reloadOff.y += 0.018f * j;
+            reloadPitch -= 0.08f * j;
+        }
+        const Vec3 magPt = rig.hasMag ? rig.magGrab : rig.mag;
+        const Vec3 pouchPt = magPt + Vec3{-0.06f, -0.24f, -0.10f};
+        const Vec3 boltPt = rig.hasBolt ? rig.boltGrab : (rig.magTop + Vec3{-0.03f, 0.05f, -0.02f});
+        const Vec3 magAcross{0.0f, 1.0f, 0.0f};
+        const Vec3 magPalm{1.0f, 0.0f, 0.15f};
+        float away = 0.0f;
+        Vec3 relL = leftW;
+        if (ph < 0.14f) {
+            float s = sm(ph / 0.14f);
+            away = s;
+            relL = lerpv3(leftW, magPt, s);
+            h.gripLeft = 0.94f - 0.45f * std::sin(kPi * s);
+        } else if (ph < 0.34f) {
+            float s = sm((ph - 0.14f) / 0.20f);
+            away = 1.0f;
+            relL = lerpv3(magPt, pouchPt, s);
+        } else if (ph < 0.50f) {
+            away = 1.0f;
+            relL = pouchPt;
+            h.gripLeft = 0.70f;
+        } else if (ph < 0.70f) {
+            float s = sm((ph - 0.50f) / 0.20f);
+            away = 1.0f;
+            relL = lerpv3(pouchPt, magPt, s);
+        } else if (dryReload && ph < 0.90f) {
+            away = 1.0f;
+            if (ph < 0.78f) {
+                float s = sm((ph - 0.70f) / 0.08f);
+                relL = lerpv3(magPt, boltPt, s);
+                h.gripLeft = 0.55f;
+            } else if (ph < 0.85f) {
+                float s = sm((ph - 0.78f) / 0.07f);
+                relL = boltPt + Vec3{0.0f, 0.0f, -0.05f * std::sin(kPi * s)};
+                h.gripLeft = 0.85f;
+            } else {
+                float s = sm((ph - 0.85f) / 0.05f);
+                away = 1.0f - s;
+                relL = lerpv3(boltPt, leftW, s);
+            }
+        } else {
+            float s = sm((ph - 0.72f) / 0.26f);
+            away = 1.0f - s;
+            relL = lerpv3(magPt, leftW, s);
+        }
+        leftW = relL;
+        acrossLW = normalize(lerpv3(acrossLW, magAcross, away));
+        palmLW = normalize(lerpv3(palmLW, magPalm, away));
+        h.gripRadL = lerpf(h.gripRadL, 0.017f, away);
         h.ikLeft = true;
     }
 
     // Sprinting & Tactical Sprint: regular sprint carries the gun low across the chest; Tactical Sprint lifts the rifle
     // into an athletic high-ready muzzle-up carry with faster stride pumping.
-    const float sp = clampf(sprint, 0.0f, 1.0f) * (1.0f - aim);
+    const float sp = clampf(sprint, 0.0f, 1.0f) * (1.0f - aim) * (reloading ? 0.25f : 1.0f);
     const float ts = clampf(tacSprint, 0.0f, 1.0f) * sp;
     const float sl = clampf(slide, 0.0f, 1.0f);
     if (sp > 0.0f) {
@@ -2897,18 +3425,38 @@ WeaponHold computeWeaponHold(const wm::Rig& rig, WeaponCategory cat, const Chara
         anchorC = anchorC + Vec3{-0.03f, -0.05f, 0.06f} * sl;
     }
 
-    Vec3 kickOff{0.0f, 0.01f * kick, -0.035f * kick};
+    // Physical weapon-carry inertia: slight lag under lateral cuts, launch/brake, and landing shock so rifles feel weighty.
+    const float massScale = (1.0f - 0.65f * clampf(aim, 0.0f, 1.0f));
+    const Vec3 inertOff{clampf(-accel.x * 0.0038f, -0.036f, 0.036f) * massScale,
+                        -clampf(land, 0.0f, 1.35f) * 0.026f * massScale,
+                        clampf(-accel.z * 0.0028f, -0.028f, 0.028f) * massScale};
+    const float inertYaw = clampf(-accel.x * 0.0065f, -0.07f, 0.07f) * massScale;
+    const float inertPitch = clampf(land * 0.065f - accel.z * 0.0045f, -0.06f, 0.09f) * massScale;
+
+    Vec3 kickOff{0.0f, 0.012f * kick, -0.042f * kick};
     float roll = -0.6f * mo.leanSide + (0.03f + 0.05f * sp) * gait * std::sin(gaitPhase) * (1.0f - aim) +
-                 lerpf(0.45f, 0.28f, ts) * sp * (shouldered ? 1.0f : 0.0f) - 0.42f * sl * (1.0f - 0.5f * aim);
+                 lerpf(0.45f, 0.28f, ts) * sp * (shouldered ? 1.0f : 0.0f) - 0.42f * sl * (1.0f - 0.5f * aim) + reloadRoll;
     // poseCharacter bends spine_1 by 22% of the look pitch; carry the hold through the same bend so the
     // shoulders and weapon stay together, and leave the rest of the pitch to the weapon itself.
     const float spineK = 0.22f;
     Vec3 spineC = Vec3{0.0f, 1.214f, -0.058f} + mo.pelvis;
-    h.gun = transl(anchorW * -1.0f) * Mat4::rotationX(rest) * Mat4::rotationY(yawIn) * transl(anchorC - pivot) *
-            Mat4::rotationX(-pitch * (pitchK - spineK) - 0.10f * kick) * Mat4::rotationZ(roll) *
+    h.gun = transl(anchorW * -1.0f) * Mat4::rotationX(rest + reloadPitch + inertPitch) *
+            Mat4::rotationY(yawIn + reloadYaw + inertYaw) *
+            transl(anchorC + reloadOff + inertOff - pivot) *
+            Mat4::rotationX(-pitch * (pitchK - spineK) - 0.12f * kick) * Mat4::rotationZ(roll) *
             transl(pivot + mo.chest + kickOff - spineC) * Mat4::rotationX(-pitch * spineK) * transl(spineC);
-    h.handR = xformRow(rig.grip, h.gun);
+    auto gunDirE = [&](const Vec3& w) {
+        Vec3 d{w.x * h.gun.m[0][0] + w.y * h.gun.m[1][0] + w.z * h.gun.m[2][0],
+               w.x * h.gun.m[0][1] + w.y * h.gun.m[1][1] + w.z * h.gun.m[2][1],
+               w.x * h.gun.m[0][2] + w.y * h.gun.m[1][2] + w.z * h.gun.m[2][2]};
+        return length(d) > 1e-5f ? normalize(d) : w;
+    };
+    h.handR = xformRow(rightW, h.gun);
     h.handL = xformRow(leftW, h.gun);
+    h.acrossR = gunDirE(acrossRW);
+    h.palmR = gunDirE(palmRW);
+    h.acrossL = gunDirE(acrossLW);
+    h.palmL = gunDirE(palmLW);
     return h;
 }
 
@@ -2940,31 +3488,40 @@ static MocapExtras mocapExtras(const CharacterAnim& a, float run) {
     float duck = clampf(a.duck, 0.0f, 1.0f), land = clampf(a.land, 0.0f, 1.35f), air = clampf(a.air, 0.0f, 1.0f);
     float gait = clampf(a.gait, 0.0f, 1.0f);
     float still = (1.0f - gait) * (1.0f - air);
-    // Hard-braking knee/hip sink when planting feet to stop from a sprint.
-    float brake = clampf((-a.accel.z - 2.0f) / 8.0f, 0.0f, 1.0f) * (1.0f - air);
-    // Subtle living idle weight-shift and breathing when standing still.
-    float idleShiftX = 0.014f * std::sin(a.time * 0.92f) * still * (1.0f - 0.6f * a.aim);
-    float idleBreathY = 0.005f * std::sin(a.time * 1.55f) * still;
+    const float ex = clampf(a.exertion, 0.0f, 1.0f);
+    // Athletic start push-off drive (loading push-off knee/hip) & hard-braking knee/hip sink when stopping.
+    float launch = clampf((a.accel.z - 0.9f) / 7.5f, 0.0f, 1.0f) * (1.0f - air);
+    float brake = clampf((-a.accel.z - 1.2f) / 7.5f, 0.0f, 1.0f) * (1.0f - air);
+    // Living idle weight-shift + exertion-driven breathing + turn-in-place pivot weight transfer onto planted leg.
+    float breathRate = 1.55f + 1.45f * ex;
+    float idleShiftX = 0.015f * std::sin(a.time * 0.88f) * still * (1.0f - 0.65f * a.aim);
+    float idleBreathY = (0.005f + 0.004f * ex) * std::sin(a.time * breathRate) * still;
+    float stepShift = clampf(a.stepWeightShift, -1.0f, 1.0f) * (1.0f - air);
+    // Subtle lateral hip counter-shift during sharp strafe reversals & direction cuts.
+    float cutShiftX = clampf(-a.accel.x * 0.0048f, -0.042f, 0.042f) * (1.0f - air);
     // Explosive jump launch lifts hips slightly; landing compresses deeply proportional to impact velocity.
     float jumpLift = 0.055f * clampf(a.vertVel / 6.5f, 0.0f, 1.0f) * air;
     float tactLean = clampf(a.lean, -1.0f, 1.0f) * (1.0f - air);
     float tacSp = clampf(a.tacSprint, 0.0f, 1.0f) * (1.0f - air);
     float sl = clampf(a.slide, 0.0f, 1.0f) * (1.0f - air);
     const float duckDrop = (0.38f - 0.04f * gait) * duck * (1.0f - sl) + 0.52f * sl;
-    e.pelvis = {idleShiftX + 0.07f * tactLean,
-                -duckDrop - 0.20f * land - 0.055f * brake + jumpLift + idleBreathY - 0.025f * std::fabs(tactLean),
-                -0.03f * duck * (1.0f - sl) - 0.14f * sl - 0.05f * land};
-    // Upright human posture: capture already provides natural ~2..6 deg walk/run pitch and ~12 deg crouch pitch.
-    // Add subtle athletic sprint drive, stronger Tactical Sprint drive, Tactical Slide lean-back, and landing absorption.
-    float accelLean = clampf(a.accel.z * 0.008f, -0.05f, 0.06f) * (1.0f - air);
+    e.pelvis = {idleShiftX + 0.07f * tactLean + 0.032f * stepShift + cutShiftX,
+                -duckDrop - 0.20f * land - 0.068f * brake - 0.028f * launch - 0.018f * std::fabs(stepShift) +
+                    jumpLift + idleBreathY - 0.025f * std::fabs(tactLean),
+                -0.03f * duck * (1.0f - sl) - 0.14f * sl - 0.05f * land + 0.022f * launch - 0.026f * brake};
+    // Weighted acceleration lean (forward athletic takeoff drive, backward braking brace), stance-transition CoG brace,
+    // and uphill/downhill terrain slope balance.
+    float accelLean = clampf(a.accel.z * 0.017f, -0.12f, 0.14f) * (1.0f - air);
+    float crouchTrans = 4.0f * duck * (1.0f - duck) * 0.085f * (1.0f - sl) * (1.0f - air);
+    float slopeLean = clampf(a.slopePitch * 0.42f, -0.10f, 0.12f) * (1.0f - air) * (1.0f - sl);
     float crouchLean = 0.025f * duck * (0.45f + 0.55f * gait) * (1.0f - air) * (1.0f - sl);
     float airPitch = (lerpf(0.06f, -0.04f, clampf(a.vertVel / 7.0f, 0.0f, 1.0f)) + 0.14f * duck) * air;
-    e.leanFwd = (0.035f * run + 0.085f * tacSp) * (1.0f - 0.6f * duck) * (1.0f - sl) - 0.30f * sl +
-                accelLean * (1.0f - sl) + crouchLean + 0.10f * land - 0.05f * a.kick + airPitch;
-    // Centripetal turn banking (proportional to v * yawRate) + lateral acceleration lean + tactical corner lean (~20 deg).
-    float bank = clampf(a.speed * a.turn * 0.016f + a.turn * 0.018f, -0.18f, 0.18f);
-    float latInert = clampf(a.accel.x * 0.014f, -0.09f, 0.09f);
-    e.leanSide = (bank * gait + latInert) * (1.0f - air) + 0.35f * tactLean - 0.14f * sl;
+    e.leanFwd = (0.042f * run + 0.095f * tacSp) * (1.0f - 0.6f * duck) * (1.0f - sl) - 0.30f * sl +
+                accelLean * (1.0f - sl) + crouchLean + crouchTrans + slopeLean + 0.11f * land - 0.05f * a.kick + airPitch;
+    // Centripetal turn banking + weighted lateral cut/strafe-reversal lean + tactical corner lean (~20 deg).
+    float bank = clampf(a.speed * a.turn * 0.019f + a.turn * 0.022f, -0.21f, 0.21f);
+    float latInert = clampf(a.accel.x * 0.025f, -0.18f, 0.18f);
+    e.leanSide = (bank * gait + latInert) * (1.0f - air) + 0.35f * tactLean - 0.14f * sl + 0.045f * stepShift;
     return e;
 }
 
@@ -3160,6 +3717,65 @@ static void curlFingers(const ModelLibrary::CharacterAsset* ch, std::vector<CMat
     }
 }
 
+// Uniformly scales joint `rootJ` and all descendants about `cpos(world[rootJ])`.
+static void scaleSubtree(const ModelLibrary::CharacterAsset* ch, std::vector<CMat>& world, int rootJ, float s) {
+    if (rootJ < 0 || rootJ >= ch->count || std::fabs(s - 1.0f) < 1e-4f) return;
+    const Vec3 p0 = cpos(world[rootJ]);
+    std::vector<int> stack{rootJ};
+    for (size_t si = 0; si < stack.size(); ++si) {
+        const int j = stack[si];
+        if (j < 0 || j >= ch->count) continue;
+        CMat& M = world[j];
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 3; ++c) M.m[r][c] *= s;
+        csetPos(M, p0 + (cpos(M) - p0) * s);
+        for (int chld : ch->children[j]) stack.push_back(chld);
+    }
+}
+
+// Measures the character's middle-finger bind length in model units (MCP -> PIP -> DIP -> estimated tip).
+static float bindMidFingerLen(const ModelLibrary::CharacterAsset* ch, int side) {
+    if (!ch->hasFingers) return 0.0f;
+    const int j0 = ch->finger[side][2][0], j1 = ch->finger[side][2][1], j2 = ch->finger[side][2][2];
+    if (j0 < 0 || j1 < 0 || j2 < 0 || j0 >= ch->count || j1 >= ch->count || j2 >= ch->count) return 0.0f;
+    return length(cpos(ch->bind[j1]) - cpos(ch->bind[j0])) + length(cpos(ch->bind[j2]) - cpos(ch->bind[j1])) * 1.85f;
+}
+
+// Scales each finger chain uniformly about its knuckle pivot so oversized hero-rigged gloved fingers/thumbs
+// match realistic anatomical human proportions without disturbing wrist or palm skinning seams.
+static void scaleFingerChain(const ModelLibrary::CharacterAsset* ch, std::vector<CMat>& world, int side,
+                             float fingerScale, float thumbScale) {
+    if (!ch->hasFingers) return;
+    for (int f = 0; f < 5; ++f) {
+        const float s = (f == 0) ? thumbScale : fingerScale;
+        scaleSubtree(ch, world, ch->finger[side][f][0], s);
+    }
+}
+
+// Third-person left palm scale when holding a rifle/two-handed weapon (keeps wrist pivot fixed).
+static float thirdPersonLeftHandScale(const ModelLibrary::CharacterAsset* ch) {
+    const float handM = ch->handLen[0] * ch->scale;
+    return handM > 0.088f ? clampf(0.086f / handM, 0.80f, 0.90f) : 1.0f;
+}
+
+// Slims left-hand palm & fingers across ALL character models when holding a rifle/two-handed weapon in third person.
+static void scaleThirdPersonRifleHands(const ModelLibrary::CharacterAsset* ch, std::vector<CMat>& world, bool leftOnGun) {
+    if (!ch->hasFingers) return;
+    if (leftOnGun) {
+        const float hScale = thirdPersonLeftHandScale(ch);
+        if (hScale < 0.999f) scaleSubtree(ch, world, ch->handL, hScale);
+        const float fingerM = bindMidFingerLen(ch, 0) * ch->scale;
+        const float totalF = clampf(0.066f / std::max(fingerM, 0.05f), 0.54f, 0.72f);
+        const float totalT = totalF * 0.90f;
+        scaleFingerChain(ch, world, 0, totalF / hScale, totalT / hScale);
+    }
+    const float fingerRM = bindMidFingerLen(ch, 1) * ch->scale;
+    if (fingerRM > 0.088f) {
+        const float rF = clampf(0.080f / fingerRM, 0.76f, 0.90f);
+        scaleFingerChain(ch, world, 1, rF, rF * 0.94f);
+    }
+}
+
 // Lays bone j's direction `from` onto `to` (world space), carrying its children.
 static void alignBoneW(const ModelLibrary::CharacterAsset* ch, std::vector<CMat>& world, int j, const Vec3& from, const Vec3& to) {
     float lf = length(from), lt = length(to);
@@ -3196,6 +3812,70 @@ static void twoBoneW(const ModelLibrary::CharacterAsset* ch, std::vector<CMat>& 
     b = cpos(world[lower]);
     c = cpos(world[end]);
     alignBoneW(ch, world, lower, c - b, (a + dir * d) - b);
+}
+
+// Forward declaration for 3rd-person anatomical wrist orientation (defined with 1st-person hand helpers below).
+static void orientJoint(const ModelLibrary::CharacterAsset* ch, std::vector<CMat>& world, int j, const Vec3& a, const Vec3& b,
+                        const Vec3& c, const Vec3& la, const Vec3& lb, const Vec3& lc);
+
+// Places a third-person arm onto a weapon contact point (`palmEngine`), offsetting accurately back to the wrist so the
+// palm wraps the grip/foregrip/handguard instead of shoving the wrist into the gun, then distributes forearm twist
+// smoothly and orients the hand frame to match the weapon's grip style.
+static void solveThirdPersonArm(const ModelLibrary::CharacterAsset* ch, std::vector<CMat>& world, int side,
+                                const Vec3& palmEngine, const Vec3& acrossEngine, const Vec3& palmDirEngine,
+                                const Vec3& poleEngine, float gripRad, bool orient) {
+    const bool right = side == 1;
+    const int up = right ? ch->armUR : ch->armUL;
+    const int lo = right ? ch->armLR : ch->armLL;
+    const int hand = right ? ch->handR : ch->handL;
+    if (up < 0 || lo < 0 || hand < 0) return;
+
+    Vec3 palmG = toGltf(palmEngine);
+    Vec3 poleG = toGltf(poleEngine);
+    if (!orient || !ch->hasHands) {
+        twoBoneW(ch, world, up, lo, hand, palmG, poleG);
+        return;
+    }
+
+    Vec3 acrossD = normalize(toGltf(acrossEngine));
+    Vec3 palmD = toGltf(palmDirEngine);
+    palmD = palmD - acrossD * dot(palmD, acrossD);
+    if (length(palmD) < 1e-4f) {
+        twoBoneW(ch, world, up, lo, hand, palmG, poleG);
+        return;
+    }
+    palmD = normalize(palmD);
+    const Vec3 al = ch->handAlong[side], ac = ch->handAcross[side], pa = ch->handPalm[side];
+    const float hand3 = dot(ac, cross(pa, al)) >= 0.0f ? 1.0f : -1.0f;
+    Vec3 alongD = cross(acrossD, palmD) * hand3;
+
+    // Wrist sits behind the palm center by ~60% of palm length (matching scaled left palm) and outside the grip radius.
+    const float palmScale = (!right && ch->hasFingers) ? thirdPersonLeftHandScale(ch) : 1.0f;
+    const Vec3 wrist = palmG - (alongD * (ch->handLen[side] * 0.60f * palmScale) + palmD * (gripRad + 0.010f));
+    twoBoneW(ch, world, up, lo, hand, wrist, poleG);
+
+    // Distribute forearm pronation/supination across forearm twist bones (or lower arm) to eliminate wrist candy-wrapping.
+    const Vec3 e = cpos(world[lo]), wpos = cpos(world[hand]);
+    const Vec3 fa = normalize(wpos - e);
+    Vec3 cur = rotV(world[hand], ac);
+    cur = cur - fa * dot(cur, fa);
+    Vec3 want = acrossD - fa * dot(acrossD, fa);
+    if (length(cur) > 1e-4f && length(want) > 1e-4f) {
+        cur = normalize(cur);
+        want = normalize(want);
+        float tw = std::atan2(dot(cross(cur, want), fa), dot(cur, want));
+        const int t0 = ch->forearmTwist[side][0], t1 = ch->forearmTwist[side][1];
+        if (t0 >= 0 && t1 >= 0) {
+            tw = clampf(tw, -1.75f, 1.75f);
+            rotateJoint(ch, world, t0, fa, 0.35f * tw);
+            rotateJoint(ch, world, t1, fa, 0.68f * tw);
+        } else {
+            // Single-bone forearm (modern soldier rigs): keep elbow roll gentle so sleeves & armor never pinch.
+            tw = clampf(tw, -1.15f, 1.15f);
+            rotateJoint(ch, world, lo, fa, 0.32f * tw);
+        }
+    }
+    orientJoint(ch, world, hand, alongD, acrossD, palmD, al, ac, pa);
 }
 
 // Bone j's rotation away from its bind pose (world space) as a quaternion.
@@ -3263,7 +3943,9 @@ static void solvePoseMocap(const ModelLibrary::CharacterAsset* ch, const Charact
     const int spineChain[3] = {ch->spine0, ch->spine, ch->spine2};
     const float share[3] = {0.40f, 0.35f, 0.25f};
     const float feetYawAvg = 0.5f * (anim.footYaw[0] + anim.footYaw[1]);
-    const float hipTurn = anim.hipTurn + 0.35f * feetYawAvg * (1.0f - clampf(anim.gait, 0.0f, 1.0f));
+    // True upper/lower-body yaw split: standing pelvis stays aligned (~72%) with the planted boots while the
+    // torso & shoulders counter-twist smoothly onto the aim line until a pivot step catches the legs up.
+    const float hipTurn = anim.hipTurn + 0.72f * feetYawAvg * (1.0f - clampf(anim.gait, 0.0f, 1.0f));
     const Vec3 hipPivot = cpos(world[ch->pelvis]);
     if (std::fabs(hipTurn) > 1e-4f) {
         rotateJoint(ch, world, ch->pelvis, kY, -hipTurn); // engine yaw d is a glTF Y rotation of -d
@@ -3497,19 +4179,32 @@ static void solvePoseMocap(const ModelLibrary::CharacterAsset* ch, const Charact
     }
     rotateJoint(ch, world, ch->head, kX, -effPitch * 0.45f - 0.68f * ex.leanFwd - 0.35f * pr);
     rotateJoint(ch, world, ch->head, kZ, -0.58f * ex.leanSide - 0.25f * mp.pelvisRoll * (1.0f - air));
-    // Full-body firing recoil: drives the shooting right shoulder back into the upper spine.
+    // Full-body firing recoil: drives the shooting right shoulder back into the upper spine with a slight upward kick.
     if (anim.kick > 1e-3f) {
-        rotateJoint(ch, world, ch->spine2, kY, -0.075f * anim.kick);
+        rotateJoint(ch, world, ch->spine2, kY, -0.088f * anim.kick);
+        rotateJoint(ch, world, ch->spine2, kX, -0.036f * anim.kick);
+    }
+    // Natural ocular-vestibular head lead when turning + subtle idle tactical perimeter gaze + exertion breathing.
+    const float exert = clampf(anim.exertion, 0.0f, 1.0f);
+    const float headLead = clampf(-anim.turn * 0.085f, -0.28f, 0.28f) * (1.0f - 0.65f * anim.aim);
+    const float idleMask = (1.0f - gait) * (1.0f - air) * (1.0f - clampf(anim.aim, 0.0f, 1.0f));
+    const float idleScanYaw = (0.068f * std::sin(anim.time * 0.53f) + 0.042f * std::sin(anim.time * 1.21f + 1.4f)) * idleMask;
+    const float idleScanPitch = (0.022f * std::sin(anim.time * 0.71f + 0.8f)) * idleMask;
+    const float breathFreq = 1.55f + 1.45f * exert;
+    const float idleBreath = std::sin(anim.time * breathFreq) * (1.0f - 0.45f * anim.aim) * (1.0f - air);
+    if (std::fabs(idleBreath) > 1e-4f) {
+        const float chestAmp = 0.012f + 0.014f * exert;
+        rotateJoint(ch, world, ch->spine2, kX, -chestAmp * idleBreath);
     }
     float tw = anim.aimTwist;
     rotateJoint(ch, world, ch->spine2, kY, -0.55f * tw);
     rotateJoint(ch, world, ch->spine3 >= 0 ? ch->spine3 : ch->spine2, kY, -0.45f * tw);
-    rotateJoint(ch, world, ch->head, kY, tw);
-    rotateJoint(ch, world, ch->head, kX, 0.14f * anim.aim);
-    rotateJoint(ch, world, ch->head, kZ, 0.16f * anim.aim);
+    rotateJoint(ch, world, ch->head, kY, tw + headLead + idleScanYaw);
+    rotateJoint(ch, world, ch->head, kX, 0.14f * anim.aim + 0.018f * anim.kick + idleScanPitch);
+    rotateJoint(ch, world, ch->head, kZ, 0.16f * anim.aim - 0.18f * idleScanYaw);
     if (float a = length(anim.hitHead); a > 1e-4f) rotateJoint(ch, world, ch->head, {anim.hitHead.x, -anim.hitHead.y, -anim.hitHead.z}, a);
 
-    // 5. Arms: IK onto the weapon, or hanging relaxed / athletic ~90 deg runner arm pump / jump launch & fall balance.
+    // 5. Arms: anatomical IK + forearm twist + wrist orientation onto the weapon, or athletic runner arm pump.
     float run = gaitLimits(anim.speed, anim.duck).run;
     float w = gait * (1.0f - air);
     float swing = std::cos(anim.gaitPhase) * lerpf(0.11f, 0.28f, run) * w;
@@ -3525,14 +4220,22 @@ static void solvePoseMocap(const ModelLibrary::CharacterAsset* ch, const Charact
         float xOut = 0.22f - 0.05f * run * w + 0.14f * fallBal + 0.04f * jumpUp;
         return Vec3{sx * xOut, 1.03f + yLift, z} + chestG;
     };
-    if (anim.ikRight) twoBoneW(ch, world, ch->armUR, ch->armLR, ch->handR, toGltf(anim.handR), {-0.55f, -0.75f, -0.35f});
-    else twoBoneW(ch, world, ch->armUR, ch->armLR, ch->handR, relaxed(false), {-0.22f, -0.45f, -1.0f});
-    if (anim.ikLeft) twoBoneW(ch, world, ch->armUL, ch->armLL, ch->handL, toGltf(anim.handL), {0.35f, -0.9f, -0.15f});
-    else twoBoneW(ch, world, ch->armUL, ch->armLL, ch->handL, relaxed(true), {0.22f, -0.45f, -1.0f});
-    curlFingers(ch, world, 1, anim.ikRight ? 1.0f : 0.3f, anim.ikRight);
-    curlFingers(ch, world, 0, anim.ikLeft ? 0.9f : 0.3f, false);
+    if (anim.ikRight) {
+        solveThirdPersonArm(ch, world, 1, anim.handR, anim.acrossR, anim.palmR, anim.poleR, anim.gripRadR, anim.orientHands);
+    } else {
+        twoBoneW(ch, world, ch->armUR, ch->armLR, ch->handR, relaxed(false), {-0.22f, -0.45f, -1.0f});
+    }
+    if (anim.ikLeft) {
+        solveThirdPersonArm(ch, world, 0, anim.handL, anim.acrossL, anim.palmL, anim.poleL, anim.gripRadL, anim.orientHands);
+    } else {
+        twoBoneW(ch, world, ch->armUL, ch->armLL, ch->handL, relaxed(true), {0.22f, -0.45f, -1.0f});
+    }
+    curlFingers(ch, world, 1, anim.ikRight ? 1.0f : 0.3f, anim.ikRight && anim.triggerRight);
+    curlFingers(ch, world, 0, anim.ikLeft ? anim.gripLeft : 0.3f, false);
+    scaleThirdPersonRifleHands(ch, world, anim.ikLeft);
     // Dev (US_POSE_DUMP=1): the posed and bind positions of the trunk and leg joints, once per character, for checking
     // posture (lean, knee bend) against the capture.
+#pragma warning(suppress : 4996)
     if (std::getenv("US_POSE_DUMP")) {
         static std::vector<const ModelLibrary::CharacterAsset*> done;
         if (std::find(done.begin(), done.end(), ch) == done.end()) {
@@ -3670,7 +4373,7 @@ static void solvePose(const ModelLibrary::CharacterAsset* ch, const CharacterAni
     rotateJ(ch->spine2, kX, -0.012f * mo.breath);
     rotateJ(ch->spine3, kX, -0.010f * mo.breath);
 
-    // 3. Legs: foot targets live on the ground, independent of the pelvis motion.
+    // 3. Legs: foot targets live on the ground, independent of the pelvis motion — with full stair/slope 2-bone IK & pelvis drop.
     Vec3 travelG = toGltf(anim.moveDir);
     travelG.y = 0.0f;
     Vec3 pitchAxis = length(travelG) > 1e-3f ? normalize(cross(kY, normalize(travelG))) : kX;
@@ -3679,6 +4382,15 @@ static void solvePose(const ModelLibrary::CharacterAsset* ch, const CharacterAni
     const float hipHalf = 0.5f * std::fabs(cpos(ch->bind[ch->legUL]).x - cpos(ch->bind[ch->legUR]).x);
     const float gaitP = clampf(anim.gait, 0.0f, 1.0f);
     const float duckP = clampf(anim.duck, 0.0f, 1.0f);
+    const float airP = clampf(anim.air, 0.0f, 1.0f);
+    const float invScP = 1.0f / std::max(0.05f, ch->scale);
+    const float footGyP[2] = {clampf(anim.footGroundY[0], -0.36f, 0.36f) * invScP * (1.0f - airP),
+                              clampf(anim.footGroundY[1], -0.36f, 0.36f) * invScP * (1.0f - airP)};
+    // Lower pelvis to keep the lower foot planted on stairs/curbs without over-stretching the leg.
+    const float pDrop = std::max(0.0f, -std::min(footGyP[0], footGyP[1]));
+    if (pDrop > 1e-4f) {
+        for (CMat& mtx : world) mtx.m[1][3] -= pDrop;
+    }
     for (int s = 0; s < 2; ++s) {
         bool left = s == 0;
         int upper = left ? ch->legUL : ch->legUR;
@@ -3692,10 +4404,23 @@ static void solvePose(const ModelLibrary::CharacterAsset* ch, const CharacterAni
         Vec3 bindA = cpos(ch->bind[ankle]);
         Vec3 baseA{sideSign * hipHalf * lerpf(lerpf(0.92f, 0.55f, gaitP), 1.08f, duckP), bindA.y, lerpf(bindMidZ, hipMidZ - 0.03f, gaitP)};
         Vec3 pivot{0.0f, baseA.y, -0.05f}; // between the feet
-        Vec3 target = pivot + yawG(baseA - pivot, fy) + toGltf(mo.foot[s]) + Vec3{0.0f, liftAmt, 0.0f};
+        Vec3 target = pivot + yawG(baseA - pivot, fy) + toGltf(mo.foot[s]) + Vec3{0.0f, liftAmt + footGyP[s], 0.0f};
         Vec3 knee = yawG({sideSign * lerpf(0.035f, 0.14f, duckP), 0.0f, 1.0f}, fy);
         twoBone(upper, lower, ankle, target, knee);
         flattenFoot(ankle);
+        // Align planted boot sole cleanly onto sloped terrain normals (ramps & bevels).
+        if (liftAmt < 0.03f && airP < 0.1f) {
+            Vec3 sn = toGltf(anim.footNormal[s]);
+            if (length(sn) > 0.5f) {
+                sn = normalize(sn);
+                if (sn.y > 0.5f && sn.y < 0.9995f) {
+                    const float slopePitch = std::atan2(sn.z, sn.y);
+                    const float slopeRoll = -std::atan2(sn.x, sn.y);
+                    rotateJ(ankle, kX, slopePitch);
+                    rotateJ(ankle, kZ, slopeRoll);
+                }
+            }
+        }
         float bindToeYaw = 0.0f;
         if (ball >= 0) {
             Vec3 bf = cpos(ch->bind[ball]) - cpos(ch->bind[ankle]);
@@ -3709,10 +4434,15 @@ static void solvePose(const ModelLibrary::CharacterAsset* ch, const CharacterAni
     }
 
     if (anim.alive) {
-        // 4. Aim: spine and head share the look pitch; the head also steadies against the body lean.
+        // 4. Aim: spine and head share the look pitch; full-body firing recoil kicks shooting shoulder back cleanly!
         if (std::fabs(anim.pitch) > 0.01f) rotateJ(ch->spine, kX, -anim.pitch * 0.22f);
         rotateJ(ch->head, kX, -anim.pitch * 0.45f - 0.6f * mo.leanFwd);
         rotateJ(ch->head, kZ, -0.5f * mo.leanSide);
+        if (anim.kick > 1e-3f) {
+            rotateJ(ch->spine2, kY, -0.095f * anim.kick);
+            rotateJ(ch->spine2, kX, -0.042f * anim.kick);
+            rotateJ(ch->head, kX, 0.020f * anim.kick);
+        }
 
         // Shooting stance: shoulders blade (support side forward, negative glTF Y) while the head keeps
         // facing the target; on a scope the chin drops and the head cants onto the stock.
@@ -3734,12 +4464,19 @@ static void solvePose(const ModelLibrary::CharacterAsset* ch, const CharacterAni
             float z = 0.02f + (left ? swing : -swing);
             return Vec3{sx * (0.22f - 0.04f * run * w), 1.03f + 0.16f * run * w, z} + chestG;
         };
-        if (anim.ikRight) twoBone(ch->armUR, ch->armLR, ch->handR, toGltf(anim.handR), {-0.55f, -0.75f, -0.35f});
-        else twoBone(ch->armUR, ch->armLR, ch->handR, relaxed(false), {-0.15f, -0.3f, -1.0f});
-        if (anim.ikLeft) twoBone(ch->armUL, ch->armLL, ch->handL, toGltf(anim.handL), {0.35f, -0.9f, -0.15f});
-        else twoBone(ch->armUL, ch->armLL, ch->handL, relaxed(true), {0.15f, -0.3f, -1.0f});
-        curlFingers(ch, world, 1, anim.ikRight ? 1.0f : 0.3f, anim.ikRight);
-        curlFingers(ch, world, 0, anim.ikLeft ? 0.9f : 0.3f, false);
+        if (anim.ikRight) {
+            solveThirdPersonArm(ch, world, 1, anim.handR, anim.acrossR, anim.palmR, anim.poleR, anim.gripRadR, anim.orientHands);
+        } else {
+            twoBone(ch->armUR, ch->armLR, ch->handR, relaxed(false), {-0.15f, -0.3f, -1.0f});
+        }
+        if (anim.ikLeft) {
+            solveThirdPersonArm(ch, world, 0, anim.handL, anim.acrossL, anim.palmL, anim.poleL, anim.gripRadL, anim.orientHands);
+        } else {
+            twoBone(ch->armUL, ch->armLL, ch->handL, relaxed(true), {0.15f, -0.3f, -1.0f});
+        }
+        curlFingers(ch, world, 1, anim.ikRight ? 1.0f : 0.3f, anim.ikRight && anim.triggerRight);
+        curlFingers(ch, world, 0, anim.ikLeft ? anim.gripLeft : 0.3f, false);
+        scaleThirdPersonRifleHands(ch, world, anim.ikLeft);
     } else {
         // Dead: head drops, arms go limp and trail the fall.
         float fall = std::min(mo.fall, 1.0f);
@@ -4095,12 +4832,48 @@ bool ModelLibrary::buildHuman(const HumanLook& look, CharacterAsset& out, const 
 }
 
 int ModelLibrary::addViewArms(Team team) {
+    // Prefer the high-detail modular tactical operator's articulated Crye G3 sleeves, Oakley Factory Pilot combat
+    // gloves (carbon knuckle shells, stitched suede palm, woven ballistic nylon + full 1024px Normal/ORM) and
+    // wristwatch (loading ONLY the 3 arm parts so startup stays instant). Fall back to MakeHuman if absent.
+    if (device_) {
+        const std::string root = modelsRoot();
+        const std::string elitePath = root + characterDir(root) + "elite_a\\elite_a.gltf";
+        HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        bool comOwned = SUCCEEDED(com);
+        Gpu gpu;
+        gpu.device = device_;
+        gpu.ctx = ctx_;
+        gpu.white = white_;
+        gpu.maxDim = kCharacterTexMax;
+        CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&gpu.wic));
+        std::unordered_map<std::string, std::string> overrides;
+        if (team == Team::T) {
+            overrides["jaket"] = "../elite/tex/camo4_jaket.png";   // Arid Multicam combat sleeves
+            overrides["gloves"] = "../elite/tex/camo0_gloves.png"; // Coyote / carbon-knuckle Oakley tactical gloves
+        } else {
+            overrides["jaket"] = "../elite/tex/camo11_jaket.png";  // Ranger Green combat sleeves
+            overrides["gloves"] = "../elite/tex/gloves_albedo.png"; // Black Ops Oakley tactical gloves
+        }
+        auto* c = new CharacterAsset();
+        bool ok = loadCharacterFile(gpu, elitePath, *c, true, &overrides);
+        for (auto& kv : gpu.cache)
+            if (kv.second) kv.second->Release();
+        if (gpu.wic) gpu.wic->Release();
+        if (comOwned) CoUninitialize();
+        if (ok) {
+            chars_.push_back(c);
+            return static_cast<int>(chars_.size()) - 1;
+        }
+        releaseParts(c->parts);
+        releaseParts(c->fpParts);
+        delete c;
+    }
     if (!humans()) return -1;
     HumanLook look;
     look.gender = 1.0f;
     look.age = 0.58f;
-    look.muscle = 0.72f;
-    look.weight = 0.48f;
+    look.muscle = 0.52f;
+    look.weight = 0.45f;
     look.hair.clear();
     look.clothes = {"male_casualsuit02"}; // a fitted long-sleeved top: sleeves down to the gloves
     for (HumanGear& g : look.gear) g = HumanGear{false, false, true, false, false}; // gloves only
@@ -4264,44 +5037,70 @@ static void orientJoint(const ModelLibrary::CharacterAsset* ch, std::vector<CMat
     rotateJointBy(ch, world, j, D);
 }
 
-// Closes one hand round a cylinder (centre c, unit axis a, radius r: model space): each finger joint curls in small steps,
-// proximal joints first, until the bone beyond it would press into the cylinder or the joint runs out of travel - so the
-// fingers wrap whatever they hold, whatever its size. A trigger hand's index finger rests on the trigger instead.
+// Closes one hand round a cylinder (centre c, unit axis a, radius r: model space): each finger joint solves for its
+// exact continuous contact curl via bisection (proximal joints first) so fingers hug whatever they hold smoothly with
+// zero discrete step snapping or ADS twitching. A trigger hand's index finger rests on the trigger instead.
 static void wrapFingers(const ModelLibrary::CharacterAsset* ch, std::vector<CMat>& world, int side, const Vec3& c, const Vec3& a,
-                        float r, bool trigger, float open = 0.0f) {
+                        float r, bool trigger, float open = 0.0f, bool verticalThumb = false) {
     if (!ch->hasFingers) return;
     const float travel = 1.0f - 0.85f * clampf(open, 0.0f, 1.0f); // an opening hand keeps its fingers nearly straight
     const int hand = side == 0 ? ch->handL : ch->handR;
-    // The thumb only closes a little: it lies along the near side of what the hand holds rather than wrapping it.
-    static const float kMax[5][3] = {{0.30f, 0.35f, 0.40f}, {1.15f, 1.30f, 0.90f}, {1.15f, 1.30f, 0.90f}, {1.15f, 1.30f, 0.90f}, {1.15f, 1.30f, 0.90f}};
+    // The thumb tucks cleanly along the side of a handguard/pistol (below the optic sightline) or wraps around a vertical foregrip.
+    const float thumbMax[3] = {verticalThumb ? 0.56f : 0.62f, verticalThumb ? 0.50f : 0.58f, verticalThumb ? 0.42f : 0.48f};
+    static const float kFingerMax[4][3] = {{1.15f, 1.30f, 0.90f}, {1.15f, 1.30f, 0.90f}, {1.15f, 1.30f, 0.90f}, {1.15f, 1.30f, 0.90f}};
     static const float kTrigger[3] = {0.40f, 0.55f, 0.30f};
+    const float r2 = r * r;
     auto inside = [&](const Vec3& p) {
         Vec3 d = p - c;
         d = d - a * dot(d, a);
-        return length(d) < r;
+        return dot(d, d) < r2;
+    };
+    auto rotAround = [](const Vec3& v, const Vec3& u, float ang) {
+        const float cs = std::cos(ang), sn = std::sin(ang);
+        return v * cs + cross(u, v) * sn + u * (dot(u, v) * (1.0f - cs));
     };
     for (int f = 0; f < 5; ++f) {
-        Vec3 axis = rotV(world[hand], ch->curlAxis[side][f]);
+        Vec3 axis = normalize(rotV(world[hand], ch->curlAxis[side][f]));
         for (int k = 0; k < 3; ++k) {
             const int j = ch->finger[side][f][k];
             if (f == 1 && trigger) {
                 rotateJoint(ch, world, j, axis, std::max(0.0f, kTrigger[k] - ch->bindCurl[side][f][k]));
                 continue;
             }
-            auto tip = [&]() {
-                if (k < 2) return cpos(world[ch->finger[side][f][k + 1]]);
-                Vec3 p1 = cpos(world[ch->finger[side][f][1]]), p2 = cpos(world[j]);
-                return p2 + (p2 - p1) * 0.85f;
-            };
-            const float limit = std::max(0.0f, kMax[f][k] * travel - ch->bindCurl[side][f][k]);
-            const float step = 0.05f;
-            for (float done = 0.0f; done + step <= limit; done += step) {
-                rotateJoint(ch, world, j, axis, step);
-                if (inside(tip())) {
-                    rotateJoint(ch, world, j, axis, -step);
-                    break;
+            const float fLim = f == 0 ? thumbMax[k] : kFingerMax[f - 1][k];
+            const float limit = std::max(0.0f, fLim * travel - ch->bindCurl[side][f][k]);
+            if (limit <= 1e-4f) continue;
+            const Vec3 pivot = cpos(world[j]);
+            const Vec3 tip0 = (k < 2) ? cpos(world[ch->finger[side][f][k + 1]])
+                                      : (pivot + (pivot - cpos(world[ch->finger[side][f][1]])) * 0.85f);
+            const Vec3 rel = tip0 - pivot;
+            auto tipInsideAt = [&](float ang) { return inside(pivot + rotAround(rel, axis, ang)); };
+            float best = 0.0f;
+            if (!tipInsideAt(0.0f)) {
+                if (!tipInsideAt(limit)) {
+                    // Check midpoint too so a fast arc cannot tunnel clean through a narrow grip cylinder.
+                    if (!tipInsideAt(limit * 0.5f)) {
+                        best = limit;
+                    } else {
+                        float lo = 0.0f, hi = limit * 0.5f;
+                        for (int it = 0; it < 12; ++it) {
+                            float mid = 0.5f * (lo + hi);
+                            if (tipInsideAt(mid)) hi = mid;
+                            else lo = mid;
+                        }
+                        best = lo;
+                    }
+                } else {
+                    float lo = 0.0f, hi = limit;
+                    for (int it = 0; it < 12; ++it) {
+                        float mid = 0.5f * (lo + hi);
+                        if (tipInsideAt(mid)) hi = mid;
+                        else lo = mid;
+                    }
+                    best = lo;
                 }
             }
+            if (best > 1e-4f) rotateJoint(ch, world, j, axis, best);
         }
     }
 }
@@ -4318,22 +5117,23 @@ struct ViewHoldSpec {
     bool anatomical = false;
     Vec3 shoulderCam[2];
 };
-static ViewHoldSpec viewHoldSpec(ViewArmsInput::Hold hold) {
+static ViewHoldSpec viewHoldSpec(ViewArmsInput::Hold hold, bool verticalForegrip) {
     ViewHoldSpec h;
-    h.across[1] = {0.0f, 1.0f, 0.28f}; // firing hand: up the raked grip, palm against its side
-    h.palm[1] = {-1.0f, 0.0f, 0.12f};
+    h.across[1] = {0.0f, 1.0f, 0.28f}; // firing hand: up the raked grip, palm against its right side (wrist out to +X)
+    h.palm[1] = {-0.98f, 0.0f, -0.18f};
     switch (hold) {
-    case ViewArmsInput::Pistol: // both arms pushed out nearly straight, the support hand wrapped over the firing hand
-        h.shoulderDir[1] = {0.20f, -0.30f, -1.0f};
-        h.shoulderDir[0] = {-0.35f, -0.30f, -1.0f};
+    case ViewArmsInput::Pistol: // modern thumbs-forward combat pistol grip: uncrossed symmetric V-triangle forearms
+        h.shoulderDir[1] = {0.26f, -0.36f, -1.0f};
+        h.shoulderDir[0] = {-0.38f, -0.36f, -1.0f};
         h.extend[1] = h.extend[0] = 0.90f;
         h.anatomical = true;
-        h.shoulderCam[1] = {0.17f, -0.24f, -0.05f};
-        h.shoulderCam[0] = {-0.17f, -0.24f, -0.05f};
-        h.pole[1] = {0.5f, -0.85f, -0.1f};
-        h.pole[0] = {-0.5f, -0.85f, -0.1f};
-        h.across[0] = {0.0f, 1.0f, 0.28f};
-        h.palm[0] = {1.0f, 0.1f, 0.25f};
+        h.shoulderCam[1] = {0.22f, -0.30f, -0.06f};
+        h.shoulderCam[0] = {-0.22f, -0.30f, -0.06f};
+        h.pole[1] = {0.64f, -0.76f, -0.10f};
+        h.pole[0] = {-0.64f, -0.76f, -0.10f};
+        h.palm[1] = {-0.95f, 0.0f, -0.30f};
+        h.across[0] = {0.0f, 0.94f, 0.30f};
+        h.palm[0] = {0.91f, 0.04f, -0.40f};
         break;
     case ViewArmsInput::Knife: // saber grip: handle angled forward-and-up through the fist, blade ahead of the guard
         h.shoulderDir[1] = {0.26f, -0.32f, -1.0f};
@@ -4367,22 +5167,44 @@ static ViewHoldSpec viewHoldSpec(ViewArmsInput::Hold hold) {
         h.across[0] = {0.0f, 1.0f, 0.28f};
         h.palm[0] = {1.0f, 0.0f, 0.12f};
         break;
-    default: // shouldered long gun: the firing elbow bent and out to the right, the support arm reaching along the gun
+    case ViewArmsInput::Smg: // compact SMG / PCC (VP-9K, MP7, Fennec .45): tighter compact support arm geometry
+        h.shoulderDir[1] = {0.24f, -0.25f, -1.0f};
+        h.shoulderDir[0] = {-0.34f, -0.72f, -0.58f};
+        h.extend[1] = 0.72f;
+        h.extend[0] = 0.76f;
+        h.anatomical = true;
+        h.shoulderCam[1] = {0.15f, -0.21f, -0.065f};
+        h.shoulderCam[0] = verticalForegrip ? Vec3{-0.135f, -0.30f, -0.045f} : Vec3{-0.125f, -0.32f, -0.045f};
+        h.pole[1] = {0.58f, -0.80f, -0.15f};
+        h.pole[0] = verticalForegrip ? Vec3{-0.34f, -0.94f, -0.04f} : Vec3{-0.40f, -0.91f, 0.04f};
+        h.across[0] = verticalForegrip ? Vec3{0.0f, 1.0f, 0.08f} : Vec3{0.0f, 0.12f, 1.0f};
+        h.palm[0] = verticalForegrip ? Vec3{0.92f, 0.0f, 0.38f} : Vec3{0.55f, 0.83f, 0.0f};
+        break;
+    case ViewArmsInput::Sniper: // heavy bolt-action sniper (AWP): deep steady support forearm under wide forend
+        h.shoulderDir[1] = {0.26f, -0.24f, -1.0f};
+        h.shoulderDir[0] = {-0.30f, -0.78f, -0.55f};
+        h.extend[1] = 0.72f;
+        h.extend[0] = 0.80f;
+        h.anatomical = true;
+        h.shoulderCam[1] = {0.155f, -0.21f, -0.075f};
+        h.shoulderCam[0] = {-0.115f, -0.36f, -0.06f};
+        h.pole[1] = {0.64f, -0.75f, -0.16f};
+        h.pole[0] = {-0.28f, -0.96f, 0.02f};
+        h.across[0] = {0.0f, 0.12f, 1.0f};
+        h.palm[0] = {0.55f, 0.83f, 0.0f};
+        break;
+    default: // shouldered rifle (M4, Tactical M4, Custom AR-15)
         h.shoulderDir[1] = {0.25f, -0.25f, -1.0f};
         h.shoulderDir[0] = {-0.35f, -0.75f, -0.55f};
         h.extend[1] = 0.72f;
         h.extend[0] = 0.78f;
         h.anatomical = true;
         h.shoulderCam[1] = {0.15f, -0.21f, -0.07f};
-        // The support shoulder low and near the middle with the elbow down, so the forearm rises to the gun from
-        // underneath (mostly hidden by it) instead of crossing the picture from the left.
-        h.shoulderCam[0] = {-0.11f, -0.35f, -0.05f};
+        h.shoulderCam[0] = verticalForegrip ? Vec3{-0.135f, -0.30f, -0.05f} : Vec3{-0.11f, -0.35f, -0.05f};
         h.pole[1] = {0.60f, -0.78f, -0.15f};
-        h.pole[0] = {-0.45f, -0.89f, 0.05f};
-        // The support hand on the left side of the handguard: palm against its lower left, thumb along the top, fingers
-        // round underneath and up the right side; the knuckles rise a little toward the muzzle.
-        h.across[0] = {0.0f, 0.12f, 1.0f};
-        h.palm[0] = {0.55f, 0.83f, 0.0f};
+        h.pole[0] = verticalForegrip ? Vec3{-0.34f, -0.94f, -0.03f} : Vec3{-0.44f, -0.89f, 0.05f};
+        h.across[0] = verticalForegrip ? Vec3{0.0f, 1.0f, 0.08f} : Vec3{0.0f, 0.12f, 1.0f};
+        h.palm[0] = verticalForegrip ? Vec3{0.92f, 0.0f, 0.38f} : Vec3{0.55f, 0.83f, 0.0f};
         break;
     }
     return h;
@@ -4404,7 +5226,14 @@ bool ModelLibrary::poseViewArms(int slot, const ViewArmsInput& in, ViewArmsPose&
     const int need[] = {ch->armUL, ch->armLL, ch->handL, ch->armUR, ch->armLR, ch->handR, ch->head};
     for (int j : need)
         if (j < 0 || j >= ch->count) return false;
-    const float sc = std::max(ch->scale, 0.05f);
+    const ViewHoldSpec hs = viewHoldSpec(in.hold, in.holdVertical);
+    const bool isLongGunHold =
+        in.hold == ViewArmsInput::Rifle || in.hold == ViewArmsInput::Smg || in.hold == ViewArmsInput::Sniper;
+    const float aimT = clampf(in.aim, 0.0f, 1.0f);
+    // Match the gun's 10% ADS scale reduction and apply natural close-camera first-person hand proportioning
+    // so gloved hands and thumbs stay crisp and realistic beside compact red-dot / holographic sights.
+    const float vmArmScale = isLongGunHold ? lerpf(0.84f, 0.76f, aimT) : lerpf(0.90f, 0.86f, aimT);
+    const float sc = std::max(ch->scale, 0.05f) * vmArmScale;
     std::vector<CMat> world = ch->bind;
 
     // Model space to camera space: the eyes at the camera, no rotation. The pose works in glTF axes (X mirrored).
@@ -4419,7 +5248,6 @@ bool ModelLibrary::poseViewArms(int slot, const ViewArmsInput& in, ViewArmsPose&
                w.x * in.gun.m[0][2] + w.y * in.gun.m[1][2] + w.z * in.gun.m[2][2]};
         return normalize(toGltf(d));
     };
-    const ViewHoldSpec hs = viewHoldSpec(in.hold);
     out.reachError = 0.0f;
     Vec3 gripC{}, gripA{0, 1, 0};
 
@@ -4438,7 +5266,7 @@ bool ModelLibrary::poseViewArms(int slot, const ViewArmsInput& in, ViewArmsPose&
         const float hand3 = dot(ac, cross(pa, al)) >= 0.0f ? 1.0f : -1.0f;
         Vec3 alongD = cross(acrossD, palmD) * hand3;
         // Centre of what the hand holds, relative to the wrist: in front of the palm, about two thirds of the way to the knuckles.
-        auto gripOffset = [&](float rad) { return alongD * (ch->handLen[side] * 0.62f) + palmD * ((rad + 0.012f) / sc); };
+        auto gripOffset = [&](float rad) { return alongD * (ch->handLen[side] * 0.62f) + palmD * ((rad + 0.010f) / sc); };
 
         float rad;
         Vec3 wrist, cylC, cylA;
@@ -4450,13 +5278,17 @@ bool ModelLibrary::poseViewArms(int slot, const ViewArmsInput& in, ViewArmsPose&
             gripC = cylC;
             gripA = cylA;
         } else if (in.hold == ViewArmsInput::Pistol) {
-            rad = in.gripRadius + 0.014f; // over the firing hand's fingers
-            cylA = gripA;
-            cylC = gripC - gripA * (0.022f / sc);
+            // Thumbs-forward tactical combat support grip: snug over firing fingers with palm filling left grip panel.
+            rad = in.gripRadius + 0.013f;
+            cylA = acrossD;
+            cylC = gripC - gripA * (0.016f / sc) + gunDir({-0.008f, 0.0f, 0.010f}) * (0.010f / sc);
             wrist = cylC - gripOffset(rad);
         } else {
             rad = in.holdRadius;
-            cylC = gunPoint(in.holdL);
+            // On bare handguards, cup slightly lower under the rail so the left thumb & knuckles stay slim below the optic window.
+            Vec3 holdGun = in.holdL;
+            if (!in.holdVertical && isLongGunHold) holdGun.y -= (0.004f + 0.008f * aimT);
+            cylC = gunPoint(holdGun);
             cylA = gunDir(in.holdVertical ? in.holdAxis : Vec3{0.0f, 0.0f, 1.0f});
             wrist = cylC - gripOffset(rad);
         }
@@ -4486,17 +5318,15 @@ bool ModelLibrary::poseViewArms(int slot, const ViewArmsInput& in, ViewArmsPose&
             rad = lerpf(rad, in.awayRadius, k);
             wrist = cylC - gripOffset(rad);
         }
-        // A rifle's support hand keeps its wrist nearly straight: the hand points the way the forearm runs (from a
-        // first solve of the elbow), turned toward wrapping round what it holds only as far as a wrist bends - all the
-        // way round a vertical foregrip, about half way round a handguard (held at a slant, as shooters do) - with the
-        // palm facing what it holds. Taken off the gun (reloads) it keeps the frame it reaches with.
-        if (!right && in.hold == ViewArmsInput::Rifle && hs.anatomical && !in.holdVertical) {
-            // Under a handguard: the palm underneath facing up, the fingers running forward and right to curl up the far
-            // side, the thumb along the near side - from behind the gun only the thumb shows.
+        // A long gun's support hand keeps its wrist natural: cupping cleanly under a handguard (thumb riding the left rail,
+        // fingers curling up the far side) or wrapping squarely around a vertical foregrip.
+        if (!right && isLongGunHold && hs.anatomical && !in.holdVertical) {
             const float keep = 1.0f - clampf(in.leftAway, 0.0f, 1.0f);
             if (keep > 0.01f) {
-                Vec3 newAlong = normalize(alongD + (gunDir({0.55f, 0.0f, 0.83f}) - alongD) * keep);
-                Vec3 p0 = gunDir({-0.15f, 1.0f, 0.0f});
+                const Vec3 alongW = in.hold == ViewArmsInput::Smg ? Vec3{0.48f, 0.05f, 0.87f}
+                                                                   : Vec3{0.53f, 0.03f, 0.85f};
+                Vec3 newAlong = normalize(alongD + (gunDir(alongW) - alongD) * keep);
+                Vec3 p0 = gunDir({0.06f, 1.0f, 0.0f});
                 Vec3 newPalm = p0 - newAlong * dot(p0, newAlong);
                 if (length(newPalm) > 1e-4f) {
                     Vec3 bp = normalize(palmD + (normalize(newPalm) - palmD) * keep);
@@ -4507,11 +5337,11 @@ bool ModelLibrary::poseViewArms(int slot, const ViewArmsInput& in, ViewArmsPose&
                 }
             }
         }
-        if (!right && in.hold == ViewArmsInput::Rifle && hs.anatomical && in.holdVertical) {
+        if (!right && isLongGunHold && hs.anatomical && in.holdVertical) {
             const float keep = 1.0f - clampf(in.leftAway, 0.0f, 1.0f);
             const Vec3 A = normalize(cylA);
             for (int it = 0; it < 2 && keep > 0.01f; ++it) {
-                const Vec3 sh0 = camPoint(hs.shoulderCam[side] + Vec3{-0.06f, -0.17f, 0.02f} * clampf(in.aim, 0.0f, 1.0f));
+                const Vec3 sh0 = camPoint(hs.shoulderCam[side] + Vec3{-0.05f, -0.15f, 0.02f} * clampf(in.aim, 0.0f, 1.0f));
                 const Vec3 toW0 = wrist - sh0;
                 const float d0 = clampf(length(toW0), std::fabs(l1Arm(ch, side) - l2Arm(ch, side)) + 1e-3f,
                                         (l1Arm(ch, side) + l2Arm(ch, side)) * 0.9995f);
@@ -4526,30 +5356,30 @@ bool ModelLibrary::poseViewArms(int slot, const ViewArmsInput& in, ViewArmsPose&
                 Vec3 Fp = F - A * dot(F, A);
                 if (length(Fp) < 1e-3f) break;
                 Fp = normalize(Fp);
-                const float k = in.holdVertical ? 1.0f : 0.5f;
-                const Vec3 want = normalize(F + (Fp - F) * k);
+                const Vec3 want = normalize(Fp);
                 Vec3 newAlong = normalize(alongD + (want - alongD) * keep);
-                // The palm: round a foregrip, toward it from where the wrist is (the hand on its left, fingers round
-                // the front); under a handguard, facing up and a little right, so the hand cups it from below.
-                Vec3 toAxis = in.holdVertical ? cylC - wrist : gunDir({0.35f, 1.0f, 0.0f});
+                Vec3 toAxis = cylC - wrist;
                 toAxis = toAxis - A * dot(toAxis, A);
                 Vec3 newPalm = toAxis - newAlong * dot(toAxis, newAlong);
                 if (length(newPalm) < 1e-4f) break;
                 palmD = normalize(newPalm);
                 alongD = normalize(newAlong - palmD * dot(newAlong, palmD));
-                acrossD = cross(palmD, alongD) * hand3; // so that cross(across, palm) * hand3 is the hand's direction
+                acrossD = cross(palmD, alongD) * hand3;
                 wrist = cylC - gripOffset(rad);
             }
         }
-        // Aiming, the support elbow tucks down under the gun so the forearm stays low in the sight picture.
+        // Aiming, the support elbow tucks down under long guns; on pistols, shoulders settle slightly lower/wider
+        // so both extended forearms frame the sights cleanly without filling the lower half of the screen.
         Vec3 shCam = hs.shoulderCam[side];
-        if (!right && in.hold == ViewArmsInput::Rifle) shCam = shCam + Vec3{-0.06f, -0.17f, 0.02f} * clampf(in.aim, 0.0f, 1.0f);
+        if (!right && isLongGunHold) shCam = shCam + Vec3{-0.06f, -0.17f, 0.02f} * clampf(in.aim, 0.0f, 1.0f);
+        else if (in.hold == ViewArmsInput::Pistol)
+            shCam = shCam + Vec3{right ? 0.04f : -0.04f, -0.09f, -0.04f} * clampf(in.aim, 0.0f, 1.0f);
         Vec3 sh = hs.anatomical ? camPoint(shCam)
                                 : restWrist + normalize(toGltf(hs.shoulderDir[side])) * (hs.extend[side] * (l1 + l2));
         {
             Vec3 toW = wrist - sh;
             float d = length(toW), reach = (l1 + l2) * 0.97f;
-            if (d > reach) sh = sh + toW * (std::min(d - reach, 0.10f / sc) / d);
+            if (d > reach) sh = sh + toW * (std::min(d - reach, 0.24f / sc) / d);
             // Not folded tighter than the elbow can bend (a gun pulled in close): the shoulder gives way backwards.
             float closest = (l1 + l2) * 0.42f;
             if (d < closest && d > 1e-4f) sh = sh - toW * ((closest - d) / d);
@@ -4625,10 +5455,20 @@ bool ModelLibrary::poseViewArms(int slot, const ViewArmsInput& in, ViewArmsPose&
         // Fingers round the grip: steady anatomical fist on the knife handle so fingers never pop or over-curl;
         // dynamic cylinder wrap on firearms and grenades (with the trigger finger on the trigger).
         if (in.hold == ViewArmsInput::Knife) {
-            curlFingers(ch, world, side, 0.90f, false);
+            curlFingers(ch, world, side, 0.98f, false);
         } else {
-            wrapFingers(ch, world, side, cylC, cylA, (rad + 0.008f) / sc, right && in.trigger, right ? 0.0f : in.leftOpen);
+            const bool vertThumb = !right && in.holdVertical && in.leftAway < 0.25f;
+            const float wrapPad = (!right && isLongGunHold) ? 0.003f : 0.007f;
+            wrapFingers(ch, world, side, cylC, cylA, (rad + wrapPad) / sc, right && in.trigger, right ? 0.0f : in.leftOpen, vertThumb);
         }
+        // Slim gloved fingers & thumbs dynamically from each character's actual finger length so EVERY
+        // character model has compact, realistic left-hand fingers while holding a rifle/SMG/sniper.
+        const float fingerM = bindMidFingerLen(ch, side) * sc;
+        const float fScale = (!right && isLongGunHold)
+                                 ? clampf(0.056f / std::max(fingerM, 0.045f), 0.56f, 0.68f)
+                                 : clampf(0.068f / std::max(fingerM, 0.045f), 0.72f, 0.82f);
+        const float tScale = fScale * 0.92f;
+        scaleFingerChain(ch, world, side, fScale, tScale);
     }
 
     skinBones(ch, world, out.bones);
@@ -4645,6 +5485,24 @@ bool ModelLibrary::poseViewArms(int slot, const ViewArmsInput& in, ViewArmsPose&
             stack.pop_back();
             if (c < kMaxSkinBones) out.mask[c] = 1.0f;
             stack.insert(stack.end(), ch->children[c].begin(), ch->children[c].end());
+        }
+    }
+    return true;
+}
+
+bool ModelLibrary::characterLegsMask(int slot, float outMask[kMaxSkinBones]) const {
+    const CharacterAsset* ch = character(slot);
+    if (!ch || !ch->ok || ch->legUL < 0 || ch->legUR < 0) return false;
+    for (int i = 0; i < kMaxSkinBones; ++i) outMask[i] = 0.0f;
+    for (int root : {ch->legUL, ch->legUR}) {
+        if (root < 0 || root >= ch->count) continue;
+        std::vector<int> stack{root};
+        while (!stack.empty()) {
+            int c = stack.back();
+            stack.pop_back();
+            if (c >= 0 && c < kMaxSkinBones) outMask[c] = 1.0f;
+            if (c >= 0 && c < static_cast<int>(ch->children.size()))
+                stack.insert(stack.end(), ch->children[c].begin(), ch->children[c].end());
         }
     }
     return true;

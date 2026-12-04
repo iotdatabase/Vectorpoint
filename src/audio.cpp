@@ -221,6 +221,7 @@ const char* weaponKey(WeaponId w) {
     case WeaponId::Deagle: return "deagle";
     case WeaponId::Mac10: return "mac10";
     case WeaponId::Mp9: return "mp9";
+    case WeaponId::Cv9k: return "mp9";
     case WeaponId::Nova: return "nova";
     case WeaponId::Galil: return "galil";
     case WeaponId::Famas: return "famas";
@@ -228,6 +229,7 @@ const char* weaponKey(WeaponId w) {
     case WeaponId::M4A4: return "m4a4";
     case WeaponId::Ar15: return "m4a4"; // same 5.56 report
     case WeaponId::M4A1S: return "m4a4"; // the Tactical M4: the M4's report, filtered as suppressed
+    case WeaponId::SilverStrike: return "m4a4"; // Silver Strike Estoc: suppressed 5.56 carbine report
     case WeaponId::Awp: return "awp";
     // The custom AR-15 uses the second set of AR-15 recordings (shot_famas_*: an AR-15 pitched up a little, so it sounds
     // apart from the M4); the SCAR-20 (not in play) the AWP's heavy sniper report.
@@ -556,6 +558,69 @@ void AudioEngine::updateAmbience(const Player* listener, float dt) {
         emitGlobal(d);
         bedTimer_[b] = clipSeconds(c) - 0.05f;
     }
+
+    // Dynamic Weather audio bed (Rain patter / Sandstorm wind howl / Mist breeze) with smooth indoor roof muffling + rolling thunder.
+    static const std::vector<PlayerHitbox> kNone;
+    bool underRoof = false;
+    if (listener) {
+        RayHit up = raycastWorld(map, ear + Vec3{0.0f, 0.25f, 0.0f}, {0.0f, 1.0f, 0.0f}, 28.0f, kNone, -1);
+        underRoof = up.hit;
+    }
+    const float targetMuffle = underRoof ? 1.0f : 0.0f;
+    indoorMuffle_ += (targetMuffle - indoorMuffle_) * std::min(1.0f, dt * 4.5f);
+    weatherBedTimer_ -= dt;
+    if (weather_ >= 1 && weather_ <= 3 && weatherBedTimer_ <= 0.0f) {
+        VoiceDesc wd;
+        const uint32_t seed = rng_ ^ static_cast<uint32_t>(ear.x * 131.0f + ear.z * 257.0f);
+        rand01();
+        if (weather_ == 1) {
+            wd.synth = weatherVoice(0, 2.4f, indoorMuffle_, seed, 0.16f);
+            wd.gain = 0.16f;
+            weatherBedTimer_ = 1.65f; // 0.75 s seamless crossfade overlap
+        } else if (weather_ == 2) {
+            wd.synth = weatherVoice(1, 2.8f, indoorMuffle_, seed, 0.18f);
+            wd.gain = 0.18f;
+            weatherBedTimer_ = 1.95f;
+        } else {
+            wd.synth = weatherVoice(1, 3.0f, std::max(0.55f, indoorMuffle_), seed, 0.07f);
+            wd.gain = 0.07f;
+            weatherBedTimer_ = 2.15f;
+        }
+        wd.priority = 0;
+        wd.duckable = true;
+        wd.reverbSend = underRoof ? 0.28f : 0.06f;
+        emitGlobal(wd);
+    }
+    if (pendingThunderDelay_ >= 0.0f) {
+        pendingThunderDelay_ -= dt;
+        if (pendingThunderDelay_ <= 0.0f) {
+            pendingThunderDelay_ = -1.0f;
+            VoiceDesc td;
+            td.synth = weatherVoice(2, 4.4f, indoorMuffle_ * 0.55f, rng_, 0.36f * pendingThunderPower_);
+            rand01();
+            td.gain = 0.36f * pendingThunderPower_;
+            td.priority = 2;
+            td.reverbSend = 0.35f;
+            emitGlobal(td);
+        }
+    }
+}
+
+void AudioEngine::triggerThunder(float delaySec, float intensity) {
+    if (weather_ != 1) return;
+    pendingThunderDelay_ = std::max(0.15f, delaySec);
+    pendingThunderPower_ = clampf(intensity, 0.35f, 1.15f);
+}
+
+void AudioEngine::triggerShellClink(const Vec3& pos, int surface, bool shotgun, const Player* listener) {
+    if (!initialized_ || !listener) return;
+    VoiceDesc d;
+    d.synth = shellClinkVoice(surface, shotgun, rng_ = rng_ * 1664525u + 1013904223u, 1.0f);
+    d.gain = shotgun ? 0.24f : (surface == SurfDirt ? 0.14f : 0.20f);
+    d.priority = 0;
+    d.reverbSend = 0.14f;
+    d.refDist = 1.6f;
+    emitAt(d, pos, listener, 12.0f, kOcclude);
 }
 
 VoiceDesc AudioEngine::sound(std::initializer_list<std::string> names, const AudioVoice& synth, float clipGain, float synthGain) {
@@ -589,7 +654,12 @@ bool AudioEngine::emitAt(VoiceDesc d, const Vec3& pos, const Player* listener, f
     d.spatial = true;
     d.pos = pos;
     d.maxDist = maxDist;
-    if (flags & kOcclude) d.occlusion = soundOcclusion(getGameMap(), eye, pos);
+    if (flags & kOcclude) {
+        const WallTransmission wt = soundTransmission(getGameMap(), eye, pos);
+        d.occlusion = wt.occlusion;
+        d.occLowGain = wt.lowGain;
+        d.occCutoffHz = wt.highCutHz;
+    }
     if ((flags & kSoundSpeed) && dist > 6.0f) d.startDelay += dist / 343.0f; // far sounds arrive late
     mixer_.play(d);
     return true;
@@ -681,6 +751,21 @@ void AudioEngine::emitFootstep(const Player& p, const Player* listener, bool lef
         d.synth = v;
         send(d);
     }
+    // Wet puddle footstep splash when stepping outdoors during Rain & Puddles.
+    if (weather_ == 1) {
+        static const std::vector<PlayerHitbox> kNone;
+        RayHit roof = raycastWorld(getGameMap(), p.pos + Vec3{0.0f, 1.2f, 0.0f}, {0.0f, 1.0f, 0.0f}, 28.0f, kNone, -1);
+        if (!roof.hit) {
+            VoiceDesc sp;
+            const float splashGain = (landing ? 0.24f : (running ? 0.16f : 0.09f)) * closeness;
+            sp.synth = weatherVoice(3, landing ? 0.22f : 0.16f, 0.0f, rng_, splashGain);
+            rand01();
+            sp.gain = splashGain;
+            sp.priority = 1;
+            sp.reverbSend = 0.10f;
+            send(sp);
+        }
+    }
 }
 
 void AudioEngine::emitRobotStep(const Player& p, const Player* listener, float intensity) {
@@ -737,17 +822,21 @@ void AudioEngine::emitReload(const Player& p, WeaponId w, const Player* listener
     }
     const bool pistol = spec.category == WeaponCategory::Pistol;
     const bool sniper = spec.category == WeaponCategory::Sniper;
+    // Frame-synchronized with rifleReload / pistolReload choreography: mag release/pull (~14%),
+    // firm mag-well seat click (65% pistol / 71% rifle), and bolt-catch slap / slide rack on dry reloads (~80%).
     stage(sound({"reload_magout_" + wk, "reload_magout_" + ck, "reload_magout"},
                 click(pistol ? 2100.0f : 1700.0f, pistol ? 800.0f : 600.0f, 0.0f, 0.0f, 1.0f, rng_, 0.1f), 0.6f * cg, sg),
-          rt * 0.15f);
+          rt * (pistol ? 0.09f : 0.14f));
     stage(sound({"reload_magin_" + wk, "reload_magin_" + ck, "reload_magin"},
-                click(pistol ? 1700.0f : 1350.0f, pistol ? 650.0f : 450.0f, 0.8f, 0.035f, 0.4f, rng_ + 1u, 0.1f), 0.5f * cg, sg * 1.1f),
-          rt * 0.55f);
-    stage(sound({"reload_bolt_" + wk, "reload_bolt_" + ck, "reload_bolt"},
-                click(sniper ? 1800.0f : (pistol ? 2600.0f : 2100.0f), sniper ? 650.0f : (pistol ? 1100.0f : 800.0f), 0.9f,
-                      sniper ? 0.12f : (pistol ? 0.05f : 0.07f), 0.3f, rng_ + 2u, 0.1f),
-                0.3f * cg, sg * 1.15f),
-          rt * 0.82f);
+                click(pistol ? 1750.0f : 1380.0f, pistol ? 680.0f : 470.0f, 0.85f, 0.032f, 0.42f, rng_ + 1u, 0.1f), 0.55f * cg, sg * 1.15f),
+          rt * (pistol ? 0.65f : 0.71f));
+    if (p.dryReload) {
+        stage(sound({"reload_bolt_" + wk, "reload_bolt_" + ck, "reload_bolt"},
+                    click(sniper ? 1850.0f : (pistol ? 2650.0f : 2150.0f), sniper ? 680.0f : (pistol ? 1120.0f : 820.0f), 0.92f,
+                          sniper ? 0.11f : (pistol ? 0.048f : 0.065f), 0.32f, rng_ + 2u, 0.1f),
+                    0.34f * cg, sg * 1.20f),
+              rt * (pistol ? 0.77f : 0.80f));
+    }
 }
 
 void AudioEngine::emitDraw(WeaponId w) {
@@ -792,10 +881,19 @@ void AudioEngine::pushEvents(const GameState& state, const Player* listener) {
             d.priority = 3;
             if (mine || !listener) {
                 emitGlobal(d);
+                // Outdoor urban gunfire slapback echo tail (open plazas/streets; naturally attenuated indoors or suppressed).
+                if (!silenced && indoorMuffle_ < 0.65f && spec.category != WeaponCategory::Melee) {
+                    const float openScale = (1.0f - indoorMuffle_) * (awp ? 0.55f : (spec.category == WeaponCategory::Pistol ? 0.24f : 0.38f));
+                    VoiceDesc echo;
+                    echo.synth = tacticalVoice(3, v.rng ^ 0xEC40u, openScale);
+                    echo.reverbSend = 0.45f;
+                    echo.priority = 1;
+                    emitGlobal(echo);
+                }
                 // Delayed metallic brass shell-casing clink hitting the floor (~0.45 s after shot; bolt-action after cycle).
                 if (listener && spec.category != WeaponCategory::Melee && !isGrenadeWeapon(ev.weapon)) {
                     const float shDelay = (spec.category == WeaponCategory::Sniper && spec.cycleTime > 0.5f)
-                                              ? (spec.cycleTime * 0.45f + 0.36f)
+                                              ? (spec.cycleTime * 0.45f + 0.24f)
                                               : (0.42f + rand01() * 0.14f);
                     const float pitchHz = spec.category == WeaponCategory::Sniper ? 3800.0f
                                         : spec.category == WeaponCategory::Pistol ? 5600.0f
@@ -857,16 +955,40 @@ void AudioEngine::pushEvents(const GameState& state, const Player* listener) {
         case SimEventKind::BulletImpact: {
             if (!listener || impactsThisTick_ >= 6) break;
             if (!ev.flag && ev.mat == static_cast<uint8_t>(SurfaceMat::Glass)) {
-                // Shimmering brittle glass shatter: bright high-frequency chimes + sparkling shard crackle.
-                for (int k = 0; k < 3; ++k) {
-                    AudioVoice g = clankVoice(3, 0.025f, 3400.0f + k * 1450.0f + rand01() * 500.0f, 0.03f, 0.35f, 0.4f,
-                                              rng_ ^ static_cast<uint32_t>(k * 313 + state.time * 997.0f), 0.38f);
-                    VoiceDesc d;
-                    d.synth = g;
-                    d.startDelay = k * 0.028f;
-                    d.refDist = 3.5f;
-                    d.reverbSend = 0.35f;
-                    emitAt(d, ev.pos + ev.endPos * 0.06f, listener, 36.0f, kOcclude | kSoundSpeed);
+                // Realistic 3-phase glass shatter:
+                //   1) Immediate explosive plate-glass crack + crystal plate modes at the window
+                //   2) Staggered mid-air cascading shard collisions along the blast vector
+                //   3) Delayed floor-landing shard tinkles & skitter on the ground beyond the window!
+                const uint32_t gSeed = rng_ ^ static_cast<uint32_t>(state.time * 4093.0f + ev.pos.x * 97.0f + ev.pos.z * 131.0f);
+                const Vec3 blastDir = (length(ev.dir) > 0.05f) ? normalize(ev.dir) : (ev.endPos * -1.0f);
+                {
+                    VoiceDesc crack;
+                    crack.synth = glassShatterVoice(0, gSeed, 0.88f);
+                    crack.refDist = 5.5f;
+                    crack.reverbSend = 0.42f;
+                    crack.priority = 5;
+                    emitAt(crack, ev.pos, listener, 52.0f, kOcclude | kSoundSpeed);
+                }
+                for (int k = 0; k < 2; ++k) {
+                    VoiceDesc casc;
+                    casc.synth = glassShatterVoice(1, gSeed ^ static_cast<uint32_t>(0x9E3779B9u * (k + 1)), k == 0 ? 0.62f : 0.44f);
+                    casc.startDelay = 0.032f + k * 0.068f;
+                    casc.refDist = 4.2f;
+                    casc.reverbSend = 0.38f;
+                    casc.priority = 4;
+                    emitAt(casc, ev.pos + blastDir * (0.45f + k * 0.55f), listener, 44.0f, kOcclude | kSoundSpeed);
+                }
+                const Vec3 landPt = ev.pos + blastDir * 1.45f;
+                const float landY = sampleSupportY(map, landPt.x, landPt.z, 0.25f, ev.pos.y + 0.1f);
+                for (int k = 0; k < 2; ++k) {
+                    VoiceDesc tink;
+                    tink.synth = glassShatterVoice(2, gSeed ^ static_cast<uint32_t>(0x85EBCA6Bu * (k + 1)), k == 0 ? 0.46f : 0.30f);
+                    tink.startDelay = 0.27f + k * 0.19f + rand01() * 0.04f;
+                    tink.refDist = 3.2f;
+                    tink.reverbSend = 0.32f;
+                    tink.priority = 3;
+                    emitAt(tink, {landPt.x + blastDir.x * (0.4f * k), landY + 0.05f, landPt.z + blastDir.z * (0.4f * k)},
+                           listener, 34.0f, kOcclude | kSoundSpeed);
                 }
                 ++impactsThisTick_;
                 break;
@@ -925,6 +1047,23 @@ void AudioEngine::pushEvents(const GameState& state, const Player* listener) {
                 dink.synth = tone(0.075f, 2640.0f, 1920.0f, 0.16f);
                 emitGlobal(dink, AudioBus::Ui);
             }
+            if (ev.mat == 1) {
+                // Distinct Kevlar body armor absorption thud.
+                VoiceDesc arm;
+                arm.synth = tacticalVoice(0, rng_ ^ 0xA401u, 0.26f);
+                emitGlobal(arm, AudioBus::Ui);
+            } else if (ev.mat >= 2) {
+                // Iconic ceramic armor plate shatter crack!
+                VoiceDesc brk;
+                brk.synth = tacticalVoice(1, rng_ ^ 0xA402u, 0.34f);
+                emitGlobal(brk, AudioBus::Ui);
+            }
+            if (ev.flag2) {
+                // Tactile kill-confirm sub-bass punch + crystalline harmonic.
+                VoiceDesc kc;
+                kc.synth = tacticalVoice(2, rng_ ^ 0xF141u, 0.30f);
+                emitGlobal(kc, AudioBus::Ui);
+            }
             break;
         }
         case SimEventKind::PlayerHurt:
@@ -962,7 +1101,8 @@ void AudioEngine::pushEvents(const GameState& state, const Player* listener) {
             break;
         }
         case SimEventKind::GrenadeThrow: {
-            VoiceDesc d = sound({"grenade_throw"}, whoosh(0.3f, 380.0f, 1700.0f, rng_), 0.25f, 0.3f);
+            VoiceDesc d = ev.flag ? VoiceDesc{nullptr, tacticalVoice(6, rng_ ^ 0xF1A2u, 0.32f), 1.0f}
+                                  : sound({"grenade_throw"}, whoosh(0.3f, 380.0f, 1700.0f, rng_), 0.25f, 0.3f);
             if (mine) {
                 emitGlobal(d);
             } else {
@@ -990,6 +1130,7 @@ void AudioEngine::pushEvents(const GameState& state, const Player* listener) {
             d.refDist = big ? 20.0f : 8.0f;
             d.reverbSend = 0.5f;
             d.priority = 4;
+            d.duckTrigger = big ? 0.95f : 0.72f;
             emitAt(d, pos, listener, big ? 250.0f : 120.0f, kOcclude | kSoundSpeed);
             if (!listener) break;
             const float dist = length(pos - eye);
@@ -1037,21 +1178,35 @@ void AudioEngine::pushEvents(const GameState& state, const Player* listener) {
             emitAt(d, state.bomb.pos, listener, 35.0f, kOcclude);
             break;
         }
-        case SimEventKind::BombPlanted:
+        case SimEventKind::BombPlanted: {
             emitGlobal(sound({"bomb_planted"}, tone(0.16f, 680.0f, 980.0f, 0.24f), 0.6f, 1.0f), AudioBus::Ui);
+            VoiceDesc rq; rq.synth = tacticalVoice(5, rng_ ^ 0x5110u, 0.18f);
+            emitGlobal(rq, AudioBus::Ui);
             break;
+        }
         case SimEventKind::BombDefuseStart: {
             VoiceDesc d = sound({"bomb_defuse_start"}, tone(0.08f, 640.0f, 760.0f, 0.18f), 0.5f, 1.0f);
             d.refDist = 3.0f;
             emitAt(d, state.bomb.pos, listener, 35.0f, kOcclude);
             break;
         }
-        case SimEventKind::BombDefused:
+        case SimEventKind::BombDefused: {
             emitGlobal(sound({"bomb_defused"}, tone(0.22f, 520.0f, 880.0f, 0.24f), 0.6f, 1.0f), AudioBus::Ui);
+            VoiceDesc rq; rq.synth = tacticalVoice(5, rng_ ^ 0x5120u, 0.18f);
+            emitGlobal(rq, AudioBus::Ui);
             break;
+        }
         case SimEventKind::BombPickup:
         case SimEventKind::LootPickup:
-            if (mine) emitGlobal(sound({"pickup"}, click(1400.0f, 500.0f, 0.6f, 0.05f, 0.5f, rng_, 0.12f), 0.2f, 0.2f));
+            if (mine) {
+                if (ev.text.find("SUPPRESSOR") != std::string::npos) {
+                    VoiceDesc sup;
+                    sup.synth = tacticalVoice(4, rng_ ^ 0x5099u, 0.30f);
+                    emitGlobal(sup, AudioBus::Effects);
+                } else {
+                    emitGlobal(sound({"pickup"}, click(1400.0f, 500.0f, 0.6f, 0.05f, 0.5f, rng_, 0.12f), 0.2f, 0.2f));
+                }
+            }
             break;
         case SimEventKind::RoundStart:
             emitGlobal(sound({"round_start"}, tone(0.14f, 440.0f, 660.0f, 0.18f), 0.6f, 1.0f), AudioBus::Ui);
@@ -1082,6 +1237,58 @@ void AudioEngine::pushEvents(const GameState& state, const Player* listener) {
                 float f0 = ev.flag ? 1320.0f : (ev.flag2 ? 980.0f : 780.0f);
                 float f1 = ev.flag ? 1760.0f : (ev.flag2 ? 1240.0f : 1040.0f);
                 emitGlobal(sound({"ping"}, tone(0.09f, f0, f1, 0.14f), 0.5f, 1.0f), AudioBus::Ui);
+                VoiceDesc rq;
+                rq.synth = tacticalVoice(5, rng_ ^ 0x5199u, 0.15f);
+                emitGlobal(rq, AudioBus::Ui);
+            }
+            break;
+        }
+        case SimEventKind::ScorestreakCalled: {
+            const bool friendly = !listener || listener->team == ev.team;
+            const bool isMine = listener && ev.sourceId == listener->id;
+            if (ev.mat >= 11 && !isMine) break; // unlock chime only for the earner
+            if (!friendly && ev.mat != 3) break; // enemies only hear danger-close artillery warning!
+            VoiceDesc rq;
+            rq.synth = tacticalVoice(5, rng_ ^ 0xA411u, 0.22f);
+            emitGlobal(rq, AudioBus::Ui);
+            if (ev.mat == 3) {
+                // Urgent artillery incoming dual warning klaxon
+                emitGlobal(sound({"arty"}, tone(0.24f, 640.0f, 480.0f, 0.20f), 0.7f, 1.0f), AudioBus::Ui);
+            } else if (ev.mat == 4) {
+                // Crisp mechanical crate resupply latch
+                emitGlobal(sound({"supply"}, tone(0.14f, 520.0f, 920.0f, 0.18f), 0.65f, 1.0f), AudioBus::Ui);
+            } else {
+                // Ascending tactical radio confirmation / unlock triad
+                emitGlobal(sound({"streak"}, tone(0.16f, 820.0f, 1380.0f, 0.18f), 0.65f, 1.0f), AudioBus::Ui);
+            }
+            break;
+        }
+        case SimEventKind::MedalEarned: {
+            if (listener && ev.sourceId == listener->id) {
+                // Triumphant crystalline harmonic chime for tactical medal ribbon pop.
+                emitGlobal(sound({"medal"}, tone(0.18f, 1046.0f, 1568.0f, 0.17f), 0.72f, 1.0f), AudioBus::Ui);
+                VoiceDesc ch;
+                ch.synth = tacticalVoice(2, rng_ ^ 0x7711u, 0.18f);
+                emitGlobal(ch, AudioBus::Ui);
+            }
+            break;
+        }
+        case SimEventKind::SquadCommand: {
+            if (!listener || listener->team == ev.team) {
+                VoiceDesc rq;
+                rq.synth = tacticalVoice(5, rng_ ^ 0xC0DEu, 0.20f);
+                emitGlobal(rq, AudioBus::Ui);
+                emitGlobal(sound({"radio"}, tone(0.11f, 880.0f, 1180.0f, 0.14f), 0.55f, 1.0f), AudioBus::Ui);
+            }
+            break;
+        }
+        case SimEventKind::StimInject: {
+            if (listener && ev.sourceId == listener->id) {
+                // Pressurized auto-injector hiss + crisp vitality adrenaline pulse!
+                VoiceDesc hiss;
+                hiss.synth = tacticalVoice(6, rng_ ^ 0x5714u, 0.24f);
+                emitGlobal(hiss, AudioBus::Ui);
+                emitGlobal(sound({"stim"}, tone(0.18f, 440.0f, 980.0f, 0.16f), 0.70f, 1.0f), AudioBus::Ui);
             }
             break;
         }

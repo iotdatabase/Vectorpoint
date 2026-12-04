@@ -89,31 +89,68 @@ void Renderer::renderStudio(int slot, float charYaw, float zoom, float freeCentr
     float pitch = std::asin(std::clamp(look.y / std::max(1e-4f, length(look)), -1.0f, 1.0f));
     setCamera(eye, yaw, pitch, fov, 0.05f, 60.0f);
 
-    // Matte tactical studio light: low-glare overcast skylight + subtle warm left bounce + soft cool edge rim.
+    // Clean, high-clarity 3-point tactical studio lighting: bright overcast key + warm side fill + crisp rim.
     Vec3 savedSun = sunDir_;
     Vec3 savedAmb[6];
     for (int i = 0; i < 6; ++i) savedAmb[i] = ambCube_[i];
-    sunDir_ = normalize(Vec3{-0.45f, 0.72f, 0.62f});
-    const Vec3 amb[6] = {{0.22f, 0.19f, 0.15f}, {0.14f, 0.16f, 0.19f}, {0.26f, 0.27f, 0.29f},
-                         {0.06f, 0.065f, 0.065f}, {0.20f, 0.205f, 0.215f}, {0.12f, 0.14f, 0.17f}};
+    sunDir_ = normalize(Vec3{-0.42f, 0.74f, 0.56f});
+    const Vec3 amb[6] = {{0.42f, 0.43f, 0.45f}, {0.34f, 0.38f, 0.44f}, {0.58f, 0.60f, 0.64f},
+                         {0.20f, 0.22f, 0.25f}, {0.46f, 0.48f, 0.52f}, {0.38f, 0.42f, 0.48f}};
     for (int i = 0; i < 6; ++i) ambCube_[i] = amb[i];
     useShadowMap_ = false;
     aoUse_ = false;
 
-    float clear[4] = {0.016f, 0.018f, 0.020f, 1.0f};
+    // Bright architectural cool-slate Operator Showcase studio (clear separation for both dark camo and light uniforms).
+    float clear[4] = {0.26f, 0.30f, 0.36f, 1.0f};
     ctx_->ClearRenderTargetView(rtv, clear);
     ctx_->ClearDepthStencilView(dsv_, D3D11_CLEAR_DEPTH, 1.0f, 0);
     ctx_->OMSetRenderTargets(1, &rtv, dsv_);
     ctx_->RSSetViewports(1, &vp);
 
-    // Blurred war-torn tactical map backdrop behind the operator turntable.
-    drawMenuBackdrop(fov, 0.74f);
-
-    // Matte dark charcoal turntable plinth under the operator's boots.
-    setMaterial({0.02f, 6.0f, 0.0f, 0.85f});
-    const Mat4 up = Mat4::rotationX(kPi * 0.5f);
-    drawMesh(cyl_, Mat4::scale(2.8f, 2.8f, 0.035f) * up * Mat4::translation(0.0f, -0.02f, 0.0f), {0.075f, 0.078f, 0.082f}, 1.0f, false, TexConcrete, 0.30f);
-    resetMaterial();
+    // 3D Tactical Briefing Studio Cyclorama: seamless slate wall with soft studio key vignette, architectural steel
+    // bay pilasters with team LED strips, bright matte concrete floor, and a brushed gunmetal turntable plinth.
+    const bool isT = fp.operators ? (fp.operators->side == Team::T) : (team == 0);
+    const Vec3 teamLed = isT ? Vec3{0.96f, 0.62f, 0.16f} : Vec3{0.22f, 0.74f, 1.0f};
+    {
+        const float wallZ = -4.2f;
+        const float cx = side;
+        // Seamless cool-slate cyclorama wall + architectural lower dado + soft overhead diffuser strip
+        drawMesh(cube_, Mat4::scale(24.0f, 14.0f, 0.12f) * Mat4::translation(cx, 3.0f, wallZ),
+                 {0.29f, 0.34f, 0.41f}, 1.0f, true, TexWhite, 1.0f);
+        drawMesh(cube_, Mat4::scale(24.0f, 1.05f, 0.08f) * Mat4::translation(cx, 0.50f, wallZ + 0.07f),
+                 {0.22f, 0.26f, 0.32f}, 1.0f, true, TexWhite, 1.0f);
+        drawMesh(cube_, Mat4::scale(24.0f, 0.04f, 0.09f) * Mat4::translation(cx, 1.03f, wallZ + 0.09f),
+                 {0.42f, 0.48f, 0.56f}, 1.0f, true, TexWhite, 1.0f);
+        drawMesh(cube_, Mat4::scale(24.0f, 0.06f, 0.10f) * Mat4::translation(cx, 2.75f, wallZ + 0.10f),
+                 {0.52f, 0.58f, 0.66f}, 1.0f, true, TexWhite, 1.0f);
+        // Subtle radial studio backdrop key glow centered behind the operator silhouette for AAA portrait separation
+        queueAlpha(Mat4::scale(3.6f, 3.6f, 0.05f) * Mat4::translation(0.0f, 1.15f, wallZ + 0.14f),
+                   {0.58f, 0.66f, 0.78f}, 0.24f, true, true, {0.0f, 1.15f, wallZ + 0.14f});
+        // Flanking architectural brushed-steel bay columns with vertical team-colored LED accents
+        setMaterial({0.14f, 22.0f, 0.25f, 0.72f});
+        for (float px : {-2.25f, 2.25f}) {
+            drawMesh(cube_, Mat4::scale(0.22f, 8.5f, 0.28f) * Mat4::translation(px, 2.4f, wallZ + 0.20f),
+                     {0.42f, 0.47f, 0.54f}, 1.0f, false, TexConcrete, 0.80f);
+            drawMesh(cube_, Mat4::scale(0.032f, 2.45f, 0.04f) * Mat4::translation(px + (px < 0 ? 0.12f : -0.12f), 1.48f, wallZ + 0.35f),
+                     teamLed * 0.90f, 1.0f, true, TexWhite, 1.0f);
+        }
+        // Bright matte concrete studio floor extending cleanly back to the cyclorama wall
+        setMaterial({0.06f, 12.0f, 0.0f, 0.88f});
+        drawMesh(cube_, Mat4::scale(24.0f, 0.10f, 12.0f) * Mat4::translation(cx, -0.075f, 0.8f),
+                 {0.44f, 0.48f, 0.54f}, 1.0f, false, TexConcrete, 0.72f);
+        // Brushed gunmetal steel turntable plinth with recessed center deck and crisp team-colored perimeter LED accent
+        setMaterial({0.18f, 26.0f, 0.22f, 0.65f});
+        const Mat4 up = Mat4::rotationX(kPi * 0.5f);
+        drawMesh(cyl_, Mat4::scale(2.12f, 2.12f, 0.045f) * up * Mat4::translation(0.0f, -0.022f, 0.0f),
+                 {0.34f, 0.38f, 0.44f}, 1.0f, false, TexConcrete, 0.75f);
+        drawMesh(cyl_, Mat4::scale(2.04f, 2.04f, 0.014f) * up * Mat4::translation(0.0f, -0.005f, 0.0f),
+                 teamLed * 0.82f, 1.0f, true, TexWhite, 1.0f);
+        drawMesh(cyl_, Mat4::scale(1.94f, 1.94f, 0.020f) * up * Mat4::translation(0.0f, -0.003f, 0.0f),
+                 {0.46f, 0.50f, 0.56f}, 1.0f, false, TexConcrete, 0.85f);
+        drawMesh(cyl_, Mat4::scale(1.52f, 1.52f, 0.022f) * up * Mat4::translation(0.0f, -0.002f, 0.0f),
+                 {0.36f, 0.40f, 0.46f}, 1.0f, false, TexConcrete, 0.80f);
+        resetMaterial();
+    }
 
     if (slot >= 0 && models_.hasCharacter(slot)) {
         CharacterAnim anim;
@@ -125,22 +162,22 @@ void Renderer::renderStudio(int slot, float charYaw, float zoom, float freeCentr
             float scl = models_.characterScale(slot);
             float lift = -std::min(0.0f, models_.characterFoot(slot));
             Mat4 world = Mat4::translation(0, lift, 0) * Mat4::scale(scl, scl, scl) * Mat4::rotationY(charYaw);
-            setMaterial({0.02f, 5.0f, 0.02f, 0.82f});
+            setMaterial({0.03f, 8.0f, 0.05f, 0.96f});
             activeMod_ = fp.operators ? fp.modLoadout[sideIndex(fp.operators->side)] : nullptr;
             activeModSlot_ = slot;
-            drawModelParts(models_.characterParts(slot), world, bones, boneCount, 0.28f, team);
+            drawModelParts(models_.characterParts(slot), world, bones, boneCount, 0.78f, team);
             activeMod_ = nullptr;
             activeModSlot_ = -1;
             resetMaterial();
         }
-        queueAlpha(Mat4::scale(0.62f, 0.004f, 0.48f) * Mat4::translation(0.0f, 0.004f, 0.0f), {0, 0, 0}, 0.52f, true, true, {0, 0, 0});
+        queueAlpha(Mat4::scale(0.68f, 0.004f, 0.54f) * Mat4::translation(0.0f, 0.008f, 0.0f), {0, 0, 0}, 0.42f, true, true, {0, 0, 0});
     }
     flushAlpha();
 
     sunDir_ = savedSun;
     for (int i = 0; i < 6; ++i) ambCube_[i] = savedAmb[i];
 
-    fixedExposure_ = 0.72f;
+    fixedExposure_ = 0.86f;
     postProcess(fp.dt);
     fixedExposure_ = 0.0f;
 }

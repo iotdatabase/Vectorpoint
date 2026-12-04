@@ -43,6 +43,16 @@ struct NetScreenPlayer {
     bool host = false;
     bool me = false;
 };
+struct NetLanRow {
+    std::string hostName;
+    std::string address;
+    std::string code;
+    std::string level;
+    int objective = 0;
+    int players = 1;
+    int maxPlayers = 10;
+    bool inMatch = false;
+};
 struct NetScreen {
     bool inSession = false, connecting = false, isHost = false, canStart = false, matchRunning = false;
     int focus = 0; // the text field being typed in: 1 name, 2 address, 3 room code
@@ -54,7 +64,10 @@ struct NetScreen {
     std::string level;
     int objective = 0, teamSize = 5;
     std::vector<NetScreenPlayer> players;
+    std::vector<NetLanRow> lanServers;
 };
+
+enum class SpectateCamMode : uint8_t { FirstPerson = 0, ThirdPerson = 1, FreeCam = 2 };
 
 // A weapon's moving parts as drawn: the magazine's place (weapon space; identity = seated), the bolt / slide / pump
 // along the barrel, and the loose shotgun shell (only drawn when given a place).
@@ -68,18 +81,27 @@ struct WeaponPose {
 
 struct UiSettings {
     float sensitivity = 2.5f; // CS-style sensitivity (0.022 deg per count * sens)
+    float controllerSens = 1.0f; // XInput right-stick look speed multiplier (0.4..2.5)
+    bool controllerAimAssist = true; // controller-only ADS slowdown & subtle rotational assist
+    bool controllerVibration = true; // dual-motor XInput haptic rumble on combat events
     int roundsToWin = 7;
     Team chosenTeam = Team::T;
     int objective = 0;        // Versus: 0 capture the flag, 1 bomb, 2 team points
     int teamSize = 5;         // Versus: players a side, 1..12
     bool showFps = true;
-    bool scopeHold = true;    // right mouse: tap toggles the rifle scope, holding peeks and releasing lowers it
+    bool scopeHold = true;         // right mouse: tap toggles the rifle scope, holding peeks and releasing lowers it
+    bool leaderboardToggle = true; // Tab key: true = press to toggle leaderboard open/closed, false = hold Tab to view
     int levelIndex = 0;       // selected entry of listLevels() for PLAY
     bool ssao = true;         // screen-space ambient occlusion and contact shadows
     bool centredGun = true;   // first person: guns held in the middle (aiming lifts them straight up), else to the right
     bool cornerSlice = true;  // auto-lean / corner-slice guns when moving around corners
-    int enemyLabelMode = 1;   // 0 = Off, 1 = Aim Only (crosshair cone + delay), 2 = Always Visible
-    bool gunReflections = true; // light reflections / specular shine on weapon models (false = matte / no reflections)
+    bool followRecoilCrosshair = false; // crosshair follows active weapon recoil punch (CS2 cl_crosshair_recoil)
+    bool teammateLabels = true; // overhead "TEAMMATE" indicator above friendly players
+    bool enemyLabels = true;    // small overhead "ENEMY" indicator above visible enemies (LOS + no smoke)
+    bool gunReflections = false; // light reflections / specular shine on weapon models (false = crisp matte / no reflections)
+    bool comicPencilArt = false; // comic mall map: true = monochrome graphite pencil-art sketch mode (no color)
+    bool realismFx = true;       // photorealism pipeline: real-time SSGI bounce light, PCSS soft shadows, and AgX filmic grade
+    bool pipScopes = false;      // Picture-in-Picture optical scopes: zoomed lens pass while periphery stays unzoomed
     int renderScale = 0;      // the 3D scene's resolution in percent of the window's (0 = auto, up to 150% SSAA)
     bool vsync = true;        // wait for the display's refresh (off: frames go out as soon as they are drawn)
     // High-end GPU graphics settings (saved in settings.txt, applied live without restart)
@@ -92,11 +114,17 @@ struct UiSettings {
     int sharpen = 1;          // 0 Off, 1 Low, 2 Medium, 3 High (Contrast-Adaptive Sharpening)
     int effectsQuality = 2;   // 0 Low, 1 Medium, 2 High, 3 Ultra (blood spray, decals, shell casings, dynamic lights, SSR)
     int lightingMood = 0;     // 0 Daylight, 1 Golden Hour, 2 Overcast, 3 Night Ops
+    int weather = 0;          // 0 Clear, 1 Rain & Puddles, 2 Sandstorm, 3 Mist
     std::vector<WeaponWrap> wraps; // the player's image wraps (Weapons page); a skin of kWrapSkinBase + i wears wraps[i]
-    WeaponId primaryPick = WeaponId::M4A4;   // the rifle the player carries (loadout window)
+    WeaponId primaryPick = WeaponId::M4A1S;   // the rifle the player carries (default: modular Tactical M4)
     WeaponId secondaryPick = WeaponId::UspS; // the handgun the player carries (loadout window)
     uint8_t skins[static_cast<int>(WeaponId::Count)] = {}; // each gun's finish (skins.h index, 0 = factory)
     uint8_t dotColor[static_cast<int>(WeaponId::Count)] = {}; // each gun's sight dot colour: 0 = green, 1 = red
+    WeaponAttachments attachments[static_cast<int>(WeaponId::Count)] = {}; // per-weapon Gunsmith modular attachments
+    UiSettings() {
+        // CV9-K ships out of the box with its full modular tactical kit (all 4 slots freely swappable in Gunsmith)
+        attachments[static_cast<int>(WeaponId::Cv9k)] = {1, 4, 0, 7};
+    }
     float volume = 0.65f;        // master volume (0 = sound off)
     float effectsVolume = 1.0f;  // gunfire, footsteps, world
     float uiVolume = 0.8f;       // hit markers, round and buy sounds
@@ -115,6 +143,12 @@ struct UiSettings {
     int menuFrontPose = 1;          // 0 = Standing, 1 = Crouch, 2 = Aiming, 3 = Hidden
     int menuRearYaw = 0;            // -75..+75 deg rotation offset for rear menu character
     int menuFrontYaw = 0;           // -75..+75 deg rotation offset for front menu character
+    float menuRearPosX = 0.0f;      // -1.80..+1.40 screen-right offset for rear menu character
+    float menuRearPosY = 0.0f;      // -0.85..+0.85 screen-up offset for rear menu character
+    float menuRearPosZ = 0.0f;      // -1.50..+1.50 depth/size offset (closer/farther) for rear menu character
+    float menuFrontPosX = 0.0f;     // -1.80..+1.40 screen-right offset for front menu character
+    float menuFrontPosY = 0.0f;     // -0.85..+0.85 screen-up offset for front menu character
+    float menuFrontPosZ = 0.0f;     // -1.50..+1.50 depth/size offset (closer/farther) for front menu character
     std::string menuBgPath;         // empty = default textures\menu_bg.png
     float menuBgBlur = 0.0f;        // 0..1 Gaussian blur strength on menu backdrop
     float menuBgDarkness = 0.35f;   // 0..0.90 darkness dimming on menu backdrop
@@ -133,6 +167,7 @@ inline void applyGraphicsPreset(UiSettings& s, int preset) {
         s.sharpen = 0;
         s.effectsQuality = 0;
         s.renderScale = 70;
+        s.realismFx = false;
         break;
     case 1: // Medium
         s.shadowQuality = 1;
@@ -144,6 +179,7 @@ inline void applyGraphicsPreset(UiSettings& s, int preset) {
         s.sharpen = 1;
         s.effectsQuality = 1;
         s.renderScale = 100;
+        s.realismFx = true;
         break;
     case 3: // Ultra (High-End GPU)
         s.shadowQuality = 3;
@@ -155,6 +191,7 @@ inline void applyGraphicsPreset(UiSettings& s, int preset) {
         s.sharpen = 2;
         s.effectsQuality = 3;
         s.renderScale = 100;
+        s.realismFx = true;
         break;
     default: // 2 = High
         s.graphicsPreset = 2;
@@ -167,6 +204,7 @@ inline void applyGraphicsPreset(UiSettings& s, int preset) {
         s.sharpen = 1;
         s.effectsQuality = 2;
         s.renderScale = 100;
+        s.realismFx = true;
         break;
     }
 }
@@ -182,6 +220,7 @@ struct UiAction {
         None = 0,
         StartMatch,
         StartTestPlay, // the same match with the Humanoids holding fire (to look round the map and at the robots)
+        StartWatchAi,  // pure AI-vs-AI broadcast spectator monitor mode (0 humans, watch bots play)
         SelectTeamT,
         SelectTeamCT,
         SelectShort,
@@ -215,6 +254,13 @@ struct UiAction {
         MenuFrontPose,    // param: 0..3 or -1/+1 cycle
         MenuRearYaw,      // param: -15 / +15 deg rotation
         MenuFrontYaw,     // param: -15 / +15 deg rotation
+        MenuRearPosX,     // param: -1 / +1 step left/right on screen
+        MenuRearPosY,     // param: -1 / +1 step down/up on screen
+        MenuRearPosZ,     // param: -1 / +1 step farther/closer
+        MenuFrontPosX,    // param: -1 / +1 step left/right on screen
+        MenuFrontPosY,    // param: -1 / +1 step down/up on screen
+        MenuFrontPosZ,    // param: -1 / +1 step farther/closer
+        MenuStageDrag,    // open 3D menu stage area when Menu Design is docked: click-drag to position characters
         MenuBgPick,       // choose custom main menu background image
         MenuBgReset,      // restore default main menu background image
         MenuBgBlur,       // param: -1 less blur, +1 more blur
@@ -229,9 +275,14 @@ struct UiAction {
         CycleSharpen,     // Off / Low / Med / High
         CycleEffects,     // Low / Med / High / Ultra
         CycleLightingMood,// Daylight / Golden Hour / Overcast / Night Ops
+        CycleWeather,     // Clear / Rain & Puddles / Sandstorm / Mist
         Volume, // param = channel * 2 + (1 for +): 0 master, 1 effects, 2 interface
         SensDown,
         SensUp,
+        CtrlSensDown,
+        CtrlSensUp,
+        ToggleCtrlAimAssist,
+        ToggleCtrlVibration,
         BuyWeapon,
         SellWeapon,
         BuyGear,
@@ -245,8 +296,14 @@ struct UiAction {
         OpenLoadout,       // the loadout window
         ToggleGunPosition, // first person: centred hold / right hand
         ToggleCornerSlice, // auto-lean / corner-slice guns around corners
-        CycleEnemyLabels,  // 0 Off / 1 Aim Only / 2 Always Visible
-        ToggleGunReflections, // weapon models: light reflections / specular shine on or off
+        ToggleFollowRecoil,// crosshair tracks live weapon recoil kick (CS2 follow-recoil)
+        ToggleTeammateLabels,  // overhead friendly "TEAMMATE" labels on or off
+        ToggleEnemyLabels,     // overhead enemy "ENEMY" labels on or off (visible LOS only)
+        ToggleGunReflections,  // weapon models: light reflections / specular shine on or off
+        ToggleComicPencilArt,  // comic mall map: toggle monochrome graphite pencil-art mode (no color)
+        ToggleRealismFx,       // photorealism pipeline (SSGI bounce light, PCSS soft shadows, AgX filmic tonemapping)
+        TogglePipScopes,       // Picture-in-Picture optical scopes (zoomed inside lens, unzoomed peripheral vision)
+        ToggleLeaderboardMode, // Tab leaderboard: press to toggle vs hold to view
         // Level editor
         EdPanel, // clicks on editor panels that are not buttons (keeps them out of the 3D view)
         EdTool,
@@ -257,12 +314,17 @@ struct UiAction {
         EdDelete,
         EdDuplicate,
         EdGround,
+        EdMood,
+        EdWeather,
         EdGrid,
         EdRename,
         EdNew,
         EdOpen,
         EdOpenPick,
+        EdOpenDelete, // param = index in openList (2-step arm -> confirm delete)
+        EdOpenPage,   // param = -1 / +1 page in MAPS dialog
         EdOpenCancel,
+        EdSwitchMap,  // param = -1 prev map, +1 next map directly from top bar
         EdNewSize,    // new map dialog: param 0..2
         EdNewStoreys, // param 1..2
         EdNewKind,    // param 0 town, 1 empty
@@ -274,12 +336,24 @@ struct UiAction {
         EdTest,
         EdExit,
         EdLighting,
-        EdModelView, // a level with a model: its model (boxes outlined) or only its boxes
+        EdModelView, // a level with a model: its model or only its boxes
+        EdToggleColliders, // toggle model collision box wireframes (OFF by default to prevent line clutter)
+        EdToggleMarkers,   // toggle spawn/light/sound marker overlays
+        EdSelFilter,       // param: EdSelFilter (0 All, 1 Props, 2 Brushes, 3 Markers)
+        EdDropFloor,       // snap selected asset cleanly onto the surface below
+        EdOutlinerToggle,  // open/close Scene Asset Outliner drawer
+        EdOutlinerTab,     // param: 0 Props, 1 Brushes, 2 Lights, 3 Spawns, 4 Sounds
+        EdOutlinerPage,    // param: -1 / +1 page
+        EdOutlinerPick,    // param: encoded (kind << 20) | index -> select & focus asset
+        EdOutlinerDelete,  // param: encoded (kind << 20) | index -> delete asset directly
+        EdSearchFocus,     // focus live search box in Asset Library / Scene Outliner
+        EdSearchClear,     // clear live search query
         EdPropType, // param = PropType
         EdObjCat,   // objects browser: param = category index
         EdObjPick,  // param = catalogue index
         EdObjPage,  // param = -1 / +1
         EdImportModel, // import a custom 3D model (.glb/.gltf/.fbx/.obj/.blend) into the Map Builder catalog
+        EdImportVpkAssets, // import only the 3D prop/asset models (.vmdl_c) from a Source 2 .vpk into the Asset Library
         EdCamPreset,  // param = EdCamPreset (Free3D, TopFloor, Wall34, ElevNorth, ElevEast, EyeLevel, Focus)
         EdWorkFloor,  // param = -1 / +1 storey, or 0 to reset to ground floor (0 m)
         EdWallThick,  // param = thickness in cm (25, 50, 100)
@@ -317,10 +391,16 @@ struct UiAction {
         LoView,        // loadout window: param = WeaponId to show (a primary is equipped too)
         LoSkin,        // param = skin index for the shown gun
         LoDot,         // param = 0 green dot, 1 red dot for the shown gun
+        LoAttach,      // param = slot*8 + choice (slot: 0 muzzle, 1 underbarrel, 2 mag, 3 optic)
+        LoZoom,        // param = -1 out, 0 reset view, +1 in
+        LoTestRange,   // launch interactive Tactical Firing Range directly from Gunsmith
         LoPreview,     // the turntable (drag to turn)
         LoPanel,       // a panel's background
         LoDone,
-        LoTab,         // right panel: param 0 = skins, 1 = custom wraps
+        LoTab,         // right panel: param 0 = Gunsmith, 1 = skins, 2 = custom wraps, 3 = 3D GLB calibration
+        LoCalStep,     // calibration stepper: param = field*2 + (1 for +, 0 for -) [0 scale, 1..3 grip xyz, 4..6 muzzle xyz, 7..9 scope xyz]
+        LoCalSave,     // persist current weapon calibration to weapon_calibrations.txt
+        LoCalReset,    // reset current weapon calibration back to factory defaults
         LoWrap,        // param = wrap index: the shown gun wears it
         LoWrapNew,     // make a new wrap (opens the editor and the picture chooser)
         LoWrapEdit,    // param = wrap index: edit it
@@ -334,13 +414,30 @@ struct UiAction {
         NetField, // param: the text field clicked (1 name, 2 address, 3 room code)
         NetHost,
         NetJoin,
+        NetLanJoin, // param: index into NetScreen::lanServers
         NetLeave,
         NetStart,
         NetTeam,  // param: 0 T, 1 CT
-        NetBack
+        NetBack,
+        ToggleScoreboard,   // Post-match MVP podium: toggle full match scoreboard overlay
+        ToggleMatchReplay,  // Post-match MVP podium: toggle 2D Tactical Minimap Replay & Heatmap panel
+        ReplayPlayPause,    // 2D Tactical Minimap Replay: toggle play / pause
+        ReplayToggleHeatmap,// 2D Tactical Minimap Replay: toggle kill-density heatmap layer
+        ReplayScrub,        // 2D Tactical Minimap Replay: click/scrub timeline bar
+        ReplaySpeed         // 2D Tactical Minimap Replay: cycle playback speed (1x / 2x / 4x)
     };
     Type type = None;
     int param = 0;
+};
+
+struct PerfTelemetry {
+    bool enabled = false;
+    float simMs = 0.0f;
+    float renderMs = 0.0f;
+    int netRttMs = 0;
+    float netJitterMs = 0.0f;
+    float netLossPct = 0.0f;
+    bool netActive = false;
 };
 
 struct FrameParams {
@@ -368,12 +465,15 @@ struct FrameParams {
     const ModularLoadout* modLoadout[2] = {nullptr, nullptr}; // per-side modular operator customization ([0] T, [1] CT)
     int loadoutView = 0;                       // ScreenMode::Loadout: the WeaponId on the turntable
     float loadoutYaw = 0.0f;                   // its turn
+    float loadoutPitch = -0.10f;               // vertical inspection tilt
+    float loadoutZoom = 1.0f;                  // mouse-wheel inspection zoom (0.55..2.60)
     bool loadoutInGame = false;                // opened from a match (which waits meanwhile)
     Team loadoutTeam = Team::T;                // whose versions of the models to show
     int loadoutTab = 0;                        // right panel: 0 skins, 1 custom wraps
     const WeaponWrap* wrapEdit = nullptr;      // the wrap being edited (null: the editor is closed)
     int wrapEditIndex = -1;                    // ... which one (-1: a new one)
     std::string wrapStatus;                    // a line for the editor (e.g. a picture that would not load)
+    std::string calStatus;                     // live status line for 3D GLB weapon calibration tab
     int menuHero[2] = {-1, -1};                // main menu stage: ModelLibrary slots of the menu's rear & front characters
     Team menuHeroTeam[2] = {Team::T, Team::CT};// team side of each chosen menu character
     std::string menuHeroName[2];               // ... and their names
@@ -384,6 +484,30 @@ struct FrameParams {
     bool menuMatchSetupOpen = false;           // Main menu: inline Match Setup flyout open
     int rebindAction = -1;                     // Controls tab: BindAction index awaiting key/mouse press (-1 = none)
     float keybindScroll = 0.0f;                // Controls tab: vertical scroll offset in px
+    bool radialOpen = false;                   // Hold Alt/Y: Tactical Radial Quick-Wheel active
+    int radialSector = -1;                     // 0..7 highlighted radial wedge, -1 = center deadzone
+    float radialX = 0.0f;                      // virtual radial cursor offset X from center (px)
+    float radialY = 0.0f;                      // virtual radial cursor offset Y from center (px)
+    const CareerProfile* profile = nullptr;    // persistent Career Profile (25 military ranks & weapon mastery)
+    const MatchXpSummary* matchXp = nullptr;   // live match XP & medals earned for Podium progression card
+    bool chatOpen = false;                     // In-game text chat bar open
+    bool chatTeamOnly = false;                 // false = ALL chat, true = TEAM chat
+    std::string chatInput;                     // Current text being typed
+    SpectateCamMode spectateCam = SpectateCamMode::FirstPerson;
+    bool spectateXray = true;                  // Spectator tactical X-Ray teammate outlines
+    Vec3 freeCamPos{};                         // Spectator Free-Cam world position
+    float freeCamYaw = 0.0f;
+    float freeCamPitch = -0.25f;
+    bool watchAi = false;                      // Pure AI-vs-AI spectator monitor mode (all bots, 0 humans)
+    bool watchAutoCam = true;                  // Auto-Director camera follows active gunfights automatically
+    bool watchTelemetry = true;                // Compact live AI Monitor team roster & brain status panel ([V])
+    float watchSpeed = 1.0f;                   // Watch AI simulation speed multiplier (0.25x..4.0x)
+    bool watchPaused = false;                  // Watch AI simulation freeze-frame ([P]) while camera stays fluid
+    bool gamepadActive = false;                // true when XInput controller was last used (switches HUD prompts to Xbox glyphs)
+    bool gamepadConnected = false;             // true when an XInput controller is detected
+    PerfTelemetry perf{};                      // Live [F10] / [Ctrl+F3] performance & network telemetry overlay
+    bool grenadeHoldL = false;                 // live LMB hold for 3-tier grenade throw-arc preview & pin-pull pose
+    bool grenadeHoldR = false;                 // live RMB hold for 3-tier grenade throw-arc preview & pin-pull pose
 };
 
 struct UiRect {
@@ -425,10 +549,13 @@ public:
     void rebuildWorld(bool bake, bool fast = false, LoadProgressFn progress = {});
     void renderLoadingScreen(const char* title, const char* stage, float progress);
     void clearAssetThumbnails() { clearPropThumbs(); }
+    void clearAssetCache();
     const LightBake& lighting() const { return bake_; }
+    bool isToonLevel() const { return !levelModel_.empty() && levelModel_[0].toon; }
     // Saves the next presented frame (3D view and HUD) to a PNG; screenshotDone() turns true once written.
     void requestScreenshot(const std::wstring& path) { shotPath_ = path; shotDone_ = false; }
     bool screenshotDone() const { return shotDone_; }
+    void setBarrelHeat(float h) { barrelHeat_ = clampf(h, 0.0f, 1.0f); }
 
     // Characters: which model each player wears on each team (a ModelLibrary slot; -1 = that team's stock soldier).
     ModelLibrary& models() { return models_; }
@@ -444,14 +571,77 @@ public:
     int width() const { return width_; }
     int height() const { return height_; }
     float breathYaw() const { return breathYaw_; }
+    int pickMenuHero(float sx, float sy) const; // 0 = rear, 1 = front, -1 = none visible
     float breathPitch() const { return breathPitch_; }
     void toggleFlashlight() { flashlightOn_ = !flashlightOn_; }
+    void setFlashlight(bool on) { flashlightOn_ = on; }
     void toggleLaser() { laserOn_ = !laserOn_; }
     void toggleNvg() { nvgOn_ = !nvgOn_; }
     bool flashlightOn() const { return flashlightOn_; }
     bool laserOn() const { return laserOn_; }
     bool nvgOn() const { return nvgOn_; }
     int lightingMood() const { return lightingMood_; }
+    int weather() const { return weatherMode_; }
+    void setMapAtmosphereOverride(int mood, int weather) {
+        mapMoodOverride_ = (mood >= 0 && mood <= 3) ? mood : -1;
+        mapWeatherOverride_ = (weather >= 0 && weather <= 3) ? weather : -1;
+    }
+    void clearMapMoodOverride() { mapMoodOverride_ = -1; }
+    void clearMapWeatherOverride() { mapWeatherOverride_ = -1; }
+    void triggerLightningNow() { lightningForce_ = true; }
+    void showToast(const std::string& msg, float dur = 1.6f) {
+        pickupToastText_ = msg;
+        pickupToastT_ = dur;
+    }
+    void triggerHitPreview(bool head, bool kill, uint8_t armor) {
+        hitMarkerT_ = kill ? 0.32f : 0.24f;
+        hitMarkerHead_ = head;
+        hitMarkerKill_ = kill;
+        hitMarkerArmor_ = armor;
+    }
+    void triggerGadgetPreview(int kind) {
+        if (kind == 0) { suppAnimT_ = 0.28f; suppAnimAttach_ = true; }
+        else if (kind == 1) { flareAnimT_ = 0.30f; }
+        else { pingAnimT_ = 0.20f; }
+    }
+    void triggerMedalPreview(MedalKind mk) {
+        const MedalInfo& mi = medalInfo(mk);
+        medalQueue_.push_back({mk, mi.name, mi.desc, mi.xp, 3.2f, 3.2f});
+    }
+    bool consumePendingThunder(float& delaySec, float& intensity) {
+        if (pendingThunderDelay_ < 0.0f) return false;
+        delaySec = pendingThunderDelay_;
+        intensity = pendingThunderPower_;
+        pendingThunderDelay_ = -1.0f;
+        return true;
+    }
+    bool consumePendingShellClink(Vec3& pos, int& surface, bool& shotgun) {
+        if (pendingShellClinks_.empty()) return false;
+        const ShellClinkEvt e = pendingShellClinks_.back();
+        pendingShellClinks_.pop_back();
+        pos = e.pos;
+        surface = e.surface;
+        shotgun = e.shotgun;
+        return true;
+    }
+    // Post-match 2D Tactical Minimap Replay controls
+    void setMatchReplayOpen(bool on) {
+        matchReplayOpen_ = on;
+        if (on) { matchReplayPlaying_ = true; matchReplayTime_ = 0.0f; }
+    }
+    bool matchReplayOpen() const { return matchReplayOpen_; }
+    void toggleMatchReplay() { setMatchReplayOpen(!matchReplayOpen_); }
+    void toggleReplayPlay() { matchReplayPlaying_ = !matchReplayPlaying_; }
+    void toggleReplayHeatmap() { matchReplayHeatmap_ = !matchReplayHeatmap_; }
+    void cycleReplaySpeed() {
+        matchReplaySpeed_ = (matchReplaySpeed_ < 1.5f) ? 2.0f : ((matchReplaySpeed_ < 3.0f) ? 4.0f : 1.0f);
+    }
+    void scrubMatchReplayAtX(float mouseX, float duration) {
+        if (replayTimelineRect_.w > 4.0f && duration > 0.01f) {
+            const float f = clampf((mouseX - replayTimelineRect_.x) / replayTimelineRect_.w, 0.0f, 1.0f);
+            matchReplayTime_ = f * duration;
+        }
+    }
 
 private:
     enum Tex : int {
@@ -534,14 +724,41 @@ private:
     };
 
     struct TransientVfx {
-        int kind = 0; // 0 tracer, 1 puff, 2 explosion, 3 flash pop, 4 bullet hole, 5 shell casing, 6 muzzle flash, 7 spark
+        int kind = 0; // 0 tracer, 1 puff, 2 explosion, 3 flash pop, 4 bullet hole, 5 shell casing, 6 muzzle flash, 7 spark, 8 mag, 9 3D debris chunk
         Vec3 a{};
         Vec3 b{};
         Vec3 v{};
+        Vec3 size{0.025f, 0.025f, 0.025f};
         float spin = 0.0f;
         float ttl = 0.0f;
         float maxTtl = 0.1f;
         bool flag = false;
+    };
+    struct SettledShell {
+        Vec3 pos{};
+        float yaw = 0.0f;
+        float ttl = 60.0f;
+        bool shotgun = false;
+    };
+    struct GlassShardVfx {
+        Vec3 pos{};
+        Vec3 vel{};
+        Vec3 rot{};
+        Vec3 rotVel{};
+        Vec3 size{0.12f, 0.009f, 0.12f};
+        Vec3 color{0.76f, 0.90f, 0.96f};
+        float delay = 0.0f;      // fracture-wave release delay (seconds) so panes shatter radially from the hit!
+        float ttl = 2.6f;
+        float maxTtl = 2.6f;
+        float glintPhase = 0.0f;
+        int variant = 0;         // 0..3 sharp irregular shard mesh variant
+    };
+    struct SettledShard {
+        Vec3 pos{};
+        Vec3 size{0.10f, 0.008f, 0.10f};
+        float yaw = 0.0f;
+        float ttl = 50.0f;
+        int variant = 0;
     };
 
     struct AlphaDraw {
@@ -582,6 +799,17 @@ private:
     void buildWorld(bool bake, bool fast, LoadProgressFn progress = {});
     void postProcess(float dt);
     void setAmbientAt(const Vec3& p) {
+        if (isToonLevel()) {
+            // Bright, evenly lit overhead comic-mall studio ambient across all wings, shops, and spawns so
+            // characters, gloves, and weapons stay vibrant and never go dark indoors.
+            ambCube_[0] = {0.72f, 0.72f, 0.75f}; // +X
+            ambCube_[1] = {0.62f, 0.65f, 0.73f}; // -X
+            ambCube_[2] = {0.96f, 0.95f, 0.96f}; // +Y (overhead skylights & mall ceiling lights)
+            ambCube_[3] = {0.56f, 0.54f, 0.52f}; // -Y (warm plaza floor bounce)
+            ambCube_[4] = {0.76f, 0.75f, 0.74f}; // +Z
+            ambCube_[5] = {0.64f, 0.66f, 0.74f}; // -Z
+            return;
+        }
         bake_.ambientAt(p, ambCube_);
         if (lightingMood_ == 1) { // Golden Hour: warm amber bounce
             for (Vec3& a : ambCube_) a = {a.x * 1.12f, a.y * 0.90f, a.z * 0.72f};
@@ -626,13 +854,15 @@ private:
     void drawRobotDog(const Player& p, const Vec3& pos, float time);
     void updateDogAnim(const Player& p, float dt, float interp);
     void drawWeaponModel(WeaponId w, const Mat4& base, float shadow, bool viewmodel, const WeaponPose& pose = {},
-                         Team team = Team::CT, int skin = 0); // skin: kWeaponSkins index (0 = the gun's own finish)
+                         Team team = Team::CT, int skin = 0, bool suppressFrontSight = false); // skin: kWeaponSkins index (0 = the gun's own finish)
     // Open-hood reflex sight mounted on top of a rifle; the viewmodel also gets the glass and the dot.
     void drawRedDotSight(const wm::Rig& rig, const Mat4& base, float shadow, bool viewmodel, bool redDot);
-    // A weapon or optic model's glass parts (WeaponAsset::lenses) as coated, reflective glass.
-    void drawLensGlass(const WeaponAsset& optic, const Mat4& m, float shadow);
+    // A weapon or optic model's glass parts (WeaponAsset::lenses) as coated, reflective tinted glass.
+    void drawLensGlass(const WeaponAsset& optic, const Mat4& m, float shadow, bool viewmodel = false,
+                       const Vec3* customTint = nullptr, float customAlpha = -1.0f, bool studioPreview = false);
     bool drawImportedPlayer(const Player& p, const Vec3& pos, bool carryingBomb, float time);
     const wm::Rig& weaponRig(WeaponId w, Team team) const;
+    mutable wm::Rig calRigCache_[static_cast<int>(WeaponId::Count)]{};
     // True when this weapon aims down its own iron sights (with the glowing dot insert) instead of a scope.
     bool ironSightAim(WeaponId w, Team team) const { return ownSights(w) && weaponRig(w, team).irons; }
     bool gunUsesRedDot(WeaponId w) const {
@@ -640,7 +870,10 @@ private:
         return i >= 0 && i < static_cast<int>(WeaponId::Count) && dotColor_[i] == 1;
     }
     void drawFrontSightDot(const wm::Rig& rig, const Mat4& base, bool redDot);
-    void drawGreenDot(const wm::Rig& rig, const Mat4& base, bool redDot);
+    void drawGreenDot(const wm::Rig& rig, const Mat4& base, bool redDot, float dotScale = 1.0f);
+    void drawWeaponAttachments(WeaponId w, const Mat4& gunWorld, const WeaponAttachments& att, Team team,
+                               bool suppressedOverride = false, float suppSlide = 0.0f, const WeaponPose* pose = nullptr,
+                               bool viewmodel = true, bool studioPreview = false);
     void drawEntities(const GameState& s, float time);
     void drawEffects(const GameState& s, float time, float dt);
     void drawViewmodel(const Player& p, const FrameParams& fp, float yaw, float pitch);
@@ -651,10 +884,12 @@ private:
     void beginHud();
     void endHud();
     void drawHud(const FrameParams& fp, const Player* viewer, const Player* local);
-    void drawCrosshair(const Player& p);
+    void drawPerfOverlay(const FrameParams& fp);
+    void drawCrosshair(const Player& p, bool followRecoil = false);
     void drawHitMarker(const Player& p);
     void drawDamageIndicators(const Player& p);
     void drawKillToast();
+    void drawMedalRibbon();
     void drawDeathReport(const GameState& s, const Player& local, float barTopY);
     void drawScopeOverlay(float alpha, bool redDot);
     void drawRedDotScopeOverlay(float alpha, bool redDot); // rifle scope sight picture: round field of view, green/red dot reticle
@@ -681,17 +916,21 @@ private:
     }
     void updateAimPresentation(const Player* viewer, float dt);
     void drawTopBar(const GameState& s);
+    void drawFiringRangeHud(const GameState& s);
     void drawVersusFlags(const GameState& s, float time);
     void drawVersusBar(const GameState& s);
     void drawVersusMarkers(const GameState& s, const Player* local);
     void drawKillFeed(const GameState& s, int localId);
-    void drawRadar(const GameState& s, const Player& viewer, int localId);
+    void drawRadar(const GameState& s, const Player* viewer, int localId, bool showAllTeams = false,
+                   const Vec3* freeCamPos = nullptr, float freeCamYaw = 0.0f);
+    void drawWatchAiTelemetry(const GameState& s, const FrameParams& fp, const Player* spec);
     void drawVitals(const Player& p);
     void drawAmmo(const Player& p);
+    void drawScorestreaks(const GameState& s, const Player& p);
     void drawPrompts(const GameState& s, const Player& p);
     void drawBuyMenu(const GameState& s, const Player& p, POINT mouse);
-    void drawScoreboard(const GameState& s, int localId);
-    void drawMatchOver(const GameState& s, POINT mouse);
+    void drawScoreboard(const GameState& s, int localId, bool toggleMode = true);
+    void drawMatchOver(const GameState& s, POINT mouse, bool watchAi = false);
     void drawMainMenu(const FrameParams& fp); // menu_render.cpp
     void drawMultiplayer(const FrameParams& fp);
     void renderMenuScene(const FrameParams& fp); // the stage behind it: the player's operator facing a robot
@@ -795,8 +1034,19 @@ private:
     // and bone visibility mask, and the tiling skin pore detail.
     ID3D11PixelShader* psChar_ = nullptr;
     ID3D11Buffer* charCb_ = nullptr;
-    ID3D11PixelShader* psWeapon_ = nullptr; // weapon skins (PSWeapon)
-    ID3D11PixelShader* psBaked_ = nullptr;  // level models with their lighting in their textures (PSBaked)
+    ID3D11PixelShader* psWeapon_ = nullptr;      // weapon skins (PSWeapon)
+    ID3D11PixelShader* psBaked_ = nullptr;       // level models with their lighting in their textures (PSBaked)
+    ID3D11VertexShader* vsLevelWind_ = nullptr;  // imported lit 3D maps: GPU hierarchical foliage wind animation (VSLevelWind)
+    ID3D11PixelShader* psLevelPbr_ = nullptr;    // imported lit 3D maps: full architectural PBR + 3D irradiance probes (PSLevelPbr)
+    ID3D11PixelShader* psCutoutDepth_ = nullptr; // alpha-tested depth/shadow pass for cutout foliage & fences (PSCutoutDepth)
+    ID3D11Buffer* levelCb_ = nullptr;            // LevelCb (b6): imported map PBR parameters & 3D probe grid transform
+    // 3D volumetric SH-L1 irradiance probe textures (R/G/B) uploaded from LightBake::probes for per-pixel imported map lighting.
+    ID3D11Texture3D* probeTex_[3] = {};
+    ID3D11ShaderResourceView* probeSrv_[3] = {};
+    Vec3 probeOrigin_{};
+    Vec3 probeInvStep_{1.0f, 1.0f, 1.0f};
+    Vec3 probeInvDim_{1.0f, 1.0f, 1.0f};
+    bool hasProbeVol_ = false;
     // The active level's model (GameMap::visualModel), drawn instead of its boxes; hidden in the editor (which edits
     // the boxes).
     std::vector<ModelPart> levelModel_;
@@ -806,6 +1056,7 @@ private:
     ID3D11Buffer* skinCb_ = nullptr;
     ID3D11PixelShader* partPs_ = nullptr;   // drawModelParts: pixel shader for unskinned parts instead of ps_
     int finishFilter_ = 0;                  // drawModelParts: 1 only parts that take a finish, 2 only those that keep theirs
+    bool hideIronSights_ = false;           // drawModelParts: hides flip-up backup iron sights when an optic is mounted
     ID3D11Buffer* lensCb_ = nullptr;        // LensClip (b4): the viewmodel draws nothing inside the ACOG's eyepiece
     // Image wraps (the Weapons page): the player's wraps and the one being edited, with their pictures on the GPU and
     // thumbnails for the page (Direct2D bitmaps, made again after a resize).
@@ -825,7 +1076,10 @@ private:
     const WeaponWrap* wrapFor(int skin, const WrapGpu** gpu) const;
     float holoPx_[4] = {0, 0, 0, 0};        // holographic sight this frame: reticle centre x, y (px), fade, window half height (px)
     uint8_t dotColor_[static_cast<int>(WeaponId::Count)] = {}; // active per-gun dot colour (0 = green, 1 = red)
-    bool gunReflections_ = true;            // light reflection / specular on weapons (from settings.gunReflections)
+    bool gunReflections_ = false;           // light reflection / specular on weapons (from settings.gunReflections)
+    bool pencilActive_ = false;             // per-frame gate: true only during world/editor pass on toon comic mall with Pencil Art ON
+    bool realismFx_ = true;                 // photorealism pipeline enabled (from settings.realismFx)
+    bool realismWorld_ = false;             // per-frame gate: true only during realistic world/editor pass (never menu or comic mall)
     bool lensOn_ = false;                   // this frame aims through the ACOG: lensPx_ is its eyepiece on screen
     float lensPx_[3] = {0, 0, 0};           // centre x, y and radius in pixels
     float lensBlur_ = 0.0f;                 // 0..1: how far the view outside the eyepiece is blurred
@@ -906,11 +1160,14 @@ private:
     std::vector<char> propModelTried_;
     const std::vector<ModelPart>* propModelParts(int index);
     void drawModelProps();
-    // Doors (PropType::Door): how far each is open (0..1, by prop index) and swing direction (+1 / -1).
+    // Doors (PropType::Door): how far each is open (0..1, by prop index), swing direction (+1 / -1), and breached flag.
     std::vector<float> doorOpen_;
     std::vector<float> doorDir_;
+    std::vector<uint8_t> doorBroken_;
+    std::vector<float> boxHealthVis_;
     void updateDoors(const GameState* s, float dt);
     void drawDoors();
+    void drawDestructibleBoxes();
     void drawGlassBoxes();
     bool stationLoadTried_ = false;
     float stationHitAt_[StrikeConfig::kMaxSquad * StrikeConfig::kRobotsPerMember]{}; // sim time of each station's last hit
@@ -919,6 +1176,30 @@ private:
     ID3D11Texture2D* hdrTex_ = nullptr;
     ID3D11RenderTargetView* hdrRtv_ = nullptr;
     ID3D11ShaderResourceView* hdrSrv_ = nullptr;
+    // Burned-in flashbang afterimage snapshot (captured from hdrTex_ at peak blind onset).
+    ID3D11Texture2D* flashTex_ = nullptr;
+    ID3D11RenderTargetView* flashRtv_ = nullptr;
+    ID3D11ShaderResourceView* flashSrv_ = nullptr;
+    // Picture-in-Picture (PiP) optical scope secondary zoomed render target (half-res HDR + depth).
+    ID3D11Texture2D* pipTex_ = nullptr;
+    ID3D11RenderTargetView* pipRtv_ = nullptr;
+    ID3D11ShaderResourceView* pipSrv_ = nullptr;
+    ID3D11Texture2D* pipDepthTex_ = nullptr;
+    ID3D11DepthStencilView* pipDsv_ = nullptr;
+    int pipW_ = 1, pipH_ = 1;
+    bool pipScopes_ = false;
+    bool pipEligible_ = false;
+    bool pipReady_ = false;
+    float pipFov_ = 0.25f;
+    float flashBlind_ = 0.0f;
+    float flashAfterimage_ = 0.0f;
+    float flashPrevBlind_ = 0.0f;
+    bool flashCapturePending_ = false;
+    bool flashTexValid_ = false;
+    // Dynamic sniper scope movement inaccuracy blur & optical tube sway.
+    float scopeMoveBlur_ = 0.0f;
+    float scopeSwayX_ = 0.0f;
+    float scopeSwayY_ = 0.0f;
     static constexpr int kBloomLevels = 5;
     ID3D11Texture2D* bloomTex_[kBloomLevels]{};
     ID3D11RenderTargetView* bloomRtv_[kBloomLevels]{};
@@ -933,12 +1214,51 @@ private:
     int adaptCur_ = 0;
     bool adaptReset_ = true;
     ID3D11Buffer* postCb_ = nullptr;
+    ID3D11Texture2D* giTex_[2]{};
+    ID3D11RenderTargetView* giRtv_[2]{};
+    ID3D11ShaderResourceView* giSrv_[2]{};
+    ID3D11Texture2D* giHistTex_[2]{};
+    ID3D11RenderTargetView* giHistRtv_[2]{};
+    ID3D11ShaderResourceView* giHistSrv_[2]{};
+    ID3D11Texture2D* ssrTex_ = nullptr;
+    ID3D11RenderTargetView* ssrRtv_ = nullptr;
+    ID3D11ShaderResourceView* ssrSrv_ = nullptr;
+    ID3D11Texture2D* ssrHistTex_[2]{};
+    ID3D11RenderTargetView* ssrHistRtv_[2]{};
+    ID3D11ShaderResourceView* ssrHistSrv_[2]{};
+    ID3D11Texture2D* motionTex_ = nullptr;
+    ID3D11RenderTargetView* motionRtv_ = nullptr;
+    ID3D11ShaderResourceView* motionSrv_ = nullptr;
+    ID3D11Texture2D* depthHistTex_[2]{};
+    ID3D11RenderTargetView* depthHistRtv_[2]{};
+    ID3D11ShaderResourceView* depthHistSrv_[2]{};
+    ID3D11Texture2D* taaTex_[2]{};
+    ID3D11RenderTargetView* taaRtv_[2]{};
+    ID3D11ShaderResourceView* taaSrv_[2]{};
+    int giW_ = 1, giH_ = 1;
+    int temporalCur_ = 0;
+    uint32_t temporalFrame_ = 0;
+    bool temporalValid_ = false;
+    bool taaJitterActive_ = false;
+    Mat4 unjitProj_{};
+    Mat4 unjitViewProj_{};
+    Mat4 prevViewProj_{};
+    Vec3 prevCamPos_{};
+    ID3D11PixelShader* psMotion_ = nullptr;      // half-res camera motion vectors (RG16F/RGBA16F) + linear depth history
+    ID3D11PixelShader* psGi_ = nullptr;          // half-res Screen-Space Global Illumination (temporally rotated rays)
+    ID3D11PixelShader* psGiTemporal_ = nullptr;  // variance-clamped temporal SSGI accumulator
+    ID3D11PixelShader* psGiBlur_ = nullptr;      // separable cross-bilateral depth-aware denoiser for SSGI
+    ID3D11PixelShader* psSsr_ = nullptr;         // dedicated half-res 16-step temporally jittered SSR + binary refine
+    ID3D11PixelShader* psSsrTemporal_ = nullptr; // variance-clamped temporal SSR accumulator & mirror puddle denoiser
+    ID3D11PixelShader* psTaa_ = nullptr;         // full-res variance-clamped Halton-jittered Temporal Anti-Aliasing (TAA)
+    ID3D11Buffer* giCb_ = nullptr;
     ID3D11PixelShader* psSky_ = nullptr; // procedural sky (sun disc, haze, clouds)
     // Particles: sprites from a generated atlas, soft where they meet geometry (the AO pass depth).
     ParticleSystem particles_;
     std::vector<Particle> frameSprites_; // drawn for one frame: smoke grenade clouds, fire flames
-    std::vector<ParticleVertex> partAlphaV_, partAddV_;
+    std::vector<ParticleVertex> partAlphaV_, partAddV_, partFireV_;
     ID3D11ShaderResourceView* particleAtlas_ = nullptr;
+    ID3D11ShaderResourceView* fireFlipSrv_ = nullptr; // 4x4 Blender Cycles volumetric fire flipbook
     ID3D11VertexShader* vsPart_ = nullptr;
     ID3D11PixelShader* psPart_ = nullptr;
     ID3D11PixelShader* psPartAdd_ = nullptr;
@@ -955,6 +1275,7 @@ private:
     Vec3 fxRandDir();
     Vec3 lightAt(const Vec3& p);
     void fxImpact(const Vec3& p, const Vec3& n, bool flesh, int mat);
+    void fxGlassShatter(const Vec3& hitPos, const Vec3& normal, const Vec3& shotDir);
     void fxBlood(const Vec3& hit, const Vec3& n, const Vec3& shotDir = {}, WeaponId weapon = WeaponId::M4A4,
                  int hitGroup = 1, bool isKill = false);
     // Vectorpoint vs Humanoids: a robot shutting down (an electric flash, a spray of sparks, a puff of dark smoke), and
@@ -968,6 +1289,7 @@ private:
     void fxFire(const Vec3& p);
     float grainSeed_ = 0.0f;
     ID3D11BlendState* bsAdd_ = nullptr;
+    ID3D11BlendState* bsPremul_ = nullptr; // premultiplied emissive blend (ONE + INV_SRC_ALPHA) for Blender volumetric fire
     ID3D11VertexShader* vsFull_ = nullptr;
     ID3D11PixelShader* psBright_ = nullptr;
     ID3D11PixelShader* psDown_ = nullptr;
@@ -990,11 +1312,13 @@ private:
     bool aoUse_ = false;      // the current draws use the world camera, so they may read it
     bool depthOnly_ = false;  // inside the prepass: opaque geometry only, no pixel shader
     Mesh cube_;
+    Mesh glassShard_[4]; // 4 distinct razor-sharp irregular 3D polygonal glass shard prism meshes
     Mesh sphere_;
     Mesh sky_;
     void drawSky(const Vec3& eye); // sky dome (and sun) around the camera
     Mesh rbox_;     // rounded box, -0.5..0.5
     Mesh cyl_;      // cylinder along Z, radius 0.5, length 1 (-0.5..0.5)
+    Mesh beamCone_; // open-ended tapered volumetric light cone along +Z (z=0..1, r=0.045..1.0, smooth falloff)
     Mesh backdropQuad_; // camera-facing unit quad for blurred menu/studio battlefield backdrop
     LoadedImage menuBg_;
     bool menuBgTried_ = false;
@@ -1034,10 +1358,16 @@ private:
     int aoW_ = 1, aoH_ = 1; // screen-space AO and its depth prepass run at half the screen's resolution
     ID3D11DepthStencilView* shadowDsv_ = nullptr;
     ID3D11ShaderResourceView* shadowSrv_ = nullptr;
+    ID3D11Texture2D* spotShadowTex_ = nullptr;
+    ID3D11DepthStencilView* spotShadowDsv_ = nullptr;
+    ID3D11ShaderResourceView* spotShadowSrv_ = nullptr;
     ID3D11SamplerState* shadowSampler_ = nullptr;
     ID3D11RasterizerState* rsShadow_ = nullptr;
     Mat4 lightViewProj_ = Mat4::identity();
     Mat4 lightViewProjFar_ = Mat4::identity();
+    Mat4 spotViewProj_ = Mat4::identity();
+    bool spotShadowReady_ = false;
+    int spotShadowSize_ = 1024;
     bool shadowMapReady_ = false;
     bool useShadowMap_ = false;
     static constexpr int kShadowSize = 2048;
@@ -1057,6 +1387,7 @@ private:
     ID2D1SolidColorBrush* brush_ = nullptr;
     ID2D1RadialGradientBrush* vignette_ = nullptr;
     IDWriteFactory* dwFactory_ = nullptr;
+    IDWriteTextFormat* tfTiny_ = nullptr;
     IDWriteTextFormat* tfSmall_ = nullptr;
     IDWriteTextFormat* tfBody_ = nullptr;
     IDWriteTextFormat* tfMed_ = nullptr;
@@ -1068,16 +1399,25 @@ private:
 
     // Per-frame visual state
     std::vector<TransientVfx> vfx_;
+    std::vector<SettledShell> settledShells_;
+    std::vector<GlassShardVfx> glassShards_;
+    std::vector<SettledShard> settledShards_;
     float viewKick_ = 0.0f;
     float muzzleFlash_ = 0.0f;
     float scopeBlend_ = 0.0f;    // 0 hip fire, 1 fully inside the scope mask
     int scopeZoom_ = 1;          // last zoom step, held while blending out
     float zoomDeg_ = 90.0f;      // horizontal 4:3 degrees, eased
     float shownFov_ = 0.0f;      // vertical radians, animated
-    float recoilPos_ = 0.0f;     // viewmodel spring
+    float recoilPos_ = 0.0f;      // coupled 3-DOF viewmodel recoil: Z shoulder compression spring
     float recoilVel_ = 0.0f;
-    float recoilRoll_ = 0.0f;
-    float slide_ = 0.0f;         // pistol slide / rifle bolt reciprocation, 1 = fully back
+    float recoilPitch_ = 0.0f;    // muzzle pitch flip spring (peaks slightly after rearward impulse)
+    float recoilPitchVel_ = 0.0f;
+    float recoilRoll_ = 0.0f;     // rifling/bolt torque roll spring
+    float recoilRollVel_ = 0.0f;
+    float recoilCamPitch_ = 0.0f; // subtle camera percussion punch + spring settle
+    float recoilCamPitchVel_ = 0.0f;
+    float slide_ = 0.0f;          // pistol slide / rifle bolt reciprocation, 1 = fully back
+    float slideRate_ = 11.0f;     // cycle-synced reciprocation speed (1 / seconds)
     float barrelTuck_ = 0.0f;    // 0..1: weapon pulled back/canted when barrel presses against a wall
     bool sniperBoltPending_ = false; // bolt-action casing ejected when the bolt opens, not on trigger pull
     float breathPhase_ = 0.0f;
@@ -1089,6 +1429,23 @@ private:
     float lowHpDesat_ = 0.0f;    // peripheral desaturation when health < 35
     float sprintFov_ = 0.0f;     // smooth +4.5 deg FOV punch while sprinting
     int lightingMood_ = 0;       // 0 Daylight, 1 Golden Hour, 2 Overcast, 3 Night Ops
+    int weatherMode_ = 0;        // 0 Clear, 1 Rain & Puddles, 2 Sandstorm, 3 Mist
+    int mapMoodOverride_ = -1;   // per-map lighting preset active for current match (-1 = use user setting)
+    int mapWeatherOverride_ = -1;// per-map weather preset active for current match (-1 = use user setting)
+    // Cached 13x13 outdoor roof/floor height grid around camera for zero-cost indoor rain occlusion & ground splashes.
+    float weatherGridX_ = -1e9f, weatherGridZ_ = -1e9f;
+    std::string weatherGridMap_;
+    float weatherRoofY_[13 * 13] = {};
+    float weatherFloorY_[13 * 13] = {};
+    float lightningTimer_ = 9.0f;
+    float lightningFlash_ = 0.0f;
+    float lightningAz_ = 0.65f;
+    float pendingThunderDelay_ = -1.0f;
+    float pendingThunderPower_ = 0.85f;
+    bool lightningForce_ = false;
+    float outdoorRainExposure_ = 0.0f; // smooth 0 indoors .. 1 outdoors in Rain (drives lens droplets & wet sheen)
+    void emitWeatherParticles(float time);
+    void emitAtmosphereParticles(const GameState* s, float time);
     bool flashlightOn_ = false;  // tactical weapon spotlight (T)
     bool laserOn_ = false;       // visible green laser sight (L)
     bool nvgOn_ = false;         // phosphor-green night vision goggles (N)
@@ -1112,10 +1469,21 @@ private:
     float hitMarkerT_ = 0.0f;
     bool hitMarkerHead_ = false;
     bool hitMarkerKill_ = false;
+    uint8_t hitMarkerArmor_ = 0; // 0 flesh, 1 Kevlar hit, 2 Kevlar cracked
+    float hitMarkerDmg_ = 0.0f;
     float killToastT_ = 0.0f;
     float killToastMax_ = 2.0f;
     std::string killToastMain_;
     std::string killToastSub_;
+    struct MedalBanner {
+        MedalKind kind = MedalKind::FirstBlood;
+        std::string name;
+        std::string desc;
+        int xp = 100;
+        float ttl = 2.6f;
+        float maxTtl = 2.6f;
+    };
+    std::vector<MedalBanner> medalQueue_;
     bool killToastHead_ = false;
     int killToastStreak_ = 1;
     float pickupToastT_ = 0.0f;
@@ -1127,6 +1495,32 @@ private:
         bool hasSource = false;
     };
     std::vector<DamageArc> dmgArcs_;
+    struct CompassBlip {
+        Vec3 pos{};
+        float ttl = 0.0f;
+        float maxTtl = 2.2f;
+    };
+    std::vector<CompassBlip> compassBlips_;
+    struct PodiumTag {
+        float x = 0.0f, y = 0.0f;
+        int playerId = -1;
+        int rank = 0;
+        const char* award = "";
+        bool ok = false;
+    };
+    PodiumTag podiumTags_[3]{};
+    void drawCompass(const GameState& s, const Player& viewer, float camYaw);
+    void drawRadialWheel(const GameState& s, const Player& local, int sector, float rx, float ry);
+    void renderPodiumScene(const FrameParams& fp, const GameState& s);
+    void drawMatchPodiumHud(const GameState& s, POINT mouse, bool scoreboardOpen,
+                            const CareerProfile* profile = nullptr, const MatchXpSummary* matchXp = nullptr);
+    void drawMatchReplayPanel(const GameState& s, POINT mouse);
+    bool matchReplayOpen_ = false;
+    bool matchReplayPlaying_ = true;
+    bool matchReplayHeatmap_ = true;
+    float matchReplayTime_ = 0.0f;
+    float matchReplaySpeed_ = 2.0f;
+    UiRect replayTimelineRect_{};
     float eyeHeight_ = MatchConfig::kStandEye;
     float smoothStepY_ = 0.0f;   // smooth vertical step-up offset so stairs don't snap the camera
     float landDip_ = 0.0f;       // spring-damped landing camera dip
@@ -1167,6 +1561,10 @@ private:
     float knifeSwing_ = 0.0f;
     bool knifeHeavy_ = false;
     float throwAnim_ = 0.0f;
+    float suppAnimT_ = 0.0f;      // 1st-person suppressor twist-on/off animation ([K])
+    bool suppAnimAttach_ = true;  // true = twisting on, false = unscrewing off
+    float flareAnimT_ = 0.0f;     // 1st-person road flare strike & toss animation ([H])
+    float pingAnimT_ = 0.0f;      // 1st-person tactical hand point signal ([V]/MMB)
     float specYaw_ = 0.0f;
     float specPitch_ = 0.0f;
     float lastCamYaw_ = 0.0f;
@@ -1205,8 +1603,6 @@ private:
     float sprintVis_[kMaxAnim]{};    // smoothed sprint carry 0..1
     float tacSprintVis_[kMaxAnim]{}; // smoothed Tactical Sprint high-ready carry 0..1
     float slideVis_[kMaxAnim]{};     // smoothed tactical combat slide pose 0..1
-    float enemyLabelHold_[kMaxAnim]{}; // seconds enemy has remained inside sight cone (acquisition delay)
-    float enemyLabelVis_[kMaxAnim]{};  // 0..1 smooth fade-in/out visibility of overhead enemy label
     float airVis_[kMaxAnim]{};      // 0 grounded .. 1 airborne
     float landImpulse_[kMaxAnim]{}; // velocity-scaled spring landing shock-absorption curve
     float landPower_[kMaxAnim]{};   // peak landing impact magnitude (0..1.35)
@@ -1214,6 +1610,8 @@ private:
     float peakFallVel_[kMaxAnim]{}; // peak downward speed before landing (m/s)
     float jumpLead_[kMaxAnim]{};    // +1 left knee leads jump, -1 right knee leads jump
     float stillTime_[kMaxAnim]{};   // continuous standing-still duration for clean takeoff step reset
+    float exertion_[kMaxAnim]{};    // 0..1 recent sprint/combat exertion for realistic breathing cadence
+    float slopePitchVis_[kMaxAnim]{}; // smoothed terrain slope pitch under character (rad)
     float turnRate_[kMaxAnim]{};    // smoothed yaw rate
     float lastYaw_[kMaxAnim]{};
     bool wasGrounded_[kMaxAnim]{};
@@ -1274,6 +1672,31 @@ private:
     UiRect keybindListRect_{};
     float keybindMaxScroll_ = 0.0f;
     const KeyBinds* activeBinds_ = nullptr;
+    bool gamepadActive_ = false;
+    bool gamepadConnected_ = false;
+    bool maskLegsOnly_ = false;
+    float fpLegsMask_[kMaxSkinBones] = {};
+    float barrelHeat_ = 0.0f;
+    float barrelSmokeCd_ = 0.0f;
+    float grenadePinBlend_ = 0.0f;  // smooth pin-pull viewmodel anticipation when holding throw button
+    bool grenadeHoldL_ = false;
+    bool grenadeHoldR_ = false;
+    bool prevReloadMagSeated_ = false;
+    float prevReloadLeft_ = 0.0f;
+    struct ShellClinkEvt {
+        Vec3 pos{};
+        int surface = 0;
+        bool shotgun = false;
+    };
+    std::vector<ShellClinkEvt> pendingShellClinks_;
+    float nearMissT_ = 0.0f;
+    float nearMissSide_ = 0.0f;
+    static constexpr int kPerfHist = 96;
+    float frameMsHist_[kPerfHist]{};
+    int frameMsHead_ = 0;
+    int frameMsCount_ = 0;
+    int drawCalls_ = 0;
+    int lastDrawCalls_ = 0;
     const ModularLoadout* frameMod_[2] = {nullptr, nullptr};
     const ModularLoadout* activeMod_ = nullptr;
     int activeModSlot_ = -1;

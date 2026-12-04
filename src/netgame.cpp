@@ -8,7 +8,8 @@ namespace us {
 namespace {
 
 constexpr uint16_t kMagic = 0x5355;
-enum Packet : uint8_t { PHello = 1, PChallenge, PJoin, PWelcome, PReject, PLobby, PInput, PPlayers, PWorld, PSlow, PBye, PKeepAlive };
+constexpr uint16_t kLanMagic = 0x564C;
+enum Packet : uint8_t { PHello = 1, PChallenge, PJoin, PWelcome, PReject, PLobby, PInput, PPlayers, PWorld, PSlow, PBye, PKeepAlive, PChat };
 enum RejectReason : uint8_t { RejectVersion = 1, RejectCode, RejectFull, RejectInMatch };
 
 constexpr size_t kHelloPadding = 16;     // a Hello is bigger than its reply, so this can't be used to amplify an attack
@@ -16,6 +17,8 @@ constexpr double kLobbyTimeout = 45.0;   // (a PC baking a map's lighting for th
 constexpr double kMatchTimeout = 20.0;
 constexpr double kJoinTimeout = 8.0;
 constexpr double kLobbyInterval = 0.25;
+constexpr double kLanBeaconInterval = 0.85;
+constexpr double kLanEntryTimeout = 4.0;
 constexpr int kMaxPacketsPerUpdate = 600;
 constexpr int kMaxPeerPacketsPerSecond = 400;
 constexpr double kInterpDelay = 0.10;    // others are shown this far in the past, between two snapshots
@@ -115,6 +118,13 @@ void carryOneShots(const PlayerInput& from, PlayerInput& to) {
     if (to.selectGrenade == WeaponId::None) to.selectGrenade = from.selectGrenade;
     if (to.selectGun == WeaponId::None) to.selectGun = from.selectGun;
     if (to.buyItem == WeaponId::None) to.buyItem = from.buyItem;
+    if (!to.ping && from.ping) to.ping = true;
+    if (!to.tossFlare && from.tossFlare) to.tossFlare = true;
+    if (!to.toggleSuppressor && from.toggleSuppressor) to.toggleSuppressor = true;
+    if (!to.plantClaymore && from.plantClaymore) to.plantClaymore = true;
+    if (!to.useStim && from.useStim) to.useStim = true;
+    if (to.callStreak == 0 && from.callStreak != 0) to.callStreak = from.callStreak;
+    if (to.squadOrder == 0 && from.squadOrder != 0) to.squadOrder = from.squadOrder;
 }
 
 void writeEvent(net::Writer& w, uint32_t seq, const SimEvent& e) {
@@ -140,7 +150,7 @@ void writeEvent(net::Writer& w, uint32_t seq, const SimEvent& e) {
 bool readEvent(net::Reader& r, uint32_t& seq, SimEvent& e) {
     seq = r.u32();
     const uint8_t kind = r.u8();
-    if (kind > static_cast<uint8_t>(SimEventKind::LootPickup)) return false;
+    if (kind > static_cast<uint8_t>(SimEventKind::StimInject)) return false;
     e.kind = static_cast<SimEventKind>(kind);
     e.sourceId = static_cast<int>(r.u8()) - 1;
     e.targetId = static_cast<int>(r.u8()) - 1;
@@ -195,12 +205,22 @@ void writeNetInput(net::Writer& w, const PlayerInput& in) {
     const bool flags[] = {in.jump, in.crouch, in.sprint, in.fire, in.altFire, in.aimHold, in.reload, in.use, in.drop, in.quickSwitch, in.inspect,
                           in.lean < -0.5f, in.lean > 0.5f, in.prone};
     for (size_t i = 0; i < std::size(flags); ++i) b |= flags[i] ? static_cast<uint16_t>(1u << i) : 0;
+    const uint8_t subQ = static_cast<uint8_t>(std::clamp(in.shotSubtick * 15.0f + 0.5f, 0.0f, 15.0f));
+    b |= static_cast<uint16_t>((subQ & 0x03u) << 14);
     w.u16(b);
     w.u8(static_cast<uint8_t>(std::clamp(in.hipAimDrop * 1000.0f, 0.0f, 255.0f)));
     w.u8(static_cast<uint8_t>(in.selectSlot + 1));
     w.u8(static_cast<uint8_t>(in.selectGrenade));
     w.u8(static_cast<uint8_t>(in.selectGun));
     w.u8(static_cast<uint8_t>(in.buyItem));
+    const uint8_t tacBits = static_cast<uint8_t>(
+        (in.ping ? 1u : 0u) | (in.tossFlare ? 2u : 0u) | (in.toggleSuppressor ? 4u : 0u) |
+        (in.plantClaymore ? 8u : 0u) | (in.useStim ? 16u : 0u) | (in.cornerSlice ? 32u : 0u) |
+        (((subQ >> 2) & 0x03u) << 6));
+    w.u8(tacBits);
+    const uint8_t cmdByte = static_cast<uint8_t>((std::clamp(in.callStreak, 0, 3) & 0x0F) |
+                                                 ((std::clamp(in.squadOrder, 0, 5) & 0x0F) << 4));
+    w.u8(cmdByte);
 }
 
 bool readNetInput(net::Reader& r, PlayerInput& out) {
@@ -232,6 +252,18 @@ bool readNetInput(net::Reader& r, PlayerInput& out) {
     in.selectGun = readWeapon(r);
     const WeaponId buy = readWeapon(r);
     in.buyItem = inArsenal(buy) ? buy : WeaponId::None; // only the free arsenal can be picked over the network
+    const uint8_t tacBits = r.u8();
+    in.ping = (tacBits & 1u) != 0;
+    in.tossFlare = (tacBits & 2u) != 0;
+    in.toggleSuppressor = (tacBits & 4u) != 0;
+    in.plantClaymore = (tacBits & 8u) != 0;
+    in.useStim = (tacBits & 16u) != 0;
+    in.cornerSlice = (tacBits & 32u) != 0;
+    const uint8_t subQ = static_cast<uint8_t>(((b >> 14) & 0x03u) | (((tacBits >> 6) & 0x03u) << 2));
+    in.shotSubtick = static_cast<float>(subQ) / 15.0f;
+    const uint8_t cmdByte = r.u8();
+    in.callStreak = std::clamp(static_cast<int>(cmdByte & 0x0F), 0, 3);
+    in.squadOrder = std::clamp(static_cast<int>((cmdByte >> 4) & 0x0F), 0, 5);
     if (!r.ok()) return false;
     out = in;
     return true;
@@ -265,6 +297,103 @@ std::string netMakeCode() {
         code.push_back(kChars[v % (sizeof(kChars) - 1)]);
     }
     return code;
+}
+
+static std::string cleanChatText(const std::string& text) {
+    std::string out;
+    out.reserve(std::min<size_t>(text.size(), 96));
+    for (unsigned char c : text) {
+        if (c >= 32 && c <= 126 && out.size() < 96) out.push_back(static_cast<char>(c));
+    }
+    while (!out.empty() && out.front() == ' ') out.erase(out.begin());
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
+void writeLanBeacon(net::Writer& w, const std::string& hostName, const std::string& code, const std::string& level,
+                    Objective objective, int players, int maxPlayers, uint16_t gamePort, bool inMatch) {
+    w.u16(kLanMagic);
+    w.u32(kNetProtocol);
+    w.str(netCleanName(hostName), 16);
+    w.str(code, kNetCodeLength);
+    w.str(level, 40);
+    w.u8(static_cast<uint8_t>(objective));
+    w.u8(static_cast<uint8_t>(std::clamp(players, 0, kNetMaxPlayers)));
+    w.u8(static_cast<uint8_t>(std::clamp(maxPlayers, 1, kNetMaxPlayers)));
+    w.u16(gamePort);
+    w.u8(inMatch ? 1 : 0);
+}
+
+bool readLanBeacon(net::Reader& r, LanServerEntry& out, uint16_t& outGamePort) {
+    if (r.u16() != kLanMagic) return false;
+    if (r.u32() != kNetProtocol) return false;
+    LanServerEntry e;
+    e.hostName = netCleanName(r.str(16));
+    e.code = r.str(kNetCodeLength);
+    e.level = netCleanLevel(r.str(40));
+    const uint8_t obj = r.u8();
+    if (obj > static_cast<uint8_t>(Objective::GunGame)) return false;
+    e.objective = static_cast<Objective>(obj);
+    e.players = std::clamp<int>(r.u8(), 0, kNetMaxPlayers);
+    e.maxPlayers = std::clamp<int>(r.u8(), 1, kNetMaxPlayers);
+    const uint16_t port = r.u16();
+    e.inMatch = r.u8() != 0;
+    if (!r.ok() || port == 0 || e.code.size() != static_cast<size_t>(kNetCodeLength)) return false;
+    out = std::move(e);
+    outGamePort = port;
+    return true;
+}
+
+LanBrowser::LanBrowser() = default;
+LanBrowser::~LanBrowser() { stop(); }
+
+bool LanBrowser::start(bool loopbackOnly, uint16_t discoveryPort) {
+    stop();
+    socket_ = std::make_unique<net::UdpSocket>();
+    std::string err;
+    if (!socket_->openBroadcast(discoveryPort, true, loopbackOnly, &err)) {
+        socket_.reset();
+        return false;
+    }
+    return true;
+}
+
+void LanBrowser::stop() {
+    if (socket_) socket_->close();
+    socket_.reset();
+    servers_.clear();
+}
+
+bool LanBrowser::active() const { return socket_ && socket_->isOpen(); }
+uint16_t LanBrowser::port() const { return socket_ ? socket_->port() : 0; }
+
+void LanBrowser::update(double now) {
+    if (!socket_) return;
+    uint8_t buf[256];
+    net::Address from;
+    for (int i = 0; i < 64; ++i) {
+        const int n = socket_->receive(from, buf, sizeof(buf));
+        if (n <= 0) break;
+        net::Reader r(buf, static_cast<size_t>(n));
+        LanServerEntry entry;
+        uint16_t gamePort = 0;
+        if (!readLanBeacon(r, entry, gamePort)) continue;
+        from.port = gamePort;
+        entry.address = from.text();
+        entry.lastSeen = now;
+        bool updated = false;
+        for (LanServerEntry& cur : servers_) {
+            if (cur.address == entry.address) {
+                cur = entry;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated && servers_.size() < 16) servers_.push_back(std::move(entry));
+    }
+    servers_.erase(std::remove_if(servers_.begin(), servers_.end(),
+                                  [now](const LanServerEntry& s) { return now - s.lastSeen > kLanEntryTimeout; }),
+                   servers_.end());
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -379,6 +508,10 @@ bool NetSession::host(uint16_t port, const std::string& name, bool loopbackOnly,
         socket_.reset();
         return false;
     }
+    socket_->enableBroadcast();
+    lanLoopback_ = loopbackOnly;
+    lastLanBeacon_ = -100.0;
+    chatInbox_.clear();
     net::secureRandom(secret_, sizeof(secret_));
     role_ = NetRole::Host;
     status_ = NetStatus::Lobby;
@@ -407,6 +540,10 @@ bool NetSession::hostDedicated(uint16_t port, bool loopbackOnly, std::string* er
         socket_.reset();
         return false;
     }
+    socket_->enableBroadcast();
+    lanLoopback_ = loopbackOnly;
+    lastLanBeacon_ = -100.0;
+    chatInbox_.clear();
     net::secureRandom(secret_, sizeof(secret_));
     role_ = NetRole::Host;
     status_ = NetStatus::Lobby;
@@ -478,6 +615,8 @@ void NetSession::leave() {
     pendingInputs_.clear();
     samples_.clear();
     incoming_.clear();
+    chatInbox_.clear();
+    lastLanBeacon_ = -100.0;
     token_ = 0;
     matchPending_ = false;
     wantTeam_ = -1;
@@ -511,6 +650,15 @@ void NetSession::update(double now) {
         for (size_t i = peers_.size(); i-- > 0;)
             if (now - peers_[i].lastHeard > (status_ == NetStatus::Match ? kMatchTimeout : kLobbyTimeout)) removePeer(i);
         if (now - lastLobbySend_ >= kLobbyInterval) sendLobby(now);
+        if (now - lastLanBeacon_ >= kLanBeaconInterval && lanDiscoveryPort_ != 0) {
+            lastLanBeacon_ = now;
+            net::Writer bw(128);
+            const std::string lvl = lobby_.level.empty() ? "vp_downtown" : lobby_.level;
+            writeLanBeacon(bw, localName_, code_, lvl, lobby_.objective,
+                           static_cast<int>(lobby_.players.size()), lobby_.teamSize * 2,
+                           socket_->port(), status_ == NetStatus::Match);
+            socket_->send(net::broadcastAddress(lanDiscoveryPort_, lanLoopback_), bw.data(), bw.size());
+        }
         return;
     }
 
@@ -716,6 +864,28 @@ void NetSession::handleHost(const net::Address& from, const uint8_t* data, size_
         return;
     }
 
+    if (type == PChat) {
+        const bool teamOnly = r.u8() != 0;
+        const std::string text = cleanChatText(r.str(96));
+        if (!r.ok() || text.empty()) return;
+        const NetChatItem item{peer->name, peer->team, teamOnly, text};
+        if (!dedicated_ && (!teamOnly || localTeam() == peer->team)) {
+            chatInbox_.push_back(item);
+            if (chatInbox_.size() > 16) chatInbox_.erase(chatInbox_.begin());
+        }
+        for (const Peer& dst : peers_) {
+            if (teamOnly && dst.team != peer->team) continue;
+            net::Writer cw(160);
+            header(cw, PChat);
+            cw.u64(dst.token);
+            cw.str(item.sender, 16);
+            cw.u8(static_cast<uint8_t>((item.team == Team::CT ? 1u : 0u) | (item.teamOnly ? 2u : 0u)));
+            cw.str(item.text, 96);
+            sendRaw(dst.addr, cw, now);
+        }
+        return;
+    }
+
     if (type == PInput) {
         const uint32_t ackEvent = r.u32();
         const float echo = r.f32();
@@ -781,7 +951,7 @@ void NetSession::writeLobby(net::Writer& w) const {
 bool NetSession::readLobby(net::Reader& r, NetLobby& out) const {
     NetLobby l;
     const uint8_t objective = r.u8();
-    if (objective > static_cast<uint8_t>(Objective::Points)) return false;
+    if (objective > static_cast<uint8_t>(Objective::GunGame)) return false;
     l.objective = static_cast<Objective>(objective);
     l.teamSize = std::clamp<int>(r.u8(), 1, VersusConfig::kMaxTeam);
     l.level = netCleanLevel(r.str(40));
@@ -915,6 +1085,15 @@ void NetSession::handleClient(const net::Address& from, const uint8_t* data, siz
     case PSlow:
         if (clientState_) applySlow(r);
         return;
+    case PChat: {
+        const std::string sender = netCleanName(r.str(16));
+        const uint8_t flags = r.u8();
+        const std::string text = cleanChatText(r.str(96));
+        if (!r.ok() || text.empty()) return;
+        chatInbox_.push_back({sender, (flags & 1u) ? Team::CT : Team::T, (flags & 2u) != 0, text});
+        if (chatInbox_.size() > 16) chatInbox_.erase(chatInbox_.begin());
+        return;
+    }
     default:
         return;
     }
@@ -1020,6 +1199,42 @@ void NetSession::returnToLobby() {
     lastLobbySend_ = -100.0;
 }
 
+void NetSession::sendChat(const std::string& text, bool teamOnly, double now) {
+    const std::string clean = cleanChatText(text);
+    if (clean.empty() || !socket_) return;
+    if (role_ == NetRole::Host) {
+        const Team myTeam = localTeam();
+        const NetChatItem item{localName_, myTeam, teamOnly, clean};
+        if (!dedicated_) {
+            chatInbox_.push_back(item);
+            if (chatInbox_.size() > 16) chatInbox_.erase(chatInbox_.begin());
+        }
+        for (const Peer& dst : peers_) {
+            if (teamOnly && dst.team != myTeam) continue;
+            net::Writer cw(160);
+            header(cw, PChat);
+            cw.u64(dst.token);
+            cw.str(item.sender, 16);
+            cw.u8(static_cast<uint8_t>((item.team == Team::CT ? 1u : 0u) | (item.teamOnly ? 2u : 0u)));
+            cw.str(item.text, 96);
+            sendRaw(dst.addr, cw, now);
+        }
+    } else if (role_ == NetRole::Client && token_ != 0) {
+        net::Writer cw(140);
+        header(cw, PChat);
+        cw.u64(token_);
+        cw.u8(teamOnly ? 1 : 0);
+        cw.str(clean, 96);
+        sendRaw(server_, cw, now);
+    }
+}
+
+std::vector<NetChatItem> NetSession::takeChat() {
+    std::vector<NetChatItem> out = std::move(chatInbox_);
+    chatInbox_.clear();
+    return out;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Host: a match tick
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1069,6 +1284,13 @@ void NetSession::hostTick(GameState& s, const PlayerInput& localInput, float dt,
             again.selectGrenade = WeaponId::None;
             again.selectGun = WeaponId::None;
             again.buyItem = WeaponId::None;
+            again.ping = false;
+            again.tossFlare = false;
+            again.toggleSuppressor = false;
+            again.plantClaymore = false;
+            again.useStim = false;
+            again.callStreak = 0;
+            again.squadOrder = 0;
             if (++peer.starved > 32) { // nothing for half a second: they stop, rather than run on holding the trigger
                 PlayerInput still;
                 still.yaw = again.yaw;
@@ -1146,6 +1368,13 @@ void NetSession::sendSnapshots(GameState& s, double now) {
             w.f32(own->armor);
             w.f32(own->spawnYaw);
             w.u8(own->spawnSerial);
+            w.u8(static_cast<uint8_t>(std::clamp(own->killStreak, 0, 255)));
+            w.u8(static_cast<uint8_t>((own->uavReady ? 1u : 0u) | (own->supplyReady ? 2u : 0u) | (own->artilleryReady ? 4u : 0u)));
+            w.u8(static_cast<uint8_t>(std::clamp(own->gunGameTier, 0, 255)));
+            w.u8(static_cast<uint8_t>(std::clamp(own->flares, 0, 15) | (std::clamp(own->claymores, 0, 3) << 4) |
+                                      (std::clamp(own->medStims, 0, 3) << 6)));
+            w.u8(static_cast<uint8_t>(std::clamp(own->adrenalineTimer * 40.0f, 0.0f, 255.0f)));
+            w.u8(static_cast<uint8_t>(own->suppressorOverride + 1)); // 0=auto, 1=off, 2=on
         }
         w.u8(static_cast<uint8_t>(s.players.size()));
         for (const Player& p : s.players) {
@@ -1161,7 +1390,9 @@ void NetSession::sendSnapshots(GameState& s, double now) {
                                   p.lean < -0.35f, p.lean > 0.35f};
             for (size_t i = 0; i < std::size(flags); ++i) bits |= flags[i] ? static_cast<uint16_t>(1u << i) : 0;
             w.u16(bits);
-            const uint8_t moveBits = static_cast<uint8_t>((p.tacSprint ? 1u : 0u) | (p.sliding ? 2u : 0u) | (p.mantling ? 4u : 0u));
+            const uint8_t moveBits = static_cast<uint8_t>(
+                (p.tacSprint ? 1u : 0u) | (p.sliding ? 2u : 0u) | (p.mantling ? 4u : 0u) |
+                (p.isSuppressed() ? 8u : 0u) | (p.flashlightOn ? 16u : 0u) | (p.adrenalineTimer > 0.0f ? 32u : 0u));
             w.u8(moveBits);
             w.u8(static_cast<uint8_t>(p.activeSlot));
             w.u8(static_cast<uint8_t>(p.activeWeapon()));
@@ -1233,6 +1464,51 @@ void NetSession::sendSnapshots(GameState& s, double now) {
             b.u8(static_cast<uint8_t>(s.drops[i].weapon));
             b.u8(s.drops[i].isDefuseKit ? 1 : 0);
             writeCoords(b, s.drops[i].pos);
+        }
+        // AAA World Parity: UAV timers, mood/weather, Domination A/B/C zones, Flares, Claymores, Supply Crates & Artillery!
+        b.u8(static_cast<uint8_t>(std::clamp(s.uavTimer[0] * 10.0f, 0.0f, 255.0f)));
+        b.u8(static_cast<uint8_t>(std::clamp(s.uavTimer[1] * 10.0f, 0.0f, 255.0f)));
+        b.u8(static_cast<uint8_t>((std::clamp(s.lightingMood, 0, 3) & 0x0F) | ((std::clamp(s.weatherMode, 0, 3) & 0x0F) << 4)));
+        const bool sendDom = (s.mode == GameMode::Versus && s.versus.objective == Objective::Domination);
+        b.u8(sendDom ? 1 : 0);
+        if (sendDom) {
+            for (int zi = 0; zi < 3; ++zi) {
+                const DomZone& z = s.versus.domZones[zi];
+                b.u8(static_cast<uint8_t>(z.owner + 1)); // 0=neutral, 1=T, 2=CT
+                b.i16(static_cast<int16_t>(std::clamp(z.progress, -1.0f, 1.0f) * 1000.0f));
+                b.u8(z.contested ? 1 : 0);
+            }
+        }
+        const size_t nFlares = std::min<size_t>(s.flares.size(), 6);
+        b.u8(static_cast<uint8_t>(nFlares));
+        for (size_t i = 0; i < nFlares; ++i) {
+            b.u16(static_cast<uint16_t>(s.flares[i].id));
+            b.u8(s.flares[i].team == Team::CT ? 1 : 0);
+            writeCoords(b, s.flares[i].pos);
+            b.u8(static_cast<uint8_t>(std::clamp(s.flares[i].ttl * 10.0f, 0.0f, 255.0f)));
+        }
+        const size_t nMines = std::min<size_t>(s.claymores.size(), 8);
+        b.u8(static_cast<uint8_t>(nMines));
+        for (size_t i = 0; i < nMines; ++i) {
+            b.u16(static_cast<uint16_t>(s.claymores[i].id));
+            b.u8(static_cast<uint8_t>((s.claymores[i].team == Team::CT ? 1u : 0u) | (s.claymores[i].armed ? 2u : 0u)));
+            writeCoords(b, s.claymores[i].pos);
+            b.u16(packAngle(s.claymores[i].yaw));
+        }
+        const size_t nCrates = std::min<size_t>(s.supplyCrates.size(), 4);
+        b.u8(static_cast<uint8_t>(nCrates));
+        for (size_t i = 0; i < nCrates; ++i) {
+            b.u16(static_cast<uint16_t>(s.supplyCrates[i].id));
+            b.u8(static_cast<uint8_t>((s.supplyCrates[i].team == Team::CT ? 1u : 0u) | (s.supplyCrates[i].landed ? 2u : 0u)));
+            writeCoords(b, s.supplyCrates[i].pos);
+        }
+        const size_t nArty = std::min<size_t>(s.artilleryStrikes.size(), 2);
+        b.u8(static_cast<uint8_t>(nArty));
+        for (size_t i = 0; i < nArty; ++i) {
+            b.u16(static_cast<uint16_t>(s.artilleryStrikes[i].id));
+            b.u8(s.artilleryStrikes[i].team == Team::CT ? 1 : 0);
+            writeCoords(b, s.artilleryStrikes[i].target);
+            b.u8(static_cast<uint8_t>(std::clamp(s.artilleryStrikes[i].shellsFired, 0, 15)));
         }
         // As many waiting events as fit; the rest go in the next packet.
         constexpr size_t kEventBytes = 34;
@@ -1355,6 +1631,19 @@ void NetSession::applyPlayers(net::Reader& r, double now) {
         own.armor = r.f32();
         const float spawnYaw = r.f32();
         const uint8_t spawnSerial = r.u8();
+        own.killStreak = r.u8();
+        const uint8_t srBits = r.u8();
+        own.uavReady = (srBits & 1u) != 0;
+        own.supplyReady = (srBits & 2u) != 0;
+        own.artilleryReady = (srBits & 4u) != 0;
+        own.gunGameTier = r.u8();
+        const uint8_t gearPack = r.u8();
+        own.flares = gearPack & 0x0F;
+        own.claymores = (gearPack >> 4) & 0x03;
+        own.medStims = (gearPack >> 6) & 0x03;
+        own.adrenalineTimer = static_cast<float>(r.u8()) / 40.0f;
+        const int supOv = static_cast<int>(r.u8()) - 1;
+        own.suppressorOverride = static_cast<int8_t>(std::clamp(supOv, -1, 1));
         if (!r.ok()) return;
         if (own.activeGrenadeIdx >= static_cast<int>(own.grenades.size())) own.activeGrenadeIdx = 0;
         if (me) {
@@ -1421,6 +1710,9 @@ void NetSession::applyPlayers(net::Reader& r, double now) {
             p->tacSprint = moveBits & 1;
             p->sliding = moveBits & 2;
             p->mantling = moveBits & 4;
+            p->suppressorOverride = (moveBits & 8) ? 1 : 0;
+            p->flashlightOn = (moveBits & 16) != 0;
+            p->adrenalineTimer = (moveBits & 32) ? 0.5f : 0.0f;
             p->grounded = bits & 16;
             p->reloadLeft = bits & 32 ? std::max(p->reloadLeft, 0.1f) : 0.0f;
             p->helmet = bits & 128;
@@ -1554,6 +1846,67 @@ void NetSession::applyWorld(net::Reader& r) {
         d.pos = readCoords(r);
         w.drops.push_back(d);
     }
+    w.uavTimer[0] = static_cast<float>(r.u8()) * 0.1f;
+    w.uavTimer[1] = static_cast<float>(r.u8()) * 0.1f;
+    const uint8_t mwByte = r.u8();
+    w.lightingMood = std::clamp(static_cast<int>(mwByte & 0x0F), 0, 3);
+    w.weatherMode = std::clamp(static_cast<int>((mwByte >> 4) & 0x0F), 0, 3);
+    const bool hasDom = r.u8() != 0;
+    DomZone domSnap[3]{};
+    if (hasDom) {
+        for (int zi = 0; zi < 3; ++zi) {
+            domSnap[zi].owner = std::clamp(static_cast<int>(r.u8()) - 1, -1, 1);
+            domSnap[zi].progress = clampf(static_cast<float>(r.i16()) / 1000.0f, -1.0f, 1.0f);
+            domSnap[zi].contested = r.u8() != 0;
+        }
+    }
+    const size_t nFlares = r.u8();
+    if (!r.ok() || nFlares > 6) return;
+    for (size_t i = 0; i < nFlares; ++i) {
+        TacticalFlare fl;
+        fl.id = r.u16();
+        fl.team = r.u8() ? Team::CT : Team::T;
+        fl.pos = readCoords(r);
+        fl.ttl = static_cast<float>(r.u8()) * 0.1f;
+        fl.maxTtl = 20.0f;
+        fl.settled = true;
+        w.flares.push_back(fl);
+    }
+    const size_t nMines = r.u8();
+    if (!r.ok() || nMines > 8) return;
+    for (size_t i = 0; i < nMines; ++i) {
+        GameState::ClaymoreMine cm;
+        cm.id = r.u16();
+        const uint8_t mb = r.u8();
+        cm.team = (mb & 1u) ? Team::CT : Team::T;
+        cm.armed = (mb & 2u) != 0;
+        cm.pos = readCoords(r);
+        cm.yaw = unpackAngle(r.u16());
+        w.claymores.push_back(cm);
+    }
+    const size_t nCrates = r.u8();
+    if (!r.ok() || nCrates > 4) return;
+    for (size_t i = 0; i < nCrates; ++i) {
+        GameState::SupplyCrate cr;
+        cr.id = r.u16();
+        const uint8_t cb = r.u8();
+        cr.team = (cb & 1u) ? Team::CT : Team::T;
+        cr.landed = (cb & 2u) != 0;
+        cr.pos = readCoords(r);
+        cr.landY = cr.pos.y;
+        w.supplyCrates.push_back(cr);
+    }
+    const size_t nArty = r.u8();
+    if (!r.ok() || nArty > 2) return;
+    for (size_t i = 0; i < nArty; ++i) {
+        GameState::ArtilleryStrike as;
+        as.id = r.u16();
+        as.team = r.u8() ? Team::CT : Team::T;
+        as.target = readCoords(r);
+        as.shellsFired = r.u8();
+        as.totalShells = 5;
+        w.artilleryStrikes.push_back(as);
+    }
     const size_t nEvents = r.u8();
     if (!r.ok()) return;
     std::vector<std::pair<uint32_t, SimEvent>> events;
@@ -1602,6 +1955,21 @@ void NetSession::applyWorld(net::Reader& r) {
         s.smokes = std::move(w.smokes);
         s.fires = std::move(w.fires);
         s.drops = std::move(w.drops);
+        s.uavTimer[0] = w.uavTimer[0];
+        s.uavTimer[1] = w.uavTimer[1];
+        s.lightingMood = w.lightingMood;
+        s.weatherMode = w.weatherMode;
+        if (hasDom) {
+            for (int zi = 0; zi < 3; ++zi) {
+                s.versus.domZones[zi].owner = domSnap[zi].owner;
+                s.versus.domZones[zi].progress = domSnap[zi].progress;
+                s.versus.domZones[zi].contested = domSnap[zi].contested;
+            }
+        }
+        s.flares = std::move(w.flares);
+        s.claymores = std::move(w.claymores);
+        s.supplyCrates = std::move(w.supplyCrates);
+        s.artilleryStrikes = std::move(w.artilleryStrikes);
     }
 
     for (auto& [seq, e] : events) {
@@ -1745,7 +2113,23 @@ void NetSession::clientTick(GameState& s, const PlayerInput& localInput, float d
     s.screenShake = std::max(0.0f, s.screenShake - dt * 1.4f);
     for (Player& p : s.players) p.inspectTimer = std::max(0.0f, p.inspectTimer - dt);
 
-    for (SimEvent& e : incoming_) s.events.push_back(std::move(e));
+    for (SimEvent& e : incoming_) {
+        if (e.kind == SimEventKind::RoundStart) {
+            resetActiveMapBroken();
+        } else if (e.kind == SimEventKind::BulletImpact && !e.flag && e.mat == static_cast<uint8_t>(SurfaceMat::Glass)) {
+            const GameMap& m = getGameMap();
+            for (size_t bi = 0; bi < m.boxes.size(); ++bi) {
+                const MapBox& bx = m.boxes[bi];
+                if (bx.broken || bx.mat != SurfaceMat::Glass) continue;
+                if (e.pos.x >= bx.minX - 0.25f && e.pos.x <= bx.maxX + 0.25f &&
+                    e.pos.y >= bx.minY - 0.25f && e.pos.y <= bx.maxY + 0.25f &&
+                    e.pos.z >= bx.minZ - 0.25f && e.pos.z <= bx.maxZ + 0.25f) {
+                    setActiveMapBoxBroken(bi, true);
+                }
+            }
+        }
+        s.events.push_back(std::move(e));
+    }
     incoming_.clear();
 
     // Send on every other tick, each packet repeating the last few inputs so one lost packet loses nothing.

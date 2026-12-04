@@ -71,6 +71,51 @@ std::string netCleanLevel(const std::string& level);
 // "ABC123" style: no characters that are easy to confuse.
 std::string netMakeCode();
 
+struct NetChatItem {
+    std::string sender;
+    Team team = Team::T;
+    bool teamOnly = false;
+    std::string text;
+};
+
+struct LanServerEntry {
+    std::string hostName;
+    std::string address; // "ip:port"
+    std::string code;
+    std::string level;
+    Objective objective = Objective::Flag;
+    int players = 1;
+    int maxPlayers = 10;
+    bool inMatch = false;
+    double lastSeen = 0.0;
+};
+
+// LAN beacon codec (exposed for tests).
+void writeLanBeacon(net::Writer& w, const std::string& hostName, const std::string& code, const std::string& level,
+                    Objective objective, int players, int maxPlayers, uint16_t gamePort, bool inMatch);
+bool readLanBeacon(net::Reader& r, LanServerEntry& out, uint16_t& outGamePort);
+
+// Listens for UDP LAN discovery beacons from hosted rooms on the local network.
+class LanBrowser {
+public:
+    LanBrowser();
+    ~LanBrowser();
+    LanBrowser(const LanBrowser&) = delete;
+    LanBrowser& operator=(const LanBrowser&) = delete;
+
+    bool start(bool loopbackOnly = false, uint16_t discoveryPort = net::kLanDiscoveryPort);
+    void stop();
+    bool active() const;
+    uint16_t port() const;
+    void update(double now);
+    const std::vector<LanServerEntry>& servers() const { return servers_; }
+    void clear() { servers_.clear(); }
+
+private:
+    std::unique_ptr<net::UdpSocket> socket_;
+    std::vector<LanServerEntry> servers_;
+};
+
 class NetSession {
 public:
     NetSession();
@@ -112,6 +157,11 @@ public:
     void returnToLobby(); // host: the match is finished or abandoned
     void detachMatch();   // the GameState handed to the ticks is going away
     void setCode(const std::string& code) { code_ = code; } // dev: a fixed room code for scripted runs
+    void setLanDiscoveryPort(uint16_t port) { lanDiscoveryPort_ = port; } // tests: isolated LAN beacon port
+
+    // In-game text chat (sanitized, team-filtered on host when teamOnly = true).
+    void sendChat(const std::string& text, bool teamOnly, double now);
+    std::vector<NetChatItem> takeChat();
 
     // A simulation tick of the match. The host runs the game; a client sends its input and shows what it is told.
     void hostTick(GameState& state, const PlayerInput& localInput, float dt, double now);
@@ -152,6 +202,10 @@ private:
     int pingMs_ = 0;
     bool dedicated_ = false;
     double lastLobbySend_ = -100.0;
+    double lastLanBeacon_ = -100.0;
+    uint16_t lanDiscoveryPort_ = net::kLanDiscoveryPort;
+    bool lanLoopback_ = false;
+    std::vector<NetChatItem> chatInbox_;
 
     // Host.
     double timeBase_ = -1.0; // the clock sent in packets counts from here (a float can't hold seconds since boot exactly)

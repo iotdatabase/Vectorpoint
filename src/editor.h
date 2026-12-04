@@ -32,7 +32,14 @@ enum class EdHandle : uint8_t {
     Corner000, Corner100, Corner010, Corner110,
     Corner001, Corner101, Corner011, Corner111,
     ElevateY,
+    AxisX,
+    AxisZ,
     Count
+};
+
+struct EdSnapGuide {
+    Vec3 a{};
+    Vec3 b{};
 };
 
 struct EdSel {
@@ -61,6 +68,10 @@ const char* toolHint(EdTool t);
 // Preset viewport cameras for fast AAA architectural editing (smoothly animated on switch).
 enum class EdCamPreset : uint8_t { Free3D, TopFloor, Wall34, ElevNorth, ElevEast, EyeLevel, Focus, Count };
 const char* camPresetName(EdCamPreset p);
+
+// Selection filter in Select mode so users can click strictly Props, Brushes, or Markers without grabbing walls/floors.
+enum class EdSelFilter : uint8_t { All = 0, Props, Brushes, Markers, Count };
+const char* selFilterName(EdSelFilter f);
 
 class LevelEditor {
 public:
@@ -103,7 +114,38 @@ public:
     void rotateSelection();
     void deleteSelection();
     void duplicateSelection();
+    void dropSelectionToFloor();
+    void cyclePickAtCursor();
+    void selectObject(EdSel s, bool focusCamera = false);
+    void deleteObject(EdSel s);
+    std::string describeSel(const EdSel& s) const;
+    void setSelFilter(EdSelFilter f);
+    EdSelFilter selFilter() const { return selFilter_; }
+    void toggleColliders();
+    void toggleMarkers();
+    void toggleOutliner();
+    void setOutlinerTab(int tab);
+    void pageOutliner(int dir);
+    // Live text search filter (Asset Library & Scene Assets Outliner)
+    void focusSearch(bool on = true);
+    void clearSearch();
+    void setSearchQuery(const std::string& q);
+    bool searching() const { return searchFocused_; }
+    const std::string& searchQuery() const { return searchQuery_; }
+    static bool matchesSearch(const std::string& text, const std::string& query);
+    // Multi-select (Shift+Click & Marquee Drag)
+    const std::vector<EdSel>& multiSelection() const { return multiSel_; }
+    bool isSelected(const EdSel& s) const;
+    void clearSelection();
+    void toggleMultiSelect(const EdSel& s);
+    bool marqueeActive() const { return drag_ == Drag::Marquee; }
+    void marqueeRect(float& x0, float& y0, float& x1, float& y1) const;
+    // Live alignment snap guides & axis-move numeric delta readout
+    const std::vector<EdSnapGuide>& snapGuides() const { return snapGuides_; }
+    bool axisDragDelta(Vec3& outDelta, int& outAxis) const; // outAxis: 0=X, 1=Y, 2=Z
     void cycleGround();
+    void cycleMood(int dir = 1);
+    void cycleWeather(int dir = 1);
     void undo();
     void redo();
     void beginRename();
@@ -134,8 +176,12 @@ public:
     void showNewDialog();
     void createNewLevel();
 
-    // ---- open dialog
+    // ---- maps dialog (switch / delete maps)
     bool openDialog = false;
+    int openPage = 0;
+    int deleteArmIndex = -1; // 2-step delete confirmation inside MAPS dialog
+    int openArmIndex = -1;   // unsaved-changes guard when clicking another map in MAPS dialog
+    int switchArmDir = 0;    // unsaved-changes guard when clicking < / > map switch arrows
     std::vector<LevelEntry> openList;
     void showOpenDialog();
 
@@ -158,18 +204,27 @@ public:
     // The prop the Prop tool would place under the mouse, or the prop being dragged to a new spot.
     bool previewProp(MapProp& out) const;
     PropType propType() const { return propType_; }
+    bool propArmed() const { return propArmed_; }
     const MapProp& propTemplate() const { return propTpl_[static_cast<int>(propType_)]; }
     bool renaming() const { return renaming_; }
     const std::string& renameText() const { return renameBuf_; }
     const std::string& status() const { return status_; }
     float statusAge() const { return statusAge_; }
-    std::vector<std::string> issues() const { return validateLevel(level_); }
+    std::vector<std::string> issues() const;
+    // Audits & repairs spawns/objectives on the current editor level so AI bots can always play it;
+    // caches any remaining structural nav warnings (e.g. an unbridged wall dividing teams) for display in issues().
+    AiPlayabilityReport prepareAiPlayability(std::vector<std::string>* autoFixes = nullptr);
     bool exitArmed = false;  // first EXIT click with unsaved changes only warns
     bool bakedPreview = false; // show baked lighting in the editor (re-bakes after each change) instead of flat light
     void toggleLightingPreview();
-    // A level drawn from a model (the backrooms): show the model as it looks in play, its boxes outlined over it
-    // (true), or only the boxes, solid (false). Levels without a model always show their boxes.
+    // A level drawn from a model (the backrooms): show the model as it looks in play (true), or only the boxes solid (false).
+    // Collision wireframes (`showColliders`) stay OFF by default so existing maps open clean without hundreds of cyan lines.
     bool showModel = true;
+    bool showColliders = false;
+    bool showMarkers = true;
+    bool outlinerOpen = false;
+    int outlinerTab = 0;  // 0 Props, 1 Brushes, 2 Lights, 3 Spawns, 4 Sounds
+    int outlinerPage = 0;
     void toggleModelView();
     void flash(const std::string& msg);
 
@@ -189,15 +244,21 @@ public:
     Vec3 upDir() const;
 
 private:
-    enum class Drag { None, Place, Move, MovePoint, MoveProp, ResizeBrush, ResizeProp, ResizeSite, Elevate };
+    enum class Drag { None, Place, Move, MovePoint, MoveProp, ResizeBrush, ResizeProp, ResizeSite, Elevate, AxisMove, Marquee };
 
     void pushUndo();
     void modified();
+    void syncMultiWithSel();
+    void snapshotMultiOrig();
+    void applyDeltaToMulti(const Vec3& delta);
+    Vec3 computeSnapGuidesForBounds(const Vec3& mn, const Vec3& mx, bool snapX, bool snapZ);
+    bool axisRayCoord(float x, float y, const Vec3& origin, int axis, float& outVal) const;
     bool screenRay(float x, float y, Vec3& o, Vec3& d) const;
     EdHandle pickHandle(float x, float y) const;
     bool cornerRayTarget(float x, float y, bool topCorner, const Vec3& grabPos, float floorY, Vec3& out) const;
     bool verticalRayY(float x, float y, const Vec3& anchorPos, float& outY) const;
-    EdSel pick(const Vec3& o, const Vec3& d, float& t, Vec3& normal, EdSel skip = {}) const;
+    EdSel pick(const Vec3& o, const Vec3& d, float& t, Vec3& normal, EdSel skip = {}, bool forPlacement = false) const;
+    bool passesFilter(const EdSel& s, bool forPlacement) const;
     // Where a prop goes for the mouse at (x, y): on the floor or a top surface, or flush against the side of a wall,
     // crate or prop (turned to run along it), then pushed clear of anything it would cut into. skip = the prop being
     // moved (index into level_.props), or -1.
@@ -219,6 +280,7 @@ private:
     std::vector<LevelData> undo_, redo_;
 
     EdTool tool_ = EdTool::Select;
+    EdSelFilter selFilter_ = EdSelFilter::All;
     SurfaceMat mat_ = SurfaceMat::DevOrange;
     float grid_ = 0.5f;
     float wallHeight_ = 3.0f, wallThick_ = 0.3f, boxSize_ = 1.2f, floorThick_ = 0.25f, stairsRise_ = 2.0f, rampRise_ = 1.0f, roomHeight_ = 3.2f;
@@ -236,6 +298,20 @@ private:
     // The rail track pieces laid along a rail drag (on top of its ballast).
     std::vector<MapProp> railTrack(Vec3 a, Vec3 b) const;
     EdSel sel_, hover_;
+    std::vector<EdSel> multiSel_; // multi-select list (always contains sel_ when sel_.valid())
+    struct MultiOrig {
+        EdSel s;
+        Brush brush;
+        MapProp prop;
+        Vec3 pt;
+    };
+    std::vector<MultiOrig> multiOrig_;
+    std::vector<EdSnapGuide> snapGuides_;
+    float marqueeX0_ = 0.0f, marqueeY0_ = 0.0f, marqueeX1_ = 0.0f, marqueeY1_ = 0.0f;
+    int activeAxis_ = -1; // 0=X, 1=Y, 2=Z
+    float axisGrabCoord_ = 0.0f;
+    std::string searchQuery_;
+    bool searchFocused_ = false;
     bool cursorValid_ = false;
     Vec3 cursor_{};
     int viewW_ = 1, viewH_ = 1;
@@ -264,9 +340,11 @@ private:
     std::string renameBuf_;
     std::string status_;
     float statusAge_ = 99.0f;
+    std::vector<std::string> aiWarnings_; // cached nav-connectivity warnings from last save/test AI audit
     int nextGroup_ = 1;
 
     PropType propType_ = PropType::Drum;
+    bool propArmed_ = true;               // false after Esc in Props/Asset Library: keeps library open without placing
     MapProp propTpl_[5];                  // the next prop of each type (paint, stack height, wall length, object...)
     int objCategory_ = 0, objPage_ = 0;
     AmbientKind soundKind_ = AmbientKind::Birds; // the Sound tool's next emitter

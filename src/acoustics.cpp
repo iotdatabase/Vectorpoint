@@ -77,6 +77,61 @@ float soundOcclusion(const GameMap& map, const Vec3& listener, const Vec3& sourc
     return best;
 }
 
+WallTransmission soundTransmission(const GameMap& map, const Vec3& listener, const Vec3& source) {
+    WallTransmission out;
+    out.occlusion = soundOcclusion(map, listener, source);
+    if (out.occlusion < 0.01f) return out;
+    Vec3 d = source - listener;
+    float len = length(d);
+    if (len < 1e-4f) return out;
+
+    // Accumulate CS2 surfaceproperties_steamaudio.txt per-material bass transmission vs high-frequency attenuation.
+    float totalThick = 0.0f;
+    float lowAccum = 0.0f;
+    float cutAccum = 0.0f;
+    for (const MapBox& box : map.boxes) {
+        if (box.broken) continue;
+        float t0, t1;
+        if (!segmentBox(listener, d, box, t0, t1)) continue;
+        const float th = (t1 - t0) * len;
+        if (th <= 1e-4f) continue;
+        float matLow = 0.42f, matCut = 680.0f; // concrete/brick default: bass thumps pass, treble heavily absorbed
+        switch (box.mat) {
+        case SurfaceMat::Glass:
+            matLow = 0.80f; matCut = 4200.0f; break;
+        case SurfaceMat::WoodCrate:
+        case SurfaceMat::DevWood:
+            matLow = 0.64f; matCut = 2100.0f; break;
+        case SurfaceMat::Plaster:
+        case SurfaceMat::DevWhite:
+            matLow = 0.54f; matCut = 1550.0f; break;
+        case SurfaceMat::MetalDoor:
+        case SurfaceMat::DevMetal:
+            matLow = 0.34f; matCut = 980.0f; break;
+        case SurfaceMat::Roof:
+            matLow = 0.48f; matCut = 1350.0f; break;
+        default:
+            break;
+        }
+        totalThick += th;
+        lowAccum += matLow * th;
+        cutAccum += matCut * th;
+    }
+    if (totalThick > 1e-4f) {
+        const float avgLow = lowAccum / totalThick;
+        const float avgCut = cutAccum / totalThick;
+        // Blend between around-the-corner diffraction and straight-through wall transmission.
+        const float wallFrac = clampf((out.occlusion - 0.30f) / 0.55f, 0.0f, 1.0f);
+        const float thickAtten = std::exp(-totalThick * 0.28f);
+        out.lowGain = clampf(lerpf(0.75f, avgLow * (0.55f + 0.45f * thickAtten), wallFrac), 0.16f, 0.96f);
+        out.highCutHz = clampf(lerpf(5200.0f, avgCut * (0.65f + 0.35f * thickAtten), wallFrac), 360.0f, 16000.0f);
+    } else {
+        out.lowGain = lerpf(1.0f, 0.42f, out.occlusion);
+        out.highCutHz = lerpf(16000.0f, 700.0f, std::pow(out.occlusion, 0.6f));
+    }
+    return out;
+}
+
 Environment probeAcousticSpace(const GameMap& map, const Vec3& pos) {
     static const std::vector<PlayerHitbox> kNoPlayers;
     constexpr int kRays = 40;

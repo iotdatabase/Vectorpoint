@@ -39,6 +39,16 @@ const char* toolName(EdTool t) {
     }
 }
 
+const char* selFilterName(EdSelFilter f) {
+    switch (f) {
+    case EdSelFilter::All: return "All";
+    case EdSelFilter::Props: return "Props";
+    case EdSelFilter::Brushes: return "Brushes";
+    case EdSelFilter::Markers: return "Markers";
+    default: return "All";
+    }
+}
+
 const char* camPresetName(EdCamPreset p) {
     switch (p) {
     case EdCamPreset::Free3D: return "3D Free";
@@ -71,8 +81,7 @@ char toolKey(EdTool t) {
 const char* toolHint(EdTool t) {
     switch (t) {
     case EdTool::Select:
-        return "Click to select, drag body to move (Shift: whole room)  |  Drag corners to resize/raise, green handle to raise/lower  |  "
-               "R rotate  |  Ctrl+D duplicate  |  Del delete  |  Esc deselect";
+        return "Click asset to select, drag to move  |  Tab cycle overlapping  |  G drop to floor  |  R rotate  |  Ctrl+D duplicate  |  Del remove";
     case EdTool::Wall: return "Drag along the floor to draw a wall, or click for a 4 m wall  |  height = Tool height";
     case EdTool::Box: return "Drag a footprint or click for a box  |  boxes are cover players can jump onto";
     case EdTool::Floor: return "Drag a floor / platform slab  |  click a top surface to build on it (upper floors, ledges)";
@@ -126,6 +135,7 @@ void LevelEditor::setLevel(const LevelData& level, const std::string& path) {
     worldDirty = true;
     undo_.clear();
     redo_.clear();
+    aiWarnings_.clear();
     sel_ = hover_ = EdSel{};
     hoverHandle_ = activeHandle_ = EdHandle::None;
     drag_ = Drag::None;
@@ -170,6 +180,10 @@ void LevelEditor::createNewLevel() {
 
 void LevelEditor::openLevel(const LevelEntry& e) {
     openDialog = false;
+    deleteArmIndex = -1;
+    openArmIndex = -1;
+    switchArmDir = 0;
+    exitArmed = false;
     if (e.path.empty()) {
         LevelData d = levelFromGameMap(makeDustyardMap());
         d.name = "vp_dustyard_copy";
@@ -184,10 +198,28 @@ void LevelEditor::openLevel(const LevelEntry& e) {
         return;
     }
     setLevel(d, e.path);
-    flash("Opened " + e.path);
+    flash("Switched to map: " + d.name);
+}
+
+std::vector<std::string> LevelEditor::issues() const {
+    std::vector<std::string> out = validateLevel(level_);
+    for (const std::string& w : aiWarnings_)
+        if (std::find(out.begin(), out.end(), w) == out.end()) out.push_back(w);
+    return out;
+}
+
+AiPlayabilityReport LevelEditor::prepareAiPlayability(std::vector<std::string>* autoFixes) {
+    std::vector<std::string> localFixes;
+    AiPlayabilityReport rep = ensureLevelAiPlayable(level_, &localFixes);
+    if (!localFixes.empty()) worldDirty = true;
+    aiWarnings_ = rep.warnings;
+    if (autoFixes) *autoFixes = std::move(localFixes);
+    return rep;
 }
 
 bool LevelEditor::save() {
+    std::vector<std::string> fixes;
+    AiPlayabilityReport rep = prepareAiPlayability(&fixes);
     std::string want = levelPathForName(level_.name);
     if (path_.empty() || path_ != want) path_ = want;
     std::string err;
@@ -197,12 +229,32 @@ bool LevelEditor::save() {
     }
     dirty_ = false;
     exitArmed = false;
-    flash("Saved " + path_);
+    switchArmDir = 0;
+    openArmIndex = -1;
+    if (rep.ok) {
+        if (fixes.empty()) flash("Saved " + path_ + "  \xC2\xB7  AI Ready (nav & routes verified)");
+        else flash("Saved " + path_ + "  \xC2\xB7  AI Ready (" + fixes[0] + ")");
+    } else {
+        flash("Saved " + path_ + "  \xC2\xB7  AI Warning: " + (rep.warnings.empty() ? std::string("check nav routes") : rep.warnings[0]));
+    }
     return true;
 }
 
 void LevelEditor::showOpenDialog() {
     openList = listLevels();
+    deleteArmIndex = -1;
+    openArmIndex = -1;
+    switchArmDir = 0;
+    openPage = 0;
+    for (size_t i = 0; i < openList.size(); ++i) {
+        const bool samePath = !path_.empty() && !openList[i].path.empty() && _stricmp(path_.c_str(), openList[i].path.c_str()) == 0;
+        const bool sameName = _stricmp(level_.name.c_str(), openList[i].name.c_str()) == 0;
+        if (samePath || sameName) {
+            openPage = static_cast<int>(i) / 10;
+            break;
+        }
+    }
+    newDialog = false;
     openDialog = true;
 }
 
@@ -221,6 +273,7 @@ void LevelEditor::modified() {
     dirty_ = true;
     worldDirty = true;
     exitArmed = false;
+    aiWarnings_.clear();
     auto valid = [&](const EdSel& s) {
         switch (s.kind) {
         case EdSelKind::Brush: return s.index < static_cast<int>(level_.brushes.size());
@@ -235,6 +288,7 @@ void LevelEditor::modified() {
     };
     if (!valid(sel_)) sel_ = EdSel{};
     if (!valid(hover_)) hover_ = EdSel{};
+    multiSel_.erase(std::remove_if(multiSel_.begin(), multiSel_.end(), [&](const EdSel& m) { return !valid(m); }), multiSel_.end());
 }
 
 void LevelEditor::undo() {
@@ -245,6 +299,7 @@ void LevelEditor::undo() {
     redo_.push_back(level_);
     level_ = undo_.back();
     undo_.pop_back();
+    clearSelection();
     modified();
     flash("Undo");
 }
@@ -257,6 +312,7 @@ void LevelEditor::redo() {
     undo_.push_back(level_);
     level_ = redo_.back();
     redo_.pop_back();
+    clearSelection();
     modified();
     flash("Redo");
 }
@@ -316,7 +372,8 @@ void LevelEditor::update(float dt, const Keys& k, float mx, float my, int w, int
         Vec3 p;
         cursorValid_ = surfacePoint(mx, my, p);
         if (cursorValid_) cursor_ = snapXZ(p);
-        ghostValid_ = tool_ == EdTool::Prop && propAt(mx, my, propTemplate(), -1, ghost_);
+        const bool propReady = tool_ == EdTool::Prop && propArmed_ && (propType_ != PropType::Model || propTpl_[3].variant >= 0);
+        ghostValid_ = propReady && propAt(mx, my, propTemplate(), -1, ghost_);
     } else {
         mouseMove(mx, my);
     }
@@ -555,6 +612,11 @@ bool LevelEditor::worldToView(const Vec3& p, float& sx, float& sy) const {
 
 bool LevelEditor::activeBounds(Vec3& mn, Vec3& mx) const {
     if (!sel_.valid()) return false;
+    if (drag_ == Drag::AxisMove) {
+        mn = resizeOrigMn_ + moveDelta_;
+        mx = resizeOrigMx_ + moveDelta_;
+        return true;
+    }
     if (drag_ == Drag::ResizeBrush || (drag_ == Drag::Elevate && sel_.kind == EdSelKind::Brush)) {
         mn = resizeBrush_.mn;
         mx = resizeBrush_.mx;
@@ -616,13 +678,16 @@ bool LevelEditor::selectionHandles(std::vector<std::pair<EdHandle, Vec3>>& out) 
         out.push_back({EdHandle::Corner001, {cx - r, y + 0.08f, cz + r}});
         out.push_back({EdHandle::Corner101, {cx + r, y + 0.08f, cz + r}});
     }
-    // In straight top-down view (pitch <= -1.20 rad), ElevateY sits directly on top of the object's center
-    // and would intercept body-move drags; show ElevateY in all 3D and elevation views.
-    if (camPitch > -1.20f) {
+    // 3D Transform Axis Gizmo arrows (Red = +X, Green = +Y Elevate, Blue = +Z) on every selected asset!
+    {
         Vec3 center{(mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f, (mn.z + mx.z) * 0.5f};
         float dist = std::max(1.0f, length(center - camPos));
-        float stem = clampf(dist * 0.055f, 0.35f, 2.0f);
-        out.push_back({EdHandle::ElevateY, {center.x, mx.y + stem, center.z}});
+        float arm = clampf(dist * 0.085f, 0.55f, 2.6f);
+        if (camPitch > -1.20f) {
+            out.push_back({EdHandle::ElevateY, {center.x, mx.y + arm, center.z}});
+        }
+        out.push_back({EdHandle::AxisX, {mx.x + arm, center.y, center.z}});
+        out.push_back({EdHandle::AxisZ, {center.x, center.y, mx.z + arm}});
     }
     return !out.empty();
 }
@@ -690,27 +755,48 @@ bool LevelEditor::verticalRayY(float x, float y, const Vec3& anchorPos, float& o
     return true;
 }
 
-EdSel LevelEditor::pick(const Vec3& o, const Vec3& d, float& tBest, Vec3& nBest, EdSel skip) const {
+bool LevelEditor::passesFilter(const EdSel& s, bool forPlacement) const {
+    if (s.kind == EdSelKind::None || s.index < 0) return false;
+    if (forPlacement) return s.kind == EdSelKind::Brush || s.kind == EdSelKind::Prop;
+    const bool isMarker = (s.kind == EdSelKind::SpawnT || s.kind == EdSelKind::SpawnCT || s.kind == EdSelKind::Site ||
+                           s.kind == EdSelKind::Light || s.kind == EdSelKind::Sound);
+    if (isMarker && !showMarkers) return false;
+    if (s.kind == EdSelKind::Brush) {
+        if (s.index >= static_cast<int>(level_.brushes.size())) return false;
+        // Skip hidden model collision boxes by default so clicking an asset on an existing 3D map selects the asset cleanly!
+        if (!level_.model.empty() && showModel && !showColliders && level_.brushes[s.index].inModel) return false;
+    }
+    switch (selFilter_) {
+    case EdSelFilter::Props: return s.kind == EdSelKind::Prop;
+    case EdSelFilter::Brushes: return s.kind == EdSelKind::Brush;
+    case EdSelFilter::Markers: return isMarker;
+    default: return true;
+    }
+}
+
+EdSel LevelEditor::pick(const Vec3& o, const Vec3& d, float& tBest, Vec3& nBest, EdSel skip, bool forPlacement) const {
     EdSel best;
     tBest = 1e9f;
-    auto test = [&](EdSel s) {
+    auto test = [&](EdSel s, float bias) {
         Vec3 mn, mx, n;
         float t;
-        if (s == skip) return;
-        if (selectionBounds(s, mn, mx) && rayBox(o, d, mn, mx, t, n) && t < tBest) {
+        if (s == skip || !passesFilter(s, forPlacement)) return;
+        if (selectionBounds(s, mn, mx) && rayBox(o, d, mn, mx, t, n) && (t - bias) < tBest) {
             tBest = t;
             nBest = n;
             best = s;
         }
     };
-    // Markers first in the list so they win ties with the floor they stand on.
-    for (int i = 0; i < static_cast<int>(level_.spawnsT.size()); ++i) test({EdSelKind::SpawnT, i});
-    for (int i = 0; i < static_cast<int>(level_.spawnsCT.size()); ++i) test({EdSelKind::SpawnCT, i});
-    for (int i = 0; i < 2; ++i) test({EdSelKind::Site, i});
-    for (int i = 0; i < static_cast<int>(level_.lights.size()); ++i) test({EdSelKind::Light, i});
-    for (int i = 0; i < static_cast<int>(level_.sounds.size()); ++i) test({EdSelKind::Sound, i});
-    for (int i = 0; i < static_cast<int>(level_.props.size()); ++i) test({EdSelKind::Prop, i});
-    for (int i = 0; i < static_cast<int>(level_.brushes.size()); ++i) test({EdSelKind::Brush, i});
+    // Markers & props win slight foreground ties against large surrounding floor/wall brushes so single assets select effortlessly.
+    const float mkBias = forPlacement ? 0.0f : 0.22f;
+    const float propBias = forPlacement ? 0.0f : 0.14f;
+    for (int i = 0; i < static_cast<int>(level_.spawnsT.size()); ++i) test({EdSelKind::SpawnT, i}, mkBias);
+    for (int i = 0; i < static_cast<int>(level_.spawnsCT.size()); ++i) test({EdSelKind::SpawnCT, i}, mkBias);
+    for (int i = 0; i < 2; ++i) test({EdSelKind::Site, i}, mkBias);
+    for (int i = 0; i < static_cast<int>(level_.lights.size()); ++i) test({EdSelKind::Light, i}, mkBias);
+    for (int i = 0; i < static_cast<int>(level_.sounds.size()); ++i) test({EdSelKind::Sound, i}, mkBias);
+    for (int i = 0; i < static_cast<int>(level_.props.size()); ++i) test({EdSelKind::Prop, i}, propBias);
+    for (int i = 0; i < static_cast<int>(level_.brushes.size()); ++i) test({EdSelKind::Brush, i}, 0.0f);
     return best;
 }
 
@@ -723,7 +809,7 @@ bool LevelEditor::surfacePoint(float x, float y, Vec3& p, float planeY) const {
         } else {
             float t;
             Vec3 n;
-            EdSel s = pick(o, d, t, n);
+            EdSel s = pick(o, d, t, n, {}, true);
             Vec3 mn, mx;
             if ((s.kind == EdSelKind::Brush || s.kind == EdSelKind::Prop) && selectionBounds(s, mn, mx)) {
                 p = o + d * t;
@@ -1149,8 +1235,18 @@ bool LevelEditor::cutOpening(float x, float y, bool door) {
 std::vector<Brush> LevelEditor::previewBrushes() const {
     if (drag_ == Drag::Place) return brushesFromDrag(dragA_, dragB_);
     if (drag_ == Drag::ResizeBrush) return {resizeBrush_};
-    if (drag_ == Drag::Move || (drag_ == Drag::Elevate && sel_.kind == EdSelKind::Brush)) {
+    if (drag_ == Drag::Move || drag_ == Drag::AxisMove || (drag_ == Drag::Elevate && sel_.kind == EdSelKind::Brush)) {
         std::vector<Brush> v;
+        if (drag_ == Drag::AxisMove || (drag_ == Drag::Elevate && multiOrig_.size() > 1)) {
+            for (const MultiOrig& mo : multiOrig_) {
+                if (mo.s.kind != EdSelKind::Brush) continue;
+                Brush b = mo.brush;
+                b.mn += moveDelta_;
+                b.mx += moveDelta_;
+                v.push_back(b);
+            }
+            return v;
+        }
         if (moveGroup_.empty()) {
             Brush b = moveOrig_;
             b.mn += moveDelta_;
@@ -1344,7 +1440,7 @@ bool LevelEditor::propAt(float x, float y, const MapProp& base, int skip, MapPro
     float t = 0.0f;
     screenRay(x, y, o, d);
     out = base;
-    EdSel s = pick(o, d, t, n, skip >= 0 ? EdSel{EdSelKind::Prop, skip} : EdSel{});
+    EdSel s = pick(o, d, t, n, skip >= 0 ? EdSel{EdSelKind::Prop, skip} : EdSel{}, true);
     // Markers (spawns, sites, lights) don't hold props up: look past them to the floor.
     if (s.kind != EdSelKind::Brush && s.kind != EdSelKind::Prop) s = EdSel{};
     Vec3 mn, mx;
@@ -1395,7 +1491,8 @@ bool LevelEditor::propAt(float x, float y, const MapProp& base, int skip, MapPro
 }
 
 bool LevelEditor::previewProp(MapProp& out) const {
-    if (drag_ == Drag::MoveProp || drag_ == Drag::ResizeProp || (drag_ == Drag::Elevate && sel_.kind == EdSelKind::Prop)) {
+    if (drag_ == Drag::MoveProp || drag_ == Drag::ResizeProp ||
+        ((drag_ == Drag::Elevate || drag_ == Drag::AxisMove) && sel_.kind == EdSelKind::Prop)) {
         if (drag_ == Drag::MoveProp && !moveStarted_) return false;
         out = moveProp_;
         return true;
@@ -1407,11 +1504,13 @@ bool LevelEditor::previewProp(MapProp& out) const {
 
 void LevelEditor::setPropType(PropType t) {
     propType_ = t;
+    propArmed_ = (t != PropType::Model) || (propTpl_[3].variant >= 0);
     if (sel_.kind == EdSelKind::Prop) {
         MapProp& p = level_.props[sel_.index];
         if (p.type != t) {
             pushUndo();
             MapProp q = propTpl_[static_cast<int>(t)];
+            if (q.type == PropType::Model && q.variant < 0 && !propModels().empty()) q.variant = 0;
             q.x = p.x;
             q.y = p.y;
             q.z = p.z;
@@ -1437,6 +1536,7 @@ void LevelEditor::setPropModel(int index) {
     if (index < 0 || index >= static_cast<int>(propModels().size())) return;
     propTpl_[3].variant = index;
     propType_ = PropType::Model;
+    propArmed_ = true;
     if (sel_.kind == EdSelKind::Prop && level_.props[sel_.index].type == PropType::Model) {
         MapProp& p = level_.props[sel_.index];
         if (p.variant != index) {
@@ -1458,9 +1558,13 @@ void LevelEditor::mouseDown(float x, float y, bool shift, bool) {
         renaming_ = false;
         return;
     }
+    if (searchFocused_) {
+        searchFocused_ = false;
+    }
     if (openDialog || newDialog) return;
     mouseX_ = x;
     mouseY_ = y;
+    snapGuides_.clear();
     if (tool_ == EdTool::Select) {
         if (sel_.valid()) {
             EdHandle h = pickHandle(x, y);
@@ -1475,9 +1579,32 @@ void LevelEditor::mouseDown(float x, float y, bool shift, bool) {
                 resizeGrabPos_ = (resizeOrigMn_ + resizeOrigMx_) * 0.5f;
                 for (const auto& [hk, hp] : handles)
                     if (hk == h) resizeGrabPos_ = hp;
+                if (h == EdHandle::AxisX || h == EdHandle::AxisZ) {
+                    activeAxis_ = (h == EdHandle::AxisX) ? 0 : 2;
+                    axisGrabCoord_ = (activeAxis_ == 0) ? resizeGrabPos_.x : resizeGrabPos_.z;
+                    axisRayCoord(x, y, resizeGrabPos_, activeAxis_, axisGrabCoord_);
+                    syncMultiWithSel();
+                    snapshotMultiOrig();
+                    if (sel_.kind == EdSelKind::Brush) {
+                        moveOrig_ = level_.brushes[sel_.index];
+                        resizeBrush_ = moveOrig_;
+                    } else if (sel_.kind == EdSelKind::Prop) {
+                        resizePropOrig_ = level_.props[sel_.index];
+                        moveProp_ = resizePropOrig_;
+                        moveStarted_ = true;
+                    } else {
+                        movePointPos_ = pointOf(sel_);
+                    }
+                    moveDelta_ = {};
+                    drag_ = Drag::AxisMove;
+                    return;
+                }
                 if (h == EdHandle::ElevateY) {
+                    activeAxis_ = 1;
                     elevateGrabY_ = resizeGrabPos_.y;
                     verticalRayY(x, y, resizeGrabPos_, elevateGrabY_);
+                    syncMultiWithSel();
+                    snapshotMultiOrig();
                     if (sel_.kind == EdSelKind::Brush) {
                         moveOrig_ = level_.brushes[sel_.index];
                         resizeBrush_ = moveOrig_;
@@ -1528,9 +1655,27 @@ void LevelEditor::mouseDown(float x, float y, bool shift, bool) {
         float t;
         screenRay(x, y, o, d);
         EdSel s = pick(o, d, t, n);
-        sel_ = s;
+        if (shift && s.valid()) {
+            toggleMultiSelect(s);
+            activeHandle_ = EdHandle::None;
+            return;
+        }
+        if (!s.valid()) {
+            if (!shift) clearSelection();
+            activeHandle_ = EdHandle::None;
+            marqueeX0_ = marqueeX1_ = x;
+            marqueeY0_ = marqueeY1_ = y;
+            drag_ = Drag::Marquee;
+            return;
+        }
+        if (!isSelected(s)) {
+            sel_ = s;
+            multiSel_ = {s};
+        } else {
+            sel_ = s;
+            syncMultiWithSel();
+        }
         activeHandle_ = EdHandle::None;
-        if (!s.valid()) return;
         if (s.kind == EdSelKind::Prop) {
             moveProp_ = level_.props[s.index];
             moveStarted_ = false;
@@ -1564,6 +1709,22 @@ void LevelEditor::mouseDown(float x, float y, bool shift, bool) {
         return;
     }
     if (tool_ == EdTool::Prop) {
+        if (!propArmed_ || (propType_ == PropType::Model && propTpl_[3].variant < 0)) {
+            // Asset unselected via Esc while library stays open: let clicking pick/move existing props instead of placing.
+            Vec3 o, d, n;
+            float t;
+            screenRay(x, y, o, d);
+            EdSel s = pick(o, d, t, n);
+            sel_ = (s.kind == EdSelKind::Prop) ? s : EdSel{};
+            if (sel_.kind == EdSelKind::Prop) {
+                moveProp_ = level_.props[sel_.index];
+                moveStarted_ = false;
+                pressX_ = x;
+                pressY_ = y;
+                drag_ = Drag::MoveProp;
+            }
+            return;
+        }
         MapProp pr;
         if (!propAt(x, y, propTemplate(), -1, pr)) return;
         if (level_.props.size() >= prop::kMaxProps) {
@@ -1611,6 +1772,9 @@ void LevelEditor::mouseMove(float x, float y) {
         if (surfacePoint(x, y, p, std::max(0.0f, dragPlaneY_))) {
             Vec3 ref{p.x - grabOffset_.x, 0.0f, p.z - grabOffset_.z};
             moveDelta_ = Vec3{snap(ref.x) - moveOrig_.mn.x, 0.0f, snap(ref.z) - moveOrig_.mn.z};
+            Vec3 snapAdj = computeSnapGuidesForBounds(moveOrig_.mn + moveDelta_, moveOrig_.mx + moveDelta_, true, true);
+            moveDelta_.x += snapAdj.x;
+            moveDelta_.z += snapAdj.z;
         }
         break;
     case Drag::MovePoint: {
@@ -1711,22 +1875,51 @@ void LevelEditor::mouseMove(float x, float y) {
         float curY = elevateGrabY_;
         if (!verticalRayY(x, y, resizeGrabPos_, curY)) break;
         float dy = snap(curY - elevateGrabY_);
+        moveDelta_ = {0.0f, dy, 0.0f};
         if (sel_.kind == EdSelKind::Brush) {
             dy = std::max(dy, -resizeOrigMn_.y);
-            moveDelta_ = {0.0f, dy, 0.0f};
+            moveDelta_.y = dy;
             resizeBrush_ = moveOrig_;
             resizeBrush_.mn.y += dy;
             resizeBrush_.mx.y += dy;
         } else if (sel_.kind == EdSelKind::Prop) {
             moveProp_ = resizePropOrig_;
             moveProp_.y = std::max(0.0f, resizePropOrig_.y + dy);
+            moveDelta_.y = moveProp_.y - resizePropOrig_.y;
         } else {
             Vec3 orig = pointOf(sel_);
             float minY = (sel_.kind == EdSelKind::Light || sel_.kind == EdSelKind::Sound) ? 0.1f : 0.0f;
             movePointPos_ = {orig.x, std::max(minY, orig.y + dy), orig.z};
+            moveDelta_.y = movePointPos_.y - orig.y;
         }
         break;
     }
+    case Drag::AxisMove: {
+        float cur = axisGrabCoord_;
+        if (!axisRayCoord(x, y, resizeGrabPos_, activeAxis_, cur)) break;
+        float d = snap(cur - axisGrabCoord_);
+        moveDelta_ = (activeAxis_ == 0) ? Vec3{d, 0.0f, 0.0f} : Vec3{0.0f, 0.0f, d};
+        Vec3 snapAdj = computeSnapGuidesForBounds(resizeOrigMn_ + moveDelta_, resizeOrigMx_ + moveDelta_,
+                                                  activeAxis_ == 0, activeAxis_ == 2);
+        if (activeAxis_ == 0) moveDelta_.x += snapAdj.x;
+        else moveDelta_.z += snapAdj.z;
+        if (sel_.kind == EdSelKind::Brush) {
+            resizeBrush_ = moveOrig_;
+            resizeBrush_.mn += moveDelta_;
+            resizeBrush_.mx += moveDelta_;
+        } else if (sel_.kind == EdSelKind::Prop) {
+            moveProp_ = resizePropOrig_;
+            moveProp_.x += moveDelta_.x;
+            moveProp_.z += moveDelta_.z;
+        } else if (sel_.valid()) {
+            movePointPos_ = pointOf(sel_) + moveDelta_;
+        }
+        break;
+    }
+    case Drag::Marquee:
+        marqueeX1_ = x;
+        marqueeY1_ = y;
+        break;
     default: break;
     }
 }
@@ -1735,6 +1928,7 @@ void LevelEditor::mouseUp(float, float) {
     Drag d = drag_;
     drag_ = Drag::None;
     activeHandle_ = EdHandle::None;
+    snapGuides_.clear();
     if (d == Drag::Place) {
         std::vector<Brush> add = brushesFromDrag(dragA_, dragB_);
         if (add.empty()) return;
@@ -1836,6 +2030,13 @@ void LevelEditor::mouseUp(float, float) {
         level_.sites[sel_.index].radius = resizeSiteCurR_;
         modified();
     } else if (d == Drag::Elevate) {
+        if (multiOrig_.size() > 1) {
+            if (std::fabs(moveDelta_.y) < 1e-4f) return;
+            pushUndo();
+            applyDeltaToMulti({0.0f, moveDelta_.y, 0.0f});
+            modified();
+            return;
+        }
         if (sel_.kind == EdSelKind::Brush && sel_.index < static_cast<int>(level_.brushes.size())) {
             if (std::fabs(moveDelta_.y) < 1e-4f) return;
             pushUndo();
@@ -1861,6 +2062,43 @@ void LevelEditor::mouseUp(float, float) {
             setPointOf(sel_, movePointPos_);
             modified();
         }
+    } else if (d == Drag::AxisMove) {
+        if (length(moveDelta_) < 1e-4f) return;
+        pushUndo();
+        applyDeltaToMulti(moveDelta_);
+        char mb[64];
+        std::snprintf(mb, sizeof(mb), "Moved %zu asset%s %c: %+.2f m", std::max<size_t>(1, multiOrig_.size()),
+                      multiOrig_.size() > 1 ? "s" : "", activeAxis_ == 0 ? 'X' : 'Z',
+                      activeAxis_ == 0 ? moveDelta_.x : moveDelta_.z);
+        flash(mb);
+        modified();
+    } else if (d == Drag::Marquee) {
+        const float x0 = std::min(marqueeX0_, marqueeX1_), x1 = std::max(marqueeX0_, marqueeX1_);
+        const float y0 = std::min(marqueeY0_, marqueeY1_), y1 = std::max(marqueeY0_, marqueeY1_);
+        if ((x1 - x0) < 6.0f && (y1 - y0) < 6.0f) return;
+        auto tryCollect = [&](EdSel s) {
+            if (!passesFilter(s, false)) return;
+            Vec3 mn, mx;
+            if (!selectionBounds(s, mn, mx)) return;
+            Vec3 c = (mn + mx) * 0.5f;
+            float sx = 0.0f, sy = 0.0f;
+            if (worldToView(c, sx, sy) && sx >= x0 && sx <= x1 && sy >= y0 && sy <= y1) {
+                if (!isSelected(s)) multiSel_.push_back(s);
+            }
+        };
+        for (int i = 0; i < static_cast<int>(level_.props.size()); ++i) tryCollect({EdSelKind::Prop, i});
+        for (int i = 0; i < static_cast<int>(level_.brushes.size()); ++i) tryCollect({EdSelKind::Brush, i});
+        for (int i = 0; i < static_cast<int>(level_.lights.size()); ++i) tryCollect({EdSelKind::Light, i});
+        for (int i = 0; i < static_cast<int>(level_.spawnsT.size()); ++i) tryCollect({EdSelKind::SpawnT, i});
+        for (int i = 0; i < static_cast<int>(level_.spawnsCT.size()); ++i) tryCollect({EdSelKind::SpawnCT, i});
+        for (int i = 0; i < static_cast<int>(level_.sounds.size()); ++i) tryCollect({EdSelKind::Sound, i});
+        if (!multiSel_.empty()) {
+            sel_ = multiSel_.back();
+            char mb[96];
+            std::snprintf(mb, sizeof(mb), "Selected %zu asset%s  (Drag X/Y/Z arrows · G Floor · Ctrl+D Dup · Del)",
+                          multiSel_.size(), multiSel_.size() == 1 ? "" : "s");
+            flash(mb);
+        }
     }
 }
 
@@ -1872,7 +2110,8 @@ void LevelEditor::setTool(EdTool t) {
     tool_ = t;
     drag_ = Drag::None;
     hoverHandle_ = activeHandle_ = EdHandle::None;
-    if (t != EdTool::Select) sel_ = EdSel{};
+    if (t != EdTool::Select) clearSelection();
+    if (t == EdTool::Prop) propArmed_ = (propType_ != PropType::Model) || (propTpl_[3].variant >= 0);
 }
 
 void LevelEditor::setMaterial(SurfaceMat m) {
@@ -2052,67 +2291,111 @@ void LevelEditor::rotateSelection() {
 }
 
 void LevelEditor::deleteSelection() {
-    if (!sel_.valid()) return;
+    syncMultiWithSel();
+    if (multiSel_.empty()) return;
     pushUndo();
-    switch (sel_.kind) {
-    case EdSelKind::Brush: level_.brushes.erase(level_.brushes.begin() + sel_.index); break;
-    case EdSelKind::SpawnT: level_.spawnsT.erase(level_.spawnsT.begin() + sel_.index); break;
-    case EdSelKind::SpawnCT: level_.spawnsCT.erase(level_.spawnsCT.begin() + sel_.index); break;
-    case EdSelKind::Site: level_.hasSite[sel_.index] = false; break;
-    case EdSelKind::Light: level_.lights.erase(level_.lights.begin() + sel_.index); break;
-    case EdSelKind::Sound: level_.sounds.erase(level_.sounds.begin() + sel_.index); break;
-    case EdSelKind::Prop: level_.props.erase(level_.props.begin() + sel_.index); break;
-    default: break;
+    // Sort descending by index within each EdSelKind so erasing never invalidates earlier indices!
+    std::vector<EdSel> items = multiSel_;
+    std::sort(items.begin(), items.end(), [](const EdSel& a, const EdSel& b) {
+        if (a.kind != b.kind) return static_cast<int>(a.kind) < static_cast<int>(b.kind);
+        return a.index > b.index;
+    });
+    const size_t n = items.size();
+    for (const EdSel& s : items) {
+        switch (s.kind) {
+        case EdSelKind::Brush:
+            if (s.index >= 0 && s.index < static_cast<int>(level_.brushes.size())) level_.brushes.erase(level_.brushes.begin() + s.index);
+            break;
+        case EdSelKind::SpawnT:
+            if (s.index >= 0 && s.index < static_cast<int>(level_.spawnsT.size())) level_.spawnsT.erase(level_.spawnsT.begin() + s.index);
+            break;
+        case EdSelKind::SpawnCT:
+            if (s.index >= 0 && s.index < static_cast<int>(level_.spawnsCT.size())) level_.spawnsCT.erase(level_.spawnsCT.begin() + s.index);
+            break;
+        case EdSelKind::Site:
+            if (s.index >= 0 && s.index <= 1) level_.hasSite[s.index] = false;
+            break;
+        case EdSelKind::Light:
+            if (s.index >= 0 && s.index < static_cast<int>(level_.lights.size())) level_.lights.erase(level_.lights.begin() + s.index);
+            break;
+        case EdSelKind::Sound:
+            if (s.index >= 0 && s.index < static_cast<int>(level_.sounds.size())) level_.sounds.erase(level_.sounds.begin() + s.index);
+            break;
+        case EdSelKind::Prop:
+            if (s.index >= 0 && s.index < static_cast<int>(level_.props.size())) level_.props.erase(level_.props.begin() + s.index);
+            break;
+        default: break;
+        }
     }
-    sel_ = EdSel{};
-    flash("Deleted");
+    clearSelection();
+    if (n > 1) flash("Deleted " + std::to_string(n) + " assets  (Ctrl+Z to undo)");
+    else flash("Deleted");
     modified();
 }
 
 void LevelEditor::duplicateSelection() {
-    if (!sel_.valid()) return;
+    syncMultiWithSel();
+    if (multiSel_.empty()) return;
     pushUndo();
-    if (sel_.kind == EdSelKind::Brush) {
-        Brush b = level_.brushes[sel_.index];
-        float w = b.mx.x - b.mn.x;
-        Vec3 off = rightDir();
-        off = std::fabs(off.x) >= std::fabs(off.z) ? Vec3{(off.x >= 0 ? 1.0f : -1.0f) * std::max(grid_, w), 0, 0}
-                                                    : Vec3{0, 0, (off.z >= 0 ? 1.0f : -1.0f) * std::max(grid_, b.mx.z - b.mn.z)};
-        b.mn += off;
-        b.mx += off;
-        b.group = 0;
-        b.inModel = false; // the model has nothing there: a copy is a new box, drawn in play
-        level_.brushes.push_back(b);
-        sel_ = {EdSelKind::Brush, static_cast<int>(level_.brushes.size()) - 1};
-    } else if (sel_.kind == EdSelKind::SpawnT || sel_.kind == EdSelKind::SpawnCT) {
-        auto& v = sel_.kind == EdSelKind::SpawnT ? level_.spawnsT : level_.spawnsCT;
-        SpawnPoint sp = v[sel_.index];
-        sp.x += 1.5f;
-        v.push_back(sp);
-        sel_.index = static_cast<int>(v.size()) - 1;
-    } else if (sel_.kind == EdSelKind::Sound) {
-        MapSound sd = level_.sounds[sel_.index];
-        sd.pos += snapXZ(rightDir() * 2.0f);
-        level_.sounds.push_back(sd);
-        sel_.index = static_cast<int>(level_.sounds.size()) - 1;
-    } else if (sel_.kind == EdSelKind::Light) {
-        MapLight l = level_.lights[sel_.index];
-        l.pos += snapXZ(rightDir() * 2.0f);
-        level_.lights.push_back(l);
-        sel_.index = static_cast<int>(level_.lights.size()) - 1;
-    } else if (sel_.kind == EdSelKind::Prop) {
-        if (level_.props.size() >= prop::kMaxProps) return;
-        MapProp pr = level_.props[sel_.index];
-        MapBox c = propCollider(pr);
-        Vec3 r = rightDir();
-        if (std::fabs(r.x) >= std::fabs(r.z)) pr.x += (r.x >= 0 ? 1.0f : -1.0f) * (c.maxX - c.minX + kPropGap);
-        else pr.z += (r.z >= 0 ? 1.0f : -1.0f) * (c.maxZ - c.minZ + kPropGap);
-        pr.seed = newSeed();
-        settleProp(pr, -1);
-        level_.props.push_back(pr);
-        sel_.index = static_cast<int>(level_.props.size()) - 1;
+    std::vector<EdSel> created;
+    Vec3 r = rightDir();
+    Vec3 groupOff = std::fabs(r.x) >= std::fabs(r.z) ? Vec3{(r.x >= 0 ? 1.0f : -1.0f) * std::max(grid_, 1.5f), 0.0f, 0.0f}
+                                                     : Vec3{0.0f, 0.0f, (r.z >= 0 ? 1.0f : -1.0f) * std::max(grid_, 1.5f)};
+    const bool multi = multiSel_.size() > 1;
+    for (const EdSel& s : multiSel_) {
+        if (s.kind == EdSelKind::Brush && s.index < static_cast<int>(level_.brushes.size())) {
+            Brush b = level_.brushes[s.index];
+            Vec3 off = multi ? groupOff
+                             : (std::fabs(r.x) >= std::fabs(r.z)
+                                    ? Vec3{(r.x >= 0 ? 1.0f : -1.0f) * std::max(grid_, b.mx.x - b.mn.x), 0, 0}
+                                    : Vec3{0, 0, (r.z >= 0 ? 1.0f : -1.0f) * std::max(grid_, b.mx.z - b.mn.z)});
+            b.mn += off;
+            b.mx += off;
+            b.group = 0;
+            b.inModel = false;
+            level_.brushes.push_back(b);
+            created.push_back({EdSelKind::Brush, static_cast<int>(level_.brushes.size()) - 1});
+        } else if (s.kind == EdSelKind::SpawnT || s.kind == EdSelKind::SpawnCT) {
+            auto& v = s.kind == EdSelKind::SpawnT ? level_.spawnsT : level_.spawnsCT;
+            if (s.index < static_cast<int>(v.size())) {
+                SpawnPoint sp = v[s.index];
+                sp.x += multi ? groupOff.x : 1.5f;
+                sp.z += multi ? groupOff.z : 0.0f;
+                v.push_back(sp);
+                created.push_back({s.kind, static_cast<int>(v.size()) - 1});
+            }
+        } else if (s.kind == EdSelKind::Sound && s.index < static_cast<int>(level_.sounds.size())) {
+            MapSound sd = level_.sounds[s.index];
+            sd.pos += multi ? groupOff : snapXZ(r * 2.0f);
+            level_.sounds.push_back(sd);
+            created.push_back({EdSelKind::Sound, static_cast<int>(level_.sounds.size()) - 1});
+        } else if (s.kind == EdSelKind::Light && s.index < static_cast<int>(level_.lights.size())) {
+            MapLight l = level_.lights[s.index];
+            l.pos += multi ? groupOff : snapXZ(r * 2.0f);
+            level_.lights.push_back(l);
+            created.push_back({EdSelKind::Light, static_cast<int>(level_.lights.size()) - 1});
+        } else if (s.kind == EdSelKind::Prop && s.index < static_cast<int>(level_.props.size())) {
+            if (level_.props.size() >= prop::kMaxProps) continue;
+            MapProp pr = level_.props[s.index];
+            if (multi) {
+                pr.x += groupOff.x;
+                pr.z += groupOff.z;
+            } else {
+                MapBox c = propCollider(pr);
+                if (std::fabs(r.x) >= std::fabs(r.z)) pr.x += (r.x >= 0 ? 1.0f : -1.0f) * (c.maxX - c.minX + kPropGap);
+                else pr.z += (r.z >= 0 ? 1.0f : -1.0f) * (c.maxZ - c.minZ + kPropGap);
+            }
+            pr.seed = newSeed();
+            if (!multi) settleProp(pr, -1);
+            level_.props.push_back(pr);
+            created.push_back({EdSelKind::Prop, static_cast<int>(level_.props.size()) - 1});
+        }
     }
-    flash("Duplicated");
+    if (!created.empty()) {
+        multiSel_ = created;
+        sel_ = created.back();
+    }
+    flash(created.size() > 1 ? ("Duplicated " + std::to_string(created.size()) + " assets") : "Duplicated");
     modified();
 }
 
@@ -2129,6 +2412,24 @@ void LevelEditor::cycleGround() {
     modified();
 }
 
+void LevelEditor::cycleMood(int dir) {
+    pushUndo();
+    int cur = level_.defaultMood + 1; // 0=Auto, 1=Daylight, 2=Golden, 3=Overcast, 4=Night Ops
+    cur = (cur + (dir >= 0 ? 1 : 4)) % 5;
+    level_.defaultMood = cur - 1;
+    modified();
+    flash(std::string("Map lighting preset: ") + moodPresetLabel(level_.defaultMood));
+}
+
+void LevelEditor::cycleWeather(int dir) {
+    pushUndo();
+    int cur = level_.defaultWeather + 1; // 0=Auto, 1=Clear, 2=Rain, 3=Sandstorm, 4=Mist
+    cur = (cur + (dir >= 0 ? 1 : 4)) % 5;
+    level_.defaultWeather = cur - 1;
+    modified();
+    flash(std::string("Map weather preset: ") + weatherPresetLabel(level_.defaultWeather));
+}
+
 void LevelEditor::toggleLightingPreview() {
     bakedPreview = !bakedPreview;
     worldDirty = true;
@@ -2138,8 +2439,180 @@ void LevelEditor::toggleLightingPreview() {
 
 void LevelEditor::toggleModelView() {
     showModel = !showModel;
-    flash(showModel ? "Showing the level's model as it looks in play, with its collision boxes outlined"
-                    : "Showing only the collision boxes (what players walk on and are blocked by)");
+    flash(showModel ? "Showing the 3D map model cleanly (toggle COLLIDERS to inspect collision boxes)"
+                    : "Showing collision boxes solid (all map brushes selectable)");
+}
+
+void LevelEditor::toggleColliders() {
+    showColliders = !showColliders;
+    flash(showColliders ? "Model collision wireframes ON (model brushes selectable)"
+                        : "Model collision wireframes OFF (clean view: click props/assets directly)");
+}
+
+void LevelEditor::toggleMarkers() {
+    showMarkers = !showMarkers;
+    if (!showMarkers && sel_.valid() && sel_.kind != EdSelKind::Brush && sel_.kind != EdSelKind::Prop) sel_ = EdSel{};
+    flash(showMarkers ? "Spawn, light & sound markers visible" : "Markers hidden (clean geometry & asset view)");
+}
+
+void LevelEditor::setSelFilter(EdSelFilter f) {
+    selFilter_ = f;
+    if (sel_.valid() && !passesFilter(sel_, false)) sel_ = EdSel{};
+    flash(std::string("Pick filter: ") + selFilterName(f));
+}
+
+void LevelEditor::toggleOutliner() {
+    outlinerOpen = !outlinerOpen;
+    outlinerPage = 0;
+}
+
+void LevelEditor::setOutlinerTab(int tab) {
+    outlinerTab = std::clamp(tab, 0, 4);
+    outlinerPage = 0;
+}
+
+void LevelEditor::pageOutliner(int dir) {
+    outlinerPage = std::max(0, outlinerPage + (dir >= 0 ? 1 : -1));
+}
+
+std::string LevelEditor::describeSel(const EdSel& s) const {
+    if (!s.valid()) return "";
+    char buf[128];
+    switch (s.kind) {
+    case EdSelKind::Prop: {
+        if (s.index < 0 || s.index >= static_cast<int>(level_.props.size())) return "Prop";
+        const MapProp& p = level_.props[s.index];
+        if (const PropModelDef* md = propModelOf(p))
+            std::snprintf(buf, sizeof(buf), "%s (#%d)", md->label.c_str(), s.index + 1);
+        else
+            std::snprintf(buf, sizeof(buf), "%s (#%d)",
+                          p.type == PropType::Drum ? "Oil Drum" : p.type == PropType::PalletStack ? "Pallet Stack" : p.type == PropType::Door ? "Door" : "Sandbags",
+                          s.index + 1);
+        return buf;
+    }
+    case EdSelKind::Brush: {
+        if (s.index < 0 || s.index >= static_cast<int>(level_.brushes.size())) return "Brush";
+        const Brush& b = level_.brushes[s.index];
+        const char* t = b.type == BrushType::Stairs ? "Stairs" : b.type == BrushType::Ramp ? "Ramp" : b.type == BrushType::Cylinder ? "Pillar"
+                        : b.kind == BoxKind::Crate ? "Cover" : b.kind == BoxKind::Platform ? "Floor" : "Wall";
+        std::snprintf(buf, sizeof(buf), "%s %s (#%d)%s", materialLabel(b.mat), t, s.index + 1, b.inModel ? " [Collider]" : "");
+        return buf;
+    }
+    case EdSelKind::SpawnT:
+        std::snprintf(buf, sizeof(buf), "Team A Spawn #%d", s.index + 1);
+        return buf;
+    case EdSelKind::SpawnCT:
+        std::snprintf(buf, sizeof(buf), "Team B Spawn #%d", s.index + 1);
+        return buf;
+    case EdSelKind::Site:
+        return s.index == 0 ? "Bombsite A" : "Bombsite B";
+    case EdSelKind::Light:
+        std::snprintf(buf, sizeof(buf), "Light #%d", s.index + 1);
+        return buf;
+    case EdSelKind::Sound:
+        if (s.index >= 0 && s.index < static_cast<int>(level_.sounds.size())) {
+            std::snprintf(buf, sizeof(buf), "Sound: %s (#%d)", ambientLabel(level_.sounds[s.index].kind), s.index + 1);
+            return buf;
+        }
+        return "Sound";
+    default: return "";
+    }
+}
+
+void LevelEditor::selectObject(EdSel s, bool focusCamera) {
+    if (!s.valid()) return;
+    if (s.kind == EdSelKind::Brush && s.index >= static_cast<int>(level_.brushes.size())) return;
+    if (s.kind == EdSelKind::Prop && s.index >= static_cast<int>(level_.props.size())) return;
+    if (s.kind == EdSelKind::Light && s.index >= static_cast<int>(level_.lights.size())) return;
+    if (s.kind == EdSelKind::Sound && s.index >= static_cast<int>(level_.sounds.size())) return;
+    if (s.kind == EdSelKind::SpawnT && s.index >= static_cast<int>(level_.spawnsT.size())) return;
+    if (s.kind == EdSelKind::SpawnCT && s.index >= static_cast<int>(level_.spawnsCT.size())) return;
+    if (s.kind == EdSelKind::Site && (s.index < 0 || s.index > 1 || !level_.hasSite[s.index])) return;
+    tool_ = EdTool::Select;
+    sel_ = s;
+    multiSel_ = {s};
+    hoverHandle_ = activeHandle_ = EdHandle::None;
+    if (focusCamera) setCamPreset(EdCamPreset::Focus);
+    flash("Selected " + describeSel(s));
+}
+
+void LevelEditor::deleteObject(EdSel s) {
+    if (!s.valid()) return;
+    std::string label = describeSel(s);
+    sel_ = s;
+    multiSel_ = {s};
+    deleteSelection();
+    if (!label.empty()) flash("Removed " + label + "  (Ctrl+Z to undo)");
+}
+
+void LevelEditor::dropSelectionToFloor() {
+    syncMultiWithSel();
+    if (multiSel_.empty()) return;
+    pushUndo();
+    for (const EdSel& s : multiSel_) {
+        Vec3 mn, mx;
+        if (!selectionBounds(s, mn, mx)) continue;
+        const float cx = (mn.x + mx.x) * 0.5f, cz = (mn.z + mx.z) * 0.5f;
+        float floorY = 0.0f;
+        for (int i = 0; i < static_cast<int>(level_.brushes.size()); ++i) {
+            if (s.kind == EdSelKind::Brush && i == s.index) continue;
+            const Brush& b = level_.brushes[i];
+            if (cx < b.mn.x || cx > b.mx.x || cz < b.mn.z || cz > b.mx.z) continue;
+            if (b.mx.y <= mn.y + 0.08f && b.mx.y > floorY) floorY = b.mx.y;
+        }
+        if (s.kind == EdSelKind::Brush && s.index < static_cast<int>(level_.brushes.size())) {
+            Brush& b = level_.brushes[s.index];
+            float h = b.mx.y - b.mn.y;
+            b.mn.y = floorY;
+            b.mx.y = floorY + h;
+        } else if (s.kind == EdSelKind::Prop && s.index < static_cast<int>(level_.props.size())) {
+            level_.props[s.index].y = floorY;
+        } else {
+            Vec3 p = pointOf(s);
+            p.y = (s.kind == EdSelKind::Light) ? (floorY + 2.4f) : (s.kind == EdSelKind::Sound ? floorY + 1.5f : floorY);
+            setPointOf(s, p);
+        }
+    }
+    modified();
+    if (multiSel_.size() > 1) flash("Snapped " + std::to_string(multiSel_.size()) + " assets to floor");
+    else flash("Snapped " + describeSel(sel_) + " to floor");
+}
+
+void LevelEditor::cyclePickAtCursor() {
+    Vec3 o, d;
+    screenRay(mouseX_, mouseY_, o, d);
+    std::vector<std::pair<float, EdSel>> hits;
+    auto collect = [&](EdSel s) {
+        if (!passesFilter(s, false)) return;
+        Vec3 mn, mx, n;
+        float t;
+        if (selectionBounds(s, mn, mx) && rayBox(o, d, mn, mx, t, n)) hits.push_back({t, s});
+    };
+    for (int i = 0; i < static_cast<int>(level_.spawnsT.size()); ++i) collect({EdSelKind::SpawnT, i});
+    for (int i = 0; i < static_cast<int>(level_.spawnsCT.size()); ++i) collect({EdSelKind::SpawnCT, i});
+    for (int i = 0; i < 2; ++i) collect({EdSelKind::Site, i});
+    for (int i = 0; i < static_cast<int>(level_.lights.size()); ++i) collect({EdSelKind::Light, i});
+    for (int i = 0; i < static_cast<int>(level_.sounds.size()); ++i) collect({EdSelKind::Sound, i});
+    for (int i = 0; i < static_cast<int>(level_.props.size()); ++i) collect({EdSelKind::Prop, i});
+    for (int i = 0; i < static_cast<int>(level_.brushes.size()); ++i) collect({EdSelKind::Brush, i});
+    if (hits.empty()) {
+        flash("No assets under cursor");
+        return;
+    }
+    std::sort(hits.begin(), hits.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    int next = 0;
+    for (size_t i = 0; i < hits.size(); ++i) {
+        if (hits[i].second == sel_) {
+            next = static_cast<int>((i + 1) % hits.size());
+            break;
+        }
+    }
+    tool_ = EdTool::Select;
+    sel_ = hits[next].second;
+    hoverHandle_ = activeHandle_ = EdHandle::None;
+    char msg[160];
+    std::snprintf(msg, sizeof(msg), "Picked %d/%zu: %s", next + 1, hits.size(), describeSel(sel_).c_str());
+    flash(msg);
 }
 
 void LevelEditor::beginRename() {
@@ -2182,8 +2655,24 @@ bool LevelEditor::keyPress(int vk, bool ctrl, bool shift) {
         }
         return true;
     }
+    if (searchFocused_) {
+        if (vk == VK_RETURN || vk == VK_ESCAPE) {
+            searchFocused_ = false;
+        } else if (vk == VK_BACK) {
+            if (!searchQuery_.empty()) {
+                searchQuery_.pop_back();
+                objPage_ = 0;
+                outlinerPage = 0;
+            }
+        }
+        return true;
+    }
     if (openDialog) {
-        if (vk == VK_ESCAPE) openDialog = false;
+        if (vk == VK_ESCAPE) {
+            openDialog = false;
+            deleteArmIndex = -1;
+            openArmIndex = -1;
+        }
         return true;
     }
     if (newDialog) {
@@ -2224,6 +2713,8 @@ bool LevelEditor::keyPress(int vk, bool ctrl, bool shift) {
     case '0': setTool(EdTool::Prop); return true;
     case 'R': rotateSelection(); return true;
     case 'F': setCamPreset(EdCamPreset::Focus); return true;
+    case 'G': dropSelectionToFloor(); return true;
+    case VK_TAB: cyclePickAtCursor(); return true;
     case VK_F1: setCamPreset(EdCamPreset::Free3D); return true;
     case VK_F2: setCamPreset(EdCamPreset::TopFloor); return true;
     case VK_F3: setCamPreset(EdCamPreset::Wall34); return true;
@@ -2249,13 +2740,33 @@ bool LevelEditor::keyPress(int vk, bool ctrl, bool shift) {
         if (drag_ != Drag::None) {
             drag_ = Drag::None;
             activeHandle_ = EdHandle::None;
+        } else if (tool_ == EdTool::Prop) {
+            // Unselect the active prop/asset without closing the Asset Library / Props panel.
+            const bool hadSel = sel_.valid();
+            const bool hadArmed = propArmed_ || (propType_ == PropType::Model && propTpl_[3].variant >= 0);
+            sel_ = EdSel{};
+            hoverHandle_ = EdHandle::None;
+            propArmed_ = false;
+            ghostValid_ = false;
+            if (propType_ == PropType::Model) propTpl_[3].variant = -1;
+            if (hadSel || hadArmed) flash("Asset unselected (Asset Library stays open)");
+        } else if (sel_.kind == EdSelKind::Prop && sel_.index >= 0 && sel_.index < static_cast<int>(level_.props.size()) &&
+                   level_.props[sel_.index].type == PropType::Model) {
+            // Unselect a placed 3D asset and keep the Asset Library open right in place.
+            sel_ = EdSel{};
+            hoverHandle_ = EdHandle::None;
+            tool_ = EdTool::Prop;
+            propType_ = PropType::Model;
+            propTpl_[3].variant = -1;
+            propArmed_ = false;
+            ghostValid_ = false;
+            flash("Asset unselected (Asset Library stays open)");
         } else if (tool_ != EdTool::Select) {
             tool_ = EdTool::Select;
             hoverHandle_ = EdHandle::None;
             flash(sel_.valid() ? "Select tool  -  drag corners to resize/raise, green handle to elevate, or body to move" : "Select tool");
-        } else if (sel_.valid()) {
-            sel_ = EdSel{};
-            hoverHandle_ = EdHandle::None;
+        } else if (sel_.valid() || !multiSel_.empty()) {
+            clearSelection();
         }
         return true;
     default: return false;
@@ -2263,10 +2774,227 @@ bool LevelEditor::keyPress(int vk, bool ctrl, bool shift) {
 }
 
 void LevelEditor::charInput(wchar_t c) {
+    if (searchFocused_) {
+        if (searchQuery_.size() >= 28) return;
+        if ((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9') || c == L'_' || c == L'-' || c == L' ') {
+            searchQuery_ += static_cast<char>(c);
+            objPage_ = 0;
+            outlinerPage = 0;
+        }
+        return;
+    }
     if (!renaming_) return;
     if (renameBuf_.size() >= 32) return;
     if ((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9') || c == L'_' || c == L'-' || c == L' ')
         renameBuf_ += static_cast<char>(c);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pro Map Builder: Search, Multi-Select, 3D Axis Gizmo Math & Alignment Snap Guides
+// ---------------------------------------------------------------------------------------------
+
+void LevelEditor::focusSearch(bool on) {
+    searchFocused_ = on;
+    if (on) renaming_ = false;
+}
+
+void LevelEditor::clearSearch() {
+    searchQuery_.clear();
+    objPage_ = 0;
+    outlinerPage = 0;
+}
+
+void LevelEditor::setSearchQuery(const std::string& q) {
+    searchQuery_ = q;
+    objPage_ = 0;
+    outlinerPage = 0;
+}
+
+bool LevelEditor::matchesSearch(const std::string& text, const std::string& query) {
+    if (query.empty()) return true;
+    auto lower = [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); };
+    std::string h, n;
+    h.reserve(text.size());
+    n.reserve(query.size());
+    for (char c : text) h.push_back(lower(static_cast<unsigned char>(c)));
+    for (char c : query) n.push_back(lower(static_cast<unsigned char>(c)));
+    return h.find(n) != std::string::npos;
+}
+
+bool LevelEditor::isSelected(const EdSel& s) const {
+    if (!s.valid()) return false;
+    if (s == sel_) return true;
+    for (const EdSel& m : multiSel_)
+        if (m == s) return true;
+    return false;
+}
+
+void LevelEditor::clearSelection() {
+    sel_ = EdSel{};
+    multiSel_.clear();
+    multiOrig_.clear();
+    hoverHandle_ = activeHandle_ = EdHandle::None;
+    snapGuides_.clear();
+}
+
+void LevelEditor::syncMultiWithSel() {
+    if (!sel_.valid()) {
+        multiSel_.clear();
+        return;
+    }
+    for (const EdSel& m : multiSel_)
+        if (m == sel_) return;
+    multiSel_.push_back(sel_);
+}
+
+void LevelEditor::toggleMultiSelect(const EdSel& s) {
+    if (!s.valid()) return;
+    tool_ = EdTool::Select;
+    syncMultiWithSel();
+    auto it = std::find(multiSel_.begin(), multiSel_.end(), s);
+    if (it != multiSel_.end()) {
+        multiSel_.erase(it);
+        sel_ = multiSel_.empty() ? EdSel{} : multiSel_.back();
+    } else {
+        multiSel_.push_back(s);
+        sel_ = s;
+    }
+    if (multiSel_.size() > 1) {
+        char mb[96];
+        std::snprintf(mb, sizeof(mb), "Selected %zu assets  (Drag X/Y/Z arrows · G Floor · Ctrl+D Dup · Del)", multiSel_.size());
+        flash(mb);
+    } else if (sel_.valid()) {
+        flash("Selected " + describeSel(sel_));
+    }
+}
+
+void LevelEditor::marqueeRect(float& x0, float& y0, float& x1, float& y1) const {
+    x0 = std::min(marqueeX0_, marqueeX1_);
+    y0 = std::min(marqueeY0_, marqueeY1_);
+    x1 = std::max(marqueeX0_, marqueeX1_);
+    y1 = std::max(marqueeY0_, marqueeY1_);
+}
+
+bool LevelEditor::axisDragDelta(Vec3& outDelta, int& outAxis) const {
+    if (drag_ == Drag::AxisMove) {
+        outDelta = moveDelta_;
+        outAxis = activeAxis_;
+        return true;
+    }
+    if (drag_ == Drag::Elevate) {
+        outDelta = {0.0f, moveDelta_.y, 0.0f};
+        outAxis = 1;
+        return true;
+    }
+    return false;
+}
+
+void LevelEditor::snapshotMultiOrig() {
+    multiOrig_.clear();
+    syncMultiWithSel();
+    for (const EdSel& s : multiSel_) {
+        MultiOrig mo;
+        mo.s = s;
+        if (s.kind == EdSelKind::Brush && s.index < static_cast<int>(level_.brushes.size())) mo.brush = level_.brushes[s.index];
+        else if (s.kind == EdSelKind::Prop && s.index < static_cast<int>(level_.props.size())) mo.prop = level_.props[s.index];
+        else mo.pt = pointOf(s);
+        multiOrig_.push_back(mo);
+    }
+}
+
+void LevelEditor::applyDeltaToMulti(const Vec3& delta) {
+    for (const MultiOrig& mo : multiOrig_) {
+        const EdSel& s = mo.s;
+        if (s.kind == EdSelKind::Brush && s.index < static_cast<int>(level_.brushes.size())) {
+            Brush& b = level_.brushes[s.index];
+            float dy = std::max(delta.y, -mo.brush.mn.y);
+            b.mn = mo.brush.mn + Vec3{delta.x, dy, delta.z};
+            b.mx = mo.brush.mx + Vec3{delta.x, dy, delta.z};
+        } else if (s.kind == EdSelKind::Prop && s.index < static_cast<int>(level_.props.size())) {
+            MapProp& pr = level_.props[s.index];
+            pr.x = mo.prop.x + delta.x;
+            pr.y = std::max(0.0f, mo.prop.y + delta.y);
+            pr.z = mo.prop.z + delta.z;
+        } else if (s.valid()) {
+            float minY = (s.kind == EdSelKind::Light || s.kind == EdSelKind::Sound) ? 0.1f : 0.0f;
+            setPointOf(s, {mo.pt.x + delta.x, std::max(minY, mo.pt.y + delta.y), mo.pt.z + delta.z});
+        }
+    }
+}
+
+bool LevelEditor::axisRayCoord(float x, float y, const Vec3& origin, int axis, float& outVal) const {
+    Vec3 o, d;
+    if (!screenRay(x, y, o, d)) return false;
+    Vec3 axisDir = (axis == 0) ? Vec3{1.0f, 0.0f, 0.0f} : (axis == 1 ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{0.0f, 0.0f, 1.0f});
+    // Build plane containing axisDir facing the camera as squarely as possible.
+    Vec3 view = normalize(origin - camPos);
+    Vec3 perp = cross(axisDir, view);
+    if (lengthSq(perp) < 1e-4f) perp = cross(axisDir, Vec3{0.0f, 1.0f, 0.0f});
+    Vec3 planeN = normalize(cross(perp, axisDir));
+    float denom = dot(d, planeN);
+    if (std::fabs(denom) < 1e-4f) return false;
+    float t = dot(origin - o, planeN) / denom;
+    if (t <= 0.05f || t > 2000.0f) return false;
+    Vec3 hit = o + d * t;
+    outVal = (axis == 0) ? hit.x : (axis == 1 ? hit.y : hit.z);
+    return true;
+}
+
+Vec3 LevelEditor::computeSnapGuidesForBounds(const Vec3& mn, const Vec3& mx, bool snapX, bool snapZ) {
+    snapGuides_.clear();
+    constexpr float kTol = 0.18f;
+    Vec3 adj{0.0f, 0.0f, 0.0f};
+    float bestDx = kTol + 1.0f, bestDz = kTol + 1.0f;
+    EdSnapGuide guideX{}, guideZ{};
+    bool hasX = false, hasZ = false;
+    const float myCx = (mn.x + mx.x) * 0.5f, myCz = (mn.z + mx.z) * 0.5f;
+    const float myY = mn.y + 0.06f;
+    const float myXs[3] = {mn.x, myCx, mx.x};
+    const float myZs[3] = {mn.z, myCz, mx.z};
+
+    auto testNeighbor = [&](const EdSel& ns, const Vec3& nmn, const Vec3& nmx) {
+        if (isSelected(ns)) return;
+        const float nCx = (nmn.x + nmx.x) * 0.5f, nCz = (nmn.z + nmx.z) * 0.5f;
+        if (std::fabs(nCx - myCx) > 22.0f || std::fabs(nCz - myCz) > 22.0f) return;
+        const float nXs[3] = {nmn.x, nCx, nmx.x};
+        const float nZs[3] = {nmn.z, nCz, nmx.z};
+        if (snapX) {
+            for (float a : myXs)
+                for (float b : nXs) {
+                    float err = std::fabs(b - a);
+                    if (err < bestDx) {
+                        bestDx = err;
+                        adj.x = b - a;
+                        guideX = {{b, myY, std::min(mn.z, nmn.z) - 0.6f}, {b, myY, std::max(mx.z, nmx.z) + 0.6f}};
+                        hasX = true;
+                    }
+                }
+        }
+        if (snapZ) {
+            for (float a : myZs)
+                for (float b : nZs) {
+                    float err = std::fabs(b - a);
+                    if (err < bestDz) {
+                        bestDz = err;
+                        adj.z = b - a;
+                        guideZ = {{std::min(mn.x, nmn.x) - 0.6f, myY, b}, {std::max(mx.x, nmx.x) + 0.6f, myY, b}};
+                        hasZ = true;
+                    }
+                }
+        }
+    };
+
+    for (int i = 0; i < static_cast<int>(level_.brushes.size()); ++i) {
+        if (!level_.model.empty() && showModel && !showColliders && level_.brushes[i].inModel) continue;
+        testNeighbor({EdSelKind::Brush, i}, level_.brushes[i].mn, level_.brushes[i].mx);
+    }
+    for (int i = 0; i < static_cast<int>(level_.props.size()); ++i) {
+        MapBox mb = propCollider(level_.props[i]);
+        testNeighbor({EdSelKind::Prop, i}, {mb.minX, mb.minY, mb.minZ}, {mb.maxX, mb.maxY, mb.maxZ});
+    }
+    if (hasX) snapGuides_.push_back(guideX);
+    if (hasZ) snapGuides_.push_back(guideZ);
+    return adj;
 }
 
 } // namespace us

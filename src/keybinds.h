@@ -36,6 +36,7 @@ enum class BindAction : int {
     Loadout,
     Scoreboard,
     LightingMood,
+    Weather,
     // Weapon Slots
     Slot1,
     Slot2,
@@ -79,9 +80,10 @@ inline constexpr BindMeta kBindMeta[kBindCount] = {
     {BindAction::Laser,        "laser",         "Laser Sight",          "TACTICAL & UI",     'L'},
     {BindAction::NightVision,  "nvg",           "Night Vision (NVG)",   "TACTICAL & UI",     'N'},
     {BindAction::Ping,         "ping",          "Tactical Ping",        "TACTICAL & UI",     'V'},
-    {BindAction::Loadout,      "loadout",       "Loadout / Buy Menu",   "TACTICAL & UI",     'B'},
-    {BindAction::Scoreboard,   "scoreboard",    "Scoreboard",           "TACTICAL & UI",     VK_TAB},
+    {BindAction::Loadout,      "loadout",       "Weapons / Buy Menu",   "TACTICAL & UI",     'B'},
+    {BindAction::Scoreboard,   "scoreboard",    "Leaderboard",          "TACTICAL & UI",     VK_TAB},
     {BindAction::LightingMood, "lighting_mood", "Cycle Lighting Mood",  "TACTICAL & UI",     VK_F8},
+    {BindAction::Weather,      "weather",       "Cycle Weather",        "TACTICAL & UI",     VK_F9},
 
     {BindAction::Slot1,        "slot_1",        "Primary Rifle",        "WEAPON SLOTS",      '1'},
     {BindAction::Slot2,        "slot_2",        "Secondary Pistol",     "WEAPON SLOTS",      '2'},

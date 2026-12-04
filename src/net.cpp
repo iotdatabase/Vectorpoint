@@ -92,6 +92,13 @@ std::vector<std::string> localAddresses() {
     return list;
 }
 
+Address broadcastAddress(uint16_t port, bool loopbackOnly) {
+    Address a;
+    a.ip = htonl(loopbackOnly ? INADDR_LOOPBACK : INADDR_BROADCAST);
+    a.port = port;
+    return a;
+}
+
 UdpSocket::~UdpSocket() { close(); }
 
 bool UdpSocket::isOpen() const { return sock_ != static_cast<uintptr_t>(INVALID_SOCKET); }
@@ -130,6 +137,45 @@ bool UdpSocket::open(uint16_t port, bool loopbackOnly, std::string* err) {
     if (bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) return fail("That port is already in use");
     int len = sizeof(addr);
     if (getsockname(s, reinterpret_cast<sockaddr*>(&addr), &len) != 0) return fail("Could not read the network port");
+    port_ = ntohs(addr.sin_port);
+    return true;
+}
+
+void UdpSocket::enableBroadcast() {
+    if (!isOpen()) return;
+    BOOL on = TRUE;
+    setsockopt(static_cast<SOCKET>(sock_), SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&on), sizeof(on));
+}
+
+bool UdpSocket::openBroadcast(uint16_t port, bool allowReuse, bool loopbackOnly, std::string* err) {
+    close();
+    const auto fail = [&](const char* why) {
+        if (err) *err = why;
+        close();
+        return false;
+    };
+    if (!startWinsock()) return fail("Networking is not available");
+    const SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s == INVALID_SOCKET) return fail("Could not open a discovery socket");
+    sock_ = static_cast<uintptr_t>(s);
+    u_long nonBlocking = 1;
+    if (ioctlsocket(s, FIONBIO, &nonBlocking) != 0) return fail("Could not set up the discovery socket");
+    if (allowReuse) {
+        BOOL on = TRUE;
+        setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&on), sizeof(on));
+    }
+    enableBroadcast();
+    constexpr DWORD kSioUdpConnReset = 0x9800000C;
+    BOOL off = FALSE;
+    DWORD unused = 0;
+    WSAIoctl(s, kSioUdpConnReset, &off, sizeof(off), nullptr, 0, &unused, nullptr, nullptr);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    addr.sin_addr.s_addr = htonl(loopbackOnly ? INADDR_LOOPBACK : INADDR_ANY);
+    if (bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) return fail("Discovery port is already in use");
+    int len = sizeof(addr);
+    if (getsockname(s, reinterpret_cast<sockaddr*>(&addr), &len) != 0) return fail("Could not read discovery port");
     port_ = ntohs(addr.sin_port);
     return true;
 }

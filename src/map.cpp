@@ -111,6 +111,7 @@ GameMap makeDustyardMap() {
     b.push_back(makeWallRange(24.0f, 26.0f, 2.7f, 4.4f, 56.0f, 61.0f, SurfaceMat::DarkTrim)); // B Door lintel
     b.push_back(makeWall(24.0f, 26.0f, 61.0f, 66.0f, 4.4f));
     b.push_back(makeWall(24.0f, 26.0f, 66.0f, 70.0f, 0.95f, SurfaceMat::Concrete)); // B Window sill
+    b.push_back(makeWallRange(24.94f, 25.06f, 0.95f, 2.75f, 66.0f, 70.0f, SurfaceMat::Glass)); // B Window shootable glass pane
     b.push_back(makeWallRange(24.0f, 26.0f, 2.75f, 4.4f, 66.0f, 70.0f, SurfaceMat::DarkTrim)); // B Window top
     b.push_back(makeWall(24.0f, 26.0f, 70.0f, 83.0f, 4.4f));
 
@@ -190,6 +191,140 @@ GameMap makeDustyardMap() {
     return map;
 }
 
+GameMap makeFiringRangeMap() {
+    GameMap map;
+    map.name = "vp_firing_range";
+    map.ground = SurfaceMat::Concrete;
+    map.width = 36.0f;
+    map.depth = 66.0f;
+    map.defaultMood = 0;    // Crisp Daylight
+    map.defaultWeather = 0; // Clear
+
+    // Zero-radius placeholder sites (omits bomb site floor decals on the ballistic range)
+    map.sites[0] = {'A', 18.0f, 0.0f, 22.0f, 0.0f};
+    map.sites[1] = {'B', 18.0f, 0.0f, 45.0f, 0.0f};
+
+    // Player shooting bay spawn (facing straight North downrange)
+    map.spawnsT = {
+        {18.0f, 0.0f, 8.5f, 0.0f},
+        {14.0f, 0.0f, 8.5f, 0.0f},
+        {22.0f, 0.0f, 8.5f, 0.0f},
+    };
+    // Target lane spawns (10m, 25m, 45m facing South toward the shooter)
+    map.spawnsCT = {
+        {14.5f, 0.0f, 21.5f, kPi},
+        {21.5f, 0.0f, 21.5f, kPi},
+        {14.5f, 0.0f, 36.5f, kPi},
+        {21.5f, 0.0f, 36.5f, kPi},
+        {14.5f, 0.0f, 54.5f, kPi},
+        {21.5f, 0.0f, 54.5f, kPi},
+    };
+
+    auto& b = map.boxes;
+    // Perimeter ballistic range walls + raised sand/concrete backstop berm
+    b.push_back(makeWall(0.0f, 36.0f, 0.0f, 1.0f, 5.2f, SurfaceMat::Concrete));
+    b.push_back(makeWall(0.0f, 36.0f, 64.5f, 66.0f, 6.2f, SurfaceMat::Sandstone));
+    b.push_back(makeWall(0.0f, 1.0f, 0.0f, 66.0f, 5.2f, SurfaceMat::Concrete));
+    b.push_back(makeWall(35.0f, 36.0f, 0.0f, 66.0f, 5.2f, SurfaceMat::Concrete));
+
+    // Covered Armory Shooting Shelter (z = 1..12)
+    b.push_back(makeWallRange(1.0f, 35.0f, 3.65f, 4.10f, 1.0f, 12.2f, SurfaceMat::DarkTrim)); // shelter roof slab
+    b.push_back(makeWall(1.0f, 1.8f, 11.4f, 12.2f, 3.65f, SurfaceMat::Concrete));
+    b.push_back(makeWall(11.0f, 11.6f, 11.4f, 12.2f, 3.65f, SurfaceMat::DarkTrim));
+    b.push_back(makeWall(24.4f, 25.0f, 11.4f, 12.2f, 3.65f, SurfaceMat::DarkTrim));
+    b.push_back(makeWall(34.2f, 35.0f, 11.4f, 12.2f, 3.65f, SurfaceMat::Concrete));
+
+    // Shooting booth waist-high firing benches with a wide open walk-out center lane (x = 15..21)
+    b.push_back(makeWall(1.8f, 14.8f, 11.1f, 12.0f, 0.96f, SurfaceMat::WoodCrate));
+    b.push_back(makeWall(21.2f, 34.2f, 11.1f, 12.0f, 0.96f, SurfaceMat::WoodCrate));
+    // Rear gear rack bench
+    b.push_back(makeWall(10.0f, 26.0f, 1.0f, 2.2f, 0.92f, SurfaceMat::DarkTrim));
+
+    // Left Lane: Bright Recoil Spray Pattern Wall at ~15m (x = 2.0..9.8, z = 25.5..26.2)
+    b.push_back(makeWall(2.0f, 9.8f, 25.5f, 26.2f, 3.4f, SurfaceMat::DevWhite));
+    b.push_back(makeWallRange(1.8f, 10.0f, 3.4f, 3.65f, 25.4f, 26.3f, SurfaceMat::DarkTrim));
+
+    // Distance yard-line floor strips (10m, 25m, 45m) & side marker blocks
+    b.push_back(makePlatform(10.5f, 25.5f, 0.03f, 21.3f, 21.7f, SurfaceMat::LineYellow));
+    b.push_back(makePlatform(10.5f, 25.5f, 0.03f, 36.3f, 36.7f, SurfaceMat::LineYellow));
+    b.push_back(makePlatform(10.5f, 25.5f, 0.03f, 54.3f, 54.7f, SurfaceMat::LineYellow));
+    b.push_back(makeWall(10.0f, 11.2f, 21.0f, 22.0f, 0.85f, SurfaceMat::DevOrange));
+    b.push_back(makeWall(10.0f, 11.2f, 36.0f, 37.0f, 0.85f, SurfaceMat::DevOrange));
+    b.push_back(makeWall(10.0f, 11.2f, 54.0f, 55.0f, 0.85f, SurfaceMat::DevOrange));
+
+    // Center tactical ballistic low cover barriers (clean sightlines to all 6 targets!)
+    b.push_back(makeWall(17.4f, 18.6f, 28.0f, 29.0f, 1.05f, SurfaceMat::Concrete));
+    b.push_back(makeWall(17.4f, 18.6f, 45.0f, 46.0f, 1.05f, SurfaceMat::Concrete));
+
+    // Right Lane: CQB Breach & Destructible Cover Testing Bay (x = 26.5..34.5, z = 20..36)
+    b.push_back(makeWall(26.5f, 29.3f, 24.5f, 25.0f, 3.1f, SurfaceMat::Brick));
+    b.push_back(makeWall(31.1f, 35.0f, 24.5f, 25.0f, 3.1f, SurfaceMat::Brick));
+    b.push_back(makeWallRange(29.3f, 31.1f, 2.35f, 3.1f, 24.5f, 25.0f, SurfaceMat::DarkTrim)); // doorway lintel
+    // Destructible wooden crates for penetration/splinter testing
+    b.push_back(makeCrate(27.0f, 28.4f, 0.0f, 1.25f, 18.0f, 19.4f, SurfaceMat::WoodCrate));
+    b.push_back(makeCrate(31.8f, 33.2f, 0.0f, 1.25f, 28.0f, 29.4f, SurfaceMat::WoodCrate));
+    // Breakable glass test pane in the left-side window frame
+    b.push_back(makeWall(2.0f, 4.6f, 18.5f, 18.7f, 1.0f, SurfaceMat::Concrete));
+    b.push_back(makeWallRange(2.0f, 4.6f, 1.0f, 2.4f, 18.55f, 18.65f, SurfaceMat::Glass));
+
+    // Props: breachable wooden door in the right CQB bay + explosive red fuel drums + sandbag bunker
+    MapProp door;
+    door.type = PropType::Door;
+    door.x = 30.2f;
+    door.y = 0.0f;
+    door.z = 24.75f;
+    door.yaw = 0.0f;
+    door.length = 1.65f;
+    door.count = 230; // 2.30m tall
+    map.props.push_back(door);
+
+    MapProp drum1;
+    drum1.type = PropType::Drum;
+    drum1.x = 28.6f;
+    drum1.y = 0.0f;
+    drum1.z = 21.8f;
+    drum1.variant = 1; // Explosive red fuel drum
+    map.props.push_back(drum1);
+
+    MapProp drum2;
+    drum2.type = PropType::Drum;
+    drum2.x = 31.2f;
+    drum2.y = 0.0f;
+    drum2.z = 32.5f;
+    drum2.variant = 1; // Explosive red fuel drum
+    map.props.push_back(drum2);
+
+    MapProp bags;
+    bags.type = PropType::Sandbags;
+    bags.x = 6.2f;
+    bags.y = 0.0f;
+    bags.z = 36.5f;
+    bags.yaw = 0.0f;
+    bags.length = 3.2f;
+    bags.count = 3;
+    map.props.push_back(bags);
+
+    // Overhead shelter lights so the firing bench looks sharp and bright
+    map.lights.push_back({{8.0f, 3.4f, 7.0f}, {1.0f, 0.96f, 0.90f}, 7.0f, 14.0f});
+    map.lights.push_back({{18.0f, 3.4f, 7.0f}, {1.0f, 0.96f, 0.90f}, 8.5f, 15.0f});
+    map.lights.push_back({{28.0f, 3.4f, 7.0f}, {1.0f, 0.96f, 0.90f}, 7.0f, 14.0f});
+
+    map.callouts = {
+        {"Shooting Bay", 1.0f, 35.0f, 1.0f, 12.2f},
+        {"Recoil Wall", 1.0f, 10.5f, 12.2f, 29.0f},
+        {"CQB Breach Bay", 25.5f, 35.0f, 12.2f, 36.0f},
+        {"10m Lane", 10.5f, 25.5f, 12.2f, 27.5f},
+        {"25m Lane", 10.5f, 25.5f, 27.5f, 45.0f},
+        {"45m Long Lane", 10.5f, 25.5f, 45.0f, 64.5f},
+        {"Firing Range", 0.0f, 36.0f, 0.0f, 66.0f},
+    };
+
+    addPropColliders(map);
+    map.nav = buildNavGrid(map);
+    learnMapTopology(map);
+    return map;
+}
+
 static GameMap& activeMap() {
     static GameMap map = makeDustyardMap();
     return map;
@@ -225,31 +360,31 @@ const char* getCalloutAt(const GameMap& map, float x, float z) {
 SurfacePhys surfacePhys(SurfaceMat mat) {
     switch (mat) {
     case SurfaceMat::Glass:
-        return {0.4f, 0.94f, 0.0f, 0.15f, 0.30f};
+        return {0.4f, 0.96f, 0.0f, 0.15f, 0.30f, 0.98f};
     case SurfaceMat::WoodCrate:
     case SurfaceMat::DevWood:
-        return {2.2f, 0.70f, 0.05f, 0.36f, 0.65f};
+        return {2.2f, 0.65f, 0.05f, 0.36f, 0.65f, 0.90f};
     case SurfaceMat::Plaster:
     case SurfaceMat::DevWhite:
-        return {3.5f, 0.62f, 0.06f, 0.38f, 0.68f};
+        return {3.5f, 0.58f, 0.06f, 0.38f, 0.68f, 0.78f};
     case SurfaceMat::MetalDoor:
     case SurfaceMat::DevMetal:
-        return {7.5f, 0.50f, 0.26f, 0.52f, 0.75f};
+        return {7.5f, 0.45f, 0.26f, 0.52f, 0.75f, 0.50f};
     case SurfaceMat::Roof:
-        return {5.5f, 0.55f, 0.14f, 0.44f, 0.70f};
+        return {5.5f, 0.48f, 0.14f, 0.44f, 0.70f, 0.62f};
     case SurfaceMat::SandGround:
     case SurfaceMat::Grass:
-        return {10.0f, 0.40f, 0.0f, 0.22f, 0.45f};
+        return {10.0f, 0.35f, 0.0f, 0.22f, 0.45f, 0.60f};
     case SurfaceMat::Gravel:
-        return {9.5f, 0.42f, 0.05f, 0.28f, 0.55f};
+        return {9.5f, 0.38f, 0.05f, 0.28f, 0.55f, 0.60f};
     case SurfaceMat::FloorTile:
     case SurfaceMat::DevFloor:
-        return {11.0f, 0.40f, 0.14f, 0.48f, 0.72f};
+        return {11.0f, 0.35f, 0.14f, 0.48f, 0.72f, 0.70f};
     case SurfaceMat::Brick:
     case SurfaceMat::Sandstone:
-        return {13.0f, 0.36f, 0.10f, 0.42f, 0.68f};
+        return {13.0f, 0.36f, 0.10f, 0.42f, 0.68f, 0.52f};
     default: // Concrete, Asphalt, Sidewalk, DarkTrim, Dev*
-        return {16.0f, 0.32f, 0.14f, 0.45f, 0.70f};
+        return {16.0f, 0.35f, 0.14f, 0.45f, 0.70f, 0.50f};
     }
 }
 
@@ -967,7 +1102,8 @@ RayHit raycastWorld(
     const std::vector<PlayerHitbox>& players,
     int ignorePlayerId,
     const std::vector<SmokeCloud>* smokes,
-    bool ignoreSmokes) {
+    bool ignoreSmokes,
+    bool ignoreGlass) {
     RayHit best;
     best.t = maxDist;
 
@@ -986,6 +1122,7 @@ RayHit raycastWorld(
 
     for (size_t bi = 0; bi < map.boxes.size(); ++bi) {
         const auto& box = map.boxes[bi];
+        if (ignoreGlass && box.mat == SurfaceMat::Glass) continue;
         float bt = 0.0f;
         Vec3 bn{};
         if (rayMapBox(box, origin, dir, best.t, bt, bn)) {
@@ -1036,13 +1173,13 @@ RayHit raycastWorld(
     return best;
 }
 
-bool wallBetween(const GameMap& map, const Vec3& a, const Vec3& b) {
+bool wallBetween(const GameMap& map, const Vec3& a, const Vec3& b, bool ignoreGlass) {
     Vec3 diff = b - a;
     float dist = length(diff);
     if (dist < 0.02f) return false;
     Vec3 dir = diff / dist;
     std::vector<PlayerHitbox> none;
-    RayHit hit = raycastWorld(map, a, dir, dist - 0.05f, none, -1);
+    RayHit hit = raycastWorld(map, a, dir, dist - 0.05f, none, -1, nullptr, true, ignoreGlass);
     return hit.hit && !hit.hitPlayer;
 }
 
@@ -1078,11 +1215,23 @@ NavGrid buildNavGrid(const GameMap& map) {
         std::vector<int> stack;
         for (const auto* list : {&map.spawnsT, &map.spawnsCT})
             for (const SpawnPoint& sp : *list) {
-                const int i = std::clamp(static_cast<int>(sp.x / g.cell), 0, g.cols - 1);
-                const int j = std::clamp(static_cast<int>(sp.z / g.cell), 0, g.rows - 1);
-                if (!g.blocked[j * g.cols + i] && !seen[j * g.cols + i]) {
-                    seen[j * g.cols + i] = 1;
-                    stack.push_back(j * g.cols + i);
+                const int i0 = std::clamp(static_cast<int>(sp.x / g.cell), 0, g.cols - 1);
+                const int j0 = std::clamp(static_cast<int>(sp.z / g.cell), 0, g.rows - 1);
+                int si = i0, sj = j0;
+                if (g.blocked[sj * g.cols + si]) {
+                    bool found = false;
+                    for (int r = 1; r <= 2 && !found; ++r)
+                        for (int dj = -r; dj <= r && !found; ++dj)
+                            for (int di = -r; di <= r && !found; ++di) {
+                                int ni = i0 + di, nj = j0 + dj;
+                                if (ni >= 0 && nj >= 0 && ni < g.cols && nj < g.rows && !g.blocked[nj * g.cols + ni]) {
+                                    si = ni; sj = nj; found = true;
+                                }
+                            }
+                }
+                if (!g.blocked[sj * g.cols + si] && !seen[sj * g.cols + si]) {
+                    seen[sj * g.cols + si] = 1;
+                    stack.push_back(sj * g.cols + si);
                 }
             }
         while (!stack.empty()) {
@@ -1104,6 +1253,39 @@ NavGrid buildNavGrid(const GameMap& map) {
         }
         for (size_t k = 0; k < g.blocked.size(); ++k)
                 if (!seen[k]) g.blocked[k] = 1;
+    }
+    // Precompute obstacle clearance distance field (multi-source BFS from blocked cells & map edges)
+    // so A* naturally routes down corridor/doorway centers instead of scraping props, vehicles, and corners.
+    {
+        const int total = g.cols * g.rows;
+        g.clearance.assign(total, 8);
+        std::vector<int> q;
+        q.reserve(total);
+        for (int j = 0; j < g.rows; ++j) {
+            for (int i = 0; i < g.cols; ++i) {
+                const int k = j * g.cols + i;
+                if (g.blocked[k] || i == 0 || j == 0 || i == g.cols - 1 || j == g.rows - 1) {
+                    g.clearance[k] = g.blocked[k] ? 0 : 1;
+                    q.push_back(k);
+                }
+            }
+        }
+        static constexpr int nb[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (size_t head = 0; head < q.size(); ++head) {
+            const int k = q[head];
+            const uint8_t d0 = g.clearance[k];
+            if (d0 >= 6) continue;
+            const int ci = k % g.cols, cj = k / g.cols;
+            for (const auto& d : nb) {
+                const int ni = ci + d[0], nj = cj + d[1];
+                if (ni < 0 || nj < 0 || ni >= g.cols || nj >= g.rows) continue;
+                const int nk = nj * g.cols + ni;
+                if (g.clearance[nk] > d0 + 1) {
+                    g.clearance[nk] = static_cast<uint8_t>(d0 + 1);
+                    q.push_back(nk);
+                }
+            }
+        }
     }
     return g;
 }
@@ -1152,11 +1334,12 @@ bool segmentWalkable(const GameMap& map, float x0, float z0, float x1, float z1,
 }
 
 std::vector<Vec3> findNavPath(const GameMap& map, const Vec3& from, const Vec3& to,
-                              Team cautionTeam, float cautionWeight) {
+                              Team cautionTeam, float cautionWeight,
+                              const int* avoidCells, int avoidCount) {
     const NavGrid& g = map.nav;
     int si = 0, sj = 0, gi = 0, gj = 0;
     if (!nearestNavOpen(g, from.x, from.z, si, sj) || !nearestNavOpen(g, to.x, to.z, gi, gj)) {
-        return {to};
+        return {};
     }
 
     Vec3 endPt{
@@ -1218,13 +1401,14 @@ std::vector<Vec3> findNavPath(const GameMap& map, const Vec3& from, const Vec3& 
             std::reverse(path.begin(), path.end());
             path.back() = endPt;
 
-            // Smooth line-of-walkability (skip smoothing over cells with learned stuck/danger cost when cautious)
+            // Smooth line-of-walkability with generous prop/corner margin so diagonals never clip crates, cars, or doorframes.
             if (path.size() >= 3) {
                 std::vector<Vec3> smoothed;
                 smoothed.push_back(path[0]);
                 size_t anchor = 0;
                 for (size_t i = 2; i < path.size(); ++i) {
-                    bool keepBend = !segmentWalkable(map, path[anchor].x, path[anchor].z, path[i].x, path[i].z, MatchConfig::kPlayerRadius);
+                    bool keepBend = !segmentWalkable(map, path[anchor].x, path[anchor].z, path[i].x, path[i].z,
+                                                     MatchConfig::kPlayerRadius * 1.32f);
                     if (!keepBend && hasIntel && cautionWeight > 0.25f && i - anchor > 6) keepBend = true;
                     if (keepBend) {
                         smoothed.push_back(path[i - 1]);
@@ -1255,6 +1439,22 @@ std::vector<Vec3> findNavPath(const GameMap& map, const Vec3& from, const Vec3& 
 
             float step = (d[0] != 0 && d[1] != 0) ? 1.41421356f : 1.0f;
             if (dy < -0.6f) step += 0.5f; // slight preference for ramps over steep drops unless shorter
+            // Clearance distance-field repulsion keeps bots centered through doorways, alleys, and around props/cars.
+            if (static_cast<int>(g.clearance.size()) == total) {
+                const uint8_t clr = g.clearance[nk];
+                if (clr <= 1) step += 0.85f;
+                else if (clr == 2) step += 0.22f;
+            } else if (!navOpen(g, ni + 1, nj) || !navOpen(g, ni - 1, nj) || !navOpen(g, ni, nj + 1) || !navOpen(g, ni, nj - 1)) {
+                step += 0.55f;
+            }
+            if (avoidCells && avoidCount > 0) {
+                for (int ai = 0; ai < avoidCount; ++ai) {
+                    if (avoidCells[ai] == nk) {
+                        step += 18.0f;
+                        break;
+                    }
+                }
+            }
             if (hasIntel) {
                 if (map.intel.stuck[nk] > 0.01f) step += std::min(16.0f, map.intel.stuck[nk] * 4.5f);
                 if (dangerGrid && (*dangerGrid)[nk] > 0.01f) step += std::min(12.0f, (*dangerGrid)[nk] * cautionWeight);
@@ -1268,7 +1468,8 @@ std::vector<Vec3> findNavPath(const GameMap& map, const Vec3& from, const Vec3& 
             }
         }
     }
-    return {endPt};
+    // Goal cell is disconnected / unreachable: return empty so bots abandon unreachable goals instead of walking into walls!
+    return {};
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1313,12 +1514,54 @@ static std::vector<float> navDistanceField(const NavGrid& g, const std::vector<V
     return dist;
 }
 
+uint64_t mapGeometryHash(const GameMap& map) {
+    uint64_t h = 14695981039346656037ull;
+    auto mix = [&](uint64_t v) {
+        h ^= v;
+        h *= 1099511628211ull;
+    };
+    auto mixF = [&](float f) {
+        // Quantize to millimetres so tiny text-format rounding never spuriously invalidates a .botbrain.
+        int64_t q = static_cast<int64_t>(std::llround(static_cast<double>(f) * 1000.0));
+        mix(static_cast<uint64_t>(q));
+    };
+    mixF(map.width);
+    mixF(map.depth);
+    mix(static_cast<uint64_t>(map.boxes.size()));
+    for (const MapBox& b : map.boxes) {
+        mixF(b.minX); mixF(b.maxX);
+        mixF(b.minY); mixF(b.maxY);
+        mixF(b.minZ); mixF(b.maxZ);
+        mix(static_cast<uint64_t>(b.kind));
+        mix(static_cast<uint64_t>(b.shape));
+        if (b.shape == BoxShape::Obb) {
+            mixF(b.yaw); mixF(b.hx); mixF(b.hz);
+        }
+    }
+    mix(static_cast<uint64_t>(map.ramps.size()));
+    for (const MapRamp& r : map.ramps) {
+        mixF(r.minX); mixF(r.maxX);
+        mixF(r.minZ); mixF(r.maxZ);
+        mixF(r.y0); mixF(r.y1);
+        mix(r.alongX ? 1ull : 0ull);
+    }
+    mix(static_cast<uint64_t>(map.spawnsT.size()));
+    for (const SpawnPoint& sp : map.spawnsT) { mixF(sp.x); mixF(sp.y); mixF(sp.z); }
+    mix(static_cast<uint64_t>(map.spawnsCT.size()));
+    for (const SpawnPoint& sp : map.spawnsCT) { mixF(sp.x); mixF(sp.y); mixF(sp.z); }
+    for (int i = 0; i < 2; ++i) { mixF(map.sites[i].x); mixF(map.sites[i].y); mixF(map.sites[i].z); }
+    if (map.hasFlag) { mix(1ull); mixF(map.flagSpot.x); mixF(map.flagSpot.y); mixF(map.flagSpot.z); }
+    if (map.hasExtract) { mix(2ull); mixF(map.extractSpot.x); mixF(map.extractSpot.y); mixF(map.extractSpot.z); }
+    return h;
+}
+
 void learnMapTopology(GameMap& map) {
     const NavGrid& g = map.nav;
     MapIntel& intel = map.intel;
     intel.cols = g.cols;
     intel.rows = g.rows;
     intel.cell = g.cell;
+    intel.geomHash = mapGeometryHash(map);
     const int total = g.cols * g.rows;
     if (static_cast<int>(intel.dangerT.size()) != total) {
         intel.dangerT.assign(total, 0.0f);
@@ -1541,34 +1784,47 @@ bool loadMapIntel(GameMap& map, const std::string& path) {
     if (!(f >> hdr >> ver) || hdr != "vectorpoint-botbrain" || ver != 1) return false;
     int cols = 0, rows = 0;
     float cell = 1.0f;
-    uint32_t matches = 0, samples = 0;
     std::string tag;
     if (!(f >> tag >> cols >> rows >> cell) || tag != "grid") return false;
     if (cols != map.intel.cols || rows != map.intel.rows || std::fabs(cell - map.intel.cell) > 0.02f) return false;
     const int total = cols * rows;
     std::string line;
     std::getline(f, line);
+    std::vector<float> tmpDangerT(total, 0.0f);
+    std::vector<float> tmpDangerCT(total, 0.0f);
+    std::vector<float> tmpStuck(total, 0.0f);
+    std::vector<Vec3> tmpHotspots;
+    uint32_t loadedMatches = 0, loadedSamples = 0;
     while (std::getline(f, line)) {
         std::istringstream in(line);
         std::string k;
         if (!(in >> k)) continue;
-        if (k == "stats") {
-            in >> matches >> samples;
-            map.intel.matchesLearned = matches;
-            map.intel.samplesLearned = samples;
+        if (k == "geom") {
+            uint64_t savedHash = 0;
+            if ((in >> std::hex >> savedHash >> std::dec) && map.intel.geomHash != 0 && savedHash != map.intel.geomHash) {
+                return false; // map geometry changed since this .botbrain was recorded — keep fresh topology!
+            }
+        } else if (k == "stats") {
+            in >> loadedMatches >> loadedSamples;
         } else if (k == "dt" || k == "dc" || k == "st") {
             int idx = -1;
             float val = 0.0f;
             if ((in >> idx >> val) && idx >= 0 && idx < total && val > 0.0f) {
-                if (k == "dt") map.intel.dangerT[idx] = std::clamp(val, 0.0f, 10.0f);
-                else if (k == "dc") map.intel.dangerCT[idx] = std::clamp(val, 0.0f, 10.0f);
-                else map.intel.stuck[idx] = std::clamp(val, 0.0f, 10.0f);
+                if (k == "dt") tmpDangerT[idx] = std::clamp(val, 0.0f, 10.0f);
+                else if (k == "dc") tmpDangerCT[idx] = std::clamp(val, 0.0f, 10.0f);
+                else tmpStuck[idx] = std::clamp(val, 0.0f, 10.0f);
             }
         } else if (k == "hot") {
             Vec3 p{};
-            if ((in >> p.x >> p.y >> p.z) && map.intel.hotspots.size() < 48) map.intel.hotspots.push_back(p);
+            if ((in >> p.x >> p.y >> p.z) && tmpHotspots.size() < 48) tmpHotspots.push_back(p);
         }
     }
+    map.intel.matchesLearned = loadedMatches;
+    map.intel.samplesLearned = loadedSamples;
+    map.intel.dangerT = std::move(tmpDangerT);
+    map.intel.dangerCT = std::move(tmpDangerCT);
+    map.intel.stuck = std::move(tmpStuck);
+    map.intel.hotspots = std::move(tmpHotspots);
     return true;
 }
 
@@ -1580,8 +1836,10 @@ bool saveMapIntel(const GameMap& map, const std::string& path) {
     std::filesystem::create_directories(levelsDirectory() + "cache", ec);
     std::ofstream f(path, std::ios::trunc);
     if (!f) return false;
+    const uint64_t gh = in.geomHash != 0 ? in.geomHash : mapGeometryHash(map);
     f << "vectorpoint-botbrain 1\n";
     f << "grid " << in.cols << " " << in.rows << " " << in.cell << "\n";
+    f << "geom " << std::hex << gh << std::dec << "\n";
     f << "stats " << in.matchesLearned << " " << in.samplesLearned << "\n";
     const int total = in.cols * in.rows;
     auto writeGrid = [&](const char* tag, const std::vector<float>& g) {

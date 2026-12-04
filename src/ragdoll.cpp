@@ -5,7 +5,7 @@
 namespace us {
 
 static constexpr float kStep = 1.0f / 120.0f;
-static constexpr int kIterations = 12;
+static constexpr int kIterations = 16;
 static constexpr int kMaxNearBoxes = 128;
 
 void Ragdoll::addLink(int a, int b, float stiffness, float minScale) {
@@ -85,8 +85,8 @@ void Ragdoll::start(const Vec3* joints, const Vec3* before, float frameDt, bool 
     float legLenR = length(p_[RjKneeR] - p_[RjHipR]) + length(p_[RjAnkleR] - p_[RjKneeR]);
     float armLenL = length(p_[RjElbowL] - p_[RjShoulderL]) + length(p_[RjHandL] - p_[RjElbowL]);
     float armLenR = length(p_[RjElbowR] - p_[RjShoulderR]) + length(p_[RjHandR] - p_[RjElbowR]);
-    addMinLink(RjHipL, RjAnkleL, legLenL * (mechanical ? 0.62f : 0.50f), 1.0f);
-    addMinLink(RjHipR, RjAnkleR, legLenR * (mechanical ? 0.62f : 0.50f), 1.0f);
+    addMinLink(RjHipL, RjAnkleL, legLenL * (mechanical ? 0.56f : 0.40f), 1.0f);
+    addMinLink(RjHipR, RjAnkleR, legLenR * (mechanical ? 0.56f : 0.40f), 1.0f);
     addMinLink(RjShoulderL, RjHandL, armLenL * (mechanical ? 0.45f : 0.32f), 1.0f);
     addMinLink(RjShoulderR, RjHandR, armLenR * (mechanical ? 0.45f : 0.32f), 1.0f);
     addMinLink(RjShoulderL, RjKneeL, (spineLen + legLenL * 0.5f) * 0.52f, 1.0f);
@@ -240,22 +240,38 @@ void Ragdoll::satisfy(const GameMap& map, bool contacts[RjCount], Vec3 normals[R
         p_[l.a] += d * (diff * wA);
         p_[l.b] -= d * (diff * wB);
     }
-    // Knees only bend forward: keep each knee in front of the hip-ankle line.
+    // Knees only bend forward (keep each knee in front of the hip-ankle line); elbows only bend
+    // backward/outward (keep each elbow behind/outside the shoulder-hand midpoint so arms never snap backwards).
     Vec3 up = p_[RjChest] - p_[RjPelvis];
     Vec3 right = (p_[RjShoulderR] - p_[RjShoulderL]) + (p_[RjHipR] - p_[RjHipL]);
     Vec3 fwd = cross(right, up);
     if (length(fwd) > 1e-4f) {
         fwd = normalize(fwd);
+        Vec3 rDir = length(right) > 1e-4f ? normalize(right) : Vec3{1.0f, 0.0f, 0.0f};
         const int legs[2][3] = {{RjHipL, RjKneeL, RjAnkleL}, {RjHipR, RjKneeR, RjAnkleR}};
         for (const auto& leg : legs) {
             Vec3 mid = (p_[leg[0]] + p_[leg[2]]) * 0.5f;
             float d = dot(p_[leg[1]] - mid, fwd);
-            const float minD = 0.03f;
+            const float minD = 0.0f;
             if (d < minD) {
                 float c = minD - d;
-                p_[leg[1]] += fwd * (c * 0.6f);
-                p_[leg[0]] -= fwd * (c * 0.2f);
-                p_[leg[2]] -= fwd * (c * 0.2f);
+                p_[leg[1]] += fwd * (c * 0.62f);
+                p_[leg[0]] -= fwd * (c * 0.19f);
+                p_[leg[2]] -= fwd * (c * 0.19f);
+            }
+        }
+        const int arms[2][3] = {{RjShoulderL, RjElbowL, RjHandL}, {RjShoulderR, RjElbowR, RjHandR}};
+        for (int s = 0; s < 2; ++s) {
+            const float sx = (s == 0) ? -1.0f : 1.0f;
+            Vec3 bendDir = normalize(fwd * -0.78f + rDir * (sx * 0.62f));
+            Vec3 mid = (p_[arms[s][0]] + p_[arms[s][2]]) * 0.5f;
+            float d = dot(p_[arms[s][1]] - mid, bendDir);
+            const float minElbow = 0.015f;
+            if (d < minElbow) {
+                float c = minElbow - d;
+                p_[arms[s][1]] += bendDir * (c * 0.55f);
+                p_[arms[s][0]] -= bendDir * (c * 0.20f);
+                p_[arms[s][2]] -= bendDir * (c * 0.25f);
             }
         }
     }
@@ -306,16 +322,25 @@ void Ragdoll::step(const GameMap& map, float dt) {
         bool contacts[RjCount]{};
         Vec3 normals[RjCount]{};
         for (int it = 0; it < kIterations; ++it) satisfy(near, contacts, normals);
-        // Friction: a joint resting on something loses most of its sliding speed.
-        const float fric = mechanical_ ? 0.45f : 0.35f;
+        // Weighted ground friction & inelastic bounce damping: resting joints grip cleanly without freezing mid-collapse.
+        const float fric = mechanical_ ? 0.22f : 0.16f;
         float maxMove = 0.0f;
         for (int i = 0; i < RjCount; ++i) {
+            Vec3 v = p_[i] - prev_[i];
             if (contacts[i]) {
-                Vec3 v = p_[i] - prev_[i];
-                Vec3 vt = v - normals[i] * dot(v, normals[i]);
-                prev_[i] += vt * fric;
+                float vn = dot(v, normals[i]);
+                Vec3 vt = v - normals[i] * vn;
+                // Dampen micro-rebounds off the floor/walls and apply strong cloth-on-ground tangential friction.
+                Vec3 damped = vt * fric + (vn > 0.0f ? normals[i] * (vn * 0.68f) : Vec3{});
+                prev_[i] += damped;
+                v = p_[i] - prev_[i];
             }
-            maxMove = std::max(maxMove, length(p_[i] - prev_[i]));
+            float spd = length(v);
+            if (spd < 0.0025f && age_ > 0.45f) {
+                prev_[i] += v * 0.18f; // smooth low-speed settling so settled limbs don't micro-jitter
+                spd = length(p_[i] - prev_[i]);
+            }
+            maxMove = std::max(maxMove, spd);
         }
         stillTime_ = maxMove < 0.0006f ? stillTime_ + kStep : 0.0f;
         if (stillTime_ > 0.6f && age_ > 1.0f) {

@@ -702,6 +702,25 @@ std::vector<PropModelDef> loadCatalog() {
         d.solid = kind != "none";
         d.pole = kind == "pole";
         if (d.pole) c >> d.radius;
+        // Walk-through architectural props get exact multi-part colliders (solid piers/posts + overhead lintels,
+        // open walkable passage underneath) instead of either blocking the doorway or being completely walk-through.
+        if (d.key == "desert_arch_gate") {
+            d.solid = true;
+            d.subBoxes = {
+                {{-2.54f, 0.00f, -0.59f}, {-1.56f, 4.44f, 0.59f}, BoxKind::Wall}, // left sandstone pier
+                {{ 1.56f, 0.00f, -0.59f}, { 2.54f, 4.44f, 0.59f}, BoxKind::Wall}, // right sandstone pier
+                {{-2.56f, 3.16f, -0.62f}, { 2.56f, 4.44f, 0.62f}, BoxKind::Wall}, // top arch lintel & canopy
+            };
+        } else if (d.key == "desert_shade_pergola") {
+            d.solid = true;
+            d.subBoxes = {
+                {{-2.58f, 0.00f, -1.73f}, {-2.22f, 3.49f, -1.37f}, BoxKind::Wall},     // SW stone-footed post
+                {{-2.58f, 0.00f,  1.37f}, {-2.22f, 3.49f,  1.73f}, BoxKind::Wall},     // NW stone-footed post
+                {{ 2.22f, 0.00f, -1.73f}, { 2.58f, 3.49f, -1.37f}, BoxKind::Wall},     // SE stone-footed post
+                {{ 2.22f, 0.00f,  1.37f}, { 2.58f, 3.49f,  1.73f}, BoxKind::Wall},     // NE stone-footed post
+                {{-2.68f, 3.20f, -1.82f}, { 2.68f, 3.49f,  1.82f}, BoxKind::Platform}, // overhead timber canopy
+            };
+        }
         if (cols[6] != "-") {
             std::istringstream l(cols[6]);
             l >> d.light.x >> d.light.y >> d.light.z;
@@ -875,13 +894,76 @@ MapBox propCollider(const MapProp& p) {
     return b;
 }
 
+static MapBox transformPropLocalBox(const MapProp& p, const Vec3& rawLo, const Vec3& rawHi, BoxKind kind, SurfaceMat mat) {
+    MapBox b{};
+    b.kind = kind;
+    b.mat = mat;
+    const float sx = std::max(0.25f, p.scaleX), sy = std::max(0.25f, p.scaleY), sz = std::max(0.25f, p.scaleZ);
+    const Vec3 lo{rawLo.x * sx, rawLo.y * sy, rawLo.z * sz};
+    const Vec3 hi{rawHi.x * sx, rawHi.y * sy, rawHi.z * sz};
+    b.minY = p.y + lo.y;
+    b.maxY = p.y + hi.y;
+    const bool axisAligned = std::fabs(std::sin(2.0f * p.yaw)) < 0.05f;
+    if (axisAligned) {
+        const int q = static_cast<int>(std::lround(p.yaw / (kPi * 0.5f))) & 3; // quarter turns
+        float x0 = lo.x, x1 = hi.x, z0 = lo.z, z1 = hi.z;
+        for (int k = 0; k < q; ++k) { // a quarter turn about +Y: (x, z) -> (z, -x)
+            const float nx0 = z0, nx1 = z1, nz0 = -x1, nz1 = -x0;
+            x0 = nx0, x1 = nx1, z0 = nz0, z1 = nz1;
+        }
+        b.minX = p.x + x0;
+        b.maxX = p.x + x1;
+        b.minZ = p.z + z0;
+        b.maxZ = p.z + z1;
+    } else {
+        // Arbitrary yaw: true oriented bounding box (OBB) with tight world AABB envelope.
+        float lcx = (lo.x + hi.x) * 0.5f, lcz = (lo.z + hi.z) * 0.5f;
+        float lhx = (hi.x - lo.x) * 0.5f, lhz = (hi.z - lo.z) * 0.5f;
+        float c = std::cos(p.yaw), s = std::sin(p.yaw);
+        float wcx = p.x + lcx * c + lcz * s;
+        float wcz = p.z - lcx * s + lcz * c;
+        float ex = std::fabs(c) * lhx + std::fabs(s) * lhz;
+        float ez = std::fabs(s) * lhx + std::fabs(c) * lhz;
+        b.shape = BoxShape::Obb;
+        b.yaw = p.yaw;
+        b.hx = lhx;
+        b.hz = lhz;
+        b.minX = wcx - ex;
+        b.maxX = wcx + ex;
+        b.minZ = wcz - ez;
+        b.maxZ = wcz + ez;
+    }
+    return b;
+}
+
+std::vector<MapBox> propColliders(const MapProp& p) {
+    if (!propSolid(p)) return {};
+    if (p.type == PropType::Model) {
+        const PropModelDef* d = propModelOf(p);
+        if (!d) return {};
+        if (!d->subBoxes.empty()) {
+            const SurfaceMat mat = d->category == "Vehicles" || d->category == "Rail" ? SurfaceMat::MetalDoor
+                                   : d->category == "Nature"                          ? SurfaceMat::WoodCrate
+                                                                                      : SurfaceMat::Concrete;
+            std::vector<MapBox> out;
+            out.reserve(d->subBoxes.size());
+            for (const PropSubBox& sb : d->subBoxes)
+                out.push_back(transformPropLocalBox(p, sb.lo, sb.hi, sb.kind, mat));
+            return out;
+        }
+    }
+    return {propCollider(p)};
+}
+
 void addPropColliders(GameMap& map) {
     map.boxes.erase(std::remove_if(map.boxes.begin(), map.boxes.end(), [](const MapBox& b) { return b.prop != 0; }), map.boxes.end());
     for (size_t i = 0; i < map.props.size() && i < prop::kMaxProps; ++i) {
         if (!propSolid(map.props[i])) continue;
-        MapBox b = propCollider(map.props[i]);
-        b.prop = static_cast<uint16_t>(i + 1);
-        map.boxes.push_back(b);
+        std::vector<MapBox> parts = propColliders(map.props[i]);
+        for (MapBox& b : parts) {
+            b.prop = static_cast<uint16_t>(i + 1);
+            map.boxes.push_back(b);
+        }
     }
 }
 

@@ -65,6 +65,13 @@ struct MapBox {
     bool broken = false;  // runtime break/knockdown state (shattered glass or tipped dynamic drum)
 };
 
+// Wooden cover crates that players can splinter and destroy with bullets or explosions (shared by sim, lightbake, and renderer).
+inline bool isDestructibleCrateBox(const MapBox& b) {
+    if (b.kind != BoxKind::Crate || b.inModel || b.prop != 0 || b.shape != BoxShape::Box) return false;
+    if (b.mat != SurfaceMat::WoodCrate && b.mat != SurfaceMat::DevWood) return false;
+    return (b.maxY - b.minY) <= 1.75f && (b.maxX - b.minX) <= 2.6f && (b.maxZ - b.minZ) <= 2.6f;
+}
+
 // Props: barrels, pallets, sandbags. The game collides with simple stand-ins (MapBox::prop) that addPropColliders
 // puts into GameMap::boxes; the renderer draws the detailed meshes instead (props.h).
 enum class PropType : uint8_t {
@@ -176,6 +183,7 @@ struct NavGrid {
     int rows = 0;
     std::vector<uint8_t> blocked;
     std::vector<float> floorY;
+    std::vector<uint8_t> clearance; // BFS cell distance to nearest obstacle/wall (0 = blocked, 1..8 open margin)
 };
 
 struct TacticalSpot {
@@ -190,6 +198,7 @@ struct MapIntel {
     int cols = 0;
     int rows = 0;
     float cell = 1.0f;
+    uint64_t geomHash = 0;        // geometry fingerprint so edits automatically invalidate stale .botbrain caches
     uint32_t matchesLearned = 0;
     uint32_t samplesLearned = 0;
     std::vector<float> dangerT;   // lethal-fire heatmap for Team A (T)
@@ -216,6 +225,8 @@ struct GameMap {
     std::vector<CalloutZone> callouts;
     std::vector<MapLight> lights;
     std::vector<MapProp> props;
+    int defaultMood = -1;    // -1 = Auto (user setting), 0 Daylight, 1 Golden Hour, 2 Overcast, 3 Night Ops
+    int defaultWeather = -1; // -1 = Auto (user setting), 0 Clear, 1 Rain & Puddles, 2 Sandstorm, 3 Mist
     // A level built from a model (tools/mapbuild.cpp): the model the renderer draws, relative to models\ (empty: the
     // boxes are drawn). The boxes stay what is played on - collision, bots and the light bake.
     std::string visualModel;
@@ -241,19 +252,22 @@ void setActiveMapBoxBroken(size_t boxIndex, bool broken);
 void resetActiveMapBroken();
 // The built-in de_dustyard map.
 GameMap makeDustyardMap();
+// Built-in Tactical Firing Range (covered shooting bay, 10m/25m/45m target lanes, recoil wall & breach bay).
+GameMap makeFiringRangeMap();
 // Rebuilds the collision stand-ins of map.props in map.boxes (replacing any from an earlier call).
 void addPropColliders(GameMap& map);
 // The prop placed at a collision stand-in, or nullptr for ordinary level geometry.
 const MapProp* propOf(const GameMap& map, const MapBox& b);
 const char* getCalloutAt(const GameMap& map, float x, float z);
 
-// Unified per-surface physical & ballistic properties.
+// Unified per-surface physical & ballistic properties (aligned with CS2 surfaceproperties_game.txt).
 struct SurfacePhys {
-    float penResistance; // equivalent thickness cost per metre of material (higher = harder to penetrate; >= 20 = solid)
-    float dmgRetention;  // damage multiplier kept per penetration
+    float penResistance; // equivalent thickness cost per metre of material (higher = harder to penetrate)
+    float dmgRetention;  // damage multiplier kept per penetration (CS2 bulletPenetrationDamageModifier)
     float ricochetCos;   // max |dot(dir, normal)| for grazing ricochet (0 = never ricochets)
     float restitution;   // bounce factor for grenades/casings/debris
     float friction;      // tangential drag factor on contact
+    float penDistMod;    // CS2 bulletPenetrationDistanceModifier (0.27 solidmetal .. 0.98 glass)
 };
 SurfacePhys surfacePhys(SurfaceMat mat);
 
@@ -287,9 +301,10 @@ RayHit raycastWorld(
     const std::vector<PlayerHitbox>& players,
     int ignorePlayerId,
     const std::vector<SmokeCloud>* smokes = nullptr,
-    bool ignoreSmokes = true);
+    bool ignoreSmokes = true,
+    bool ignoreGlass = false);
 
-bool wallBetween(const GameMap& map, const Vec3& a, const Vec3& b);
+bool wallBetween(const GameMap& map, const Vec3& a, const Vec3& b, bool ignoreGlass = false);
 // Ray against one level box, honouring its shape (upright cylinders for round props).
 bool rayMapBox(const MapBox& b, const Vec3& orig, const Vec3& dir, float maxT, float& outT, Vec3& outNormal);
 // Ray against one solid ramp wedge (sloped top, vertical sides, base at y=0).
@@ -309,9 +324,11 @@ NavGrid buildNavGrid(const GameMap& map);
 inline float navDoorCentre(float c) { return std::floor(c) + 0.5f; }
 bool segmentWalkable(const GameMap& map, float x0, float z0, float x1, float z1, float radius);
 std::vector<Vec3> findNavPath(const GameMap& map, const Vec3& from, const Vec3& to,
-                              Team cautionTeam = Team::T, float cautionWeight = 0.0f);
+                              Team cautionTeam = Team::T, float cautionWeight = 0.0f,
+                              const int* avoidCells = nullptr, int avoidCount = 0);
 
 // Per-map bot intelligence: automatic topology learning + persistent match learning (levels/cache/<map>.botbrain).
+uint64_t mapGeometryHash(const GameMap& map);
 void learnMapTopology(GameMap& map);
 std::string mapIntelPath(const std::string& mapName);
 bool loadMapIntel(GameMap& map, const std::string& path);

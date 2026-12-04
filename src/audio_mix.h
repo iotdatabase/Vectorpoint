@@ -70,6 +70,20 @@ struct AudioVoice {
 // `ring` Hz over a low `thump`).
 AudioVoice servoVoice(int variant, float dur, float f0, float f1, float crackle, uint32_t seed, float g);
 AudioVoice clankVoice(int hits, float gap, float ring, float decay, float thump, float spread, uint32_t seed, float g);
+// Spatial weather synthesis (kind 14): variant 0 rain shower bed, 1 sandstorm wind howl, 2 rolling thunder, 3 puddle footstep splash.
+AudioVoice weatherVoice(int variant, float dur, float muffle, uint32_t seed, float g);
+// Tactical combat foley synthesis (kind 15):
+//   0 Kevlar armor absorb thud, 1 ceramic armor shatter, 2 kill-confirm bass punch + chime,
+//   3 outdoor urban gunfire slapback echo tail, 4 suppressor thread-on/detach metallic ratchet,
+//   5 military VHF tactical radio squelch chirp, 6 road flare striker scratch & magnesium ignite hiss,
+//   7 physical shell-casing surface clink (concrete/metal/wood/dirt/tile + plastic shotgun hull).
+AudioVoice tacticalVoice(int variant, uint32_t seed, float g);
+AudioVoice shellClinkVoice(int surface, bool shotgun, uint32_t seed, float g);
+// Realistic 3-phase glass shatter synthesis (kind 16):
+//   phase 0: explosive plate-glass crack + 7 inharmonic crystal modes,
+//   phase 1: mid-air cascading shard collisions,
+//   phase 2: delayed floor-landing glass shard tinkles & skitter.
+AudioVoice glassShatterVoice(int phase, uint32_t seed, float g);
 
 // Sound classes for surfaces, shared by footsteps and bullet impacts.
 enum SoundSurface : int { SurfConcrete = 0, SurfMetal = 1, SurfWood = 2, SurfDirt = 3, SurfTile = 4, SurfFlesh = 5 };
@@ -123,11 +137,15 @@ struct VoiceDesc {
     float refDist = 2.0f;    // full level inside this distance, then falls off as refDist / distance
     float maxDist = 48.0f;   // fades out to silence by here
     float occlusion = 0.0f;  // 0 = clear line, ~0.45 = around a corner, 1 = through solid walls
+    float occLowGain = 1.0f; // CS2 multi-band low-end transmission through walls (1 = default/clear)
+    float occCutoffHz = 0.0f;// CS2 material-specific wall lowpass cutoff Hz (0 = derive from occlusion)
     float reverbSend = 0.2f; // how much reaches the room reverb (rises with distance for spatial voices)
     float startDelay = 0.0f; // seconds before it starts (speed of sound, scheduled reload clicks)
     float panL = 1.0f, panR = 1.0f; // non-spatial voices only
     int tag = 0;      // voices sharing a tag can be cancelled before they start (a reload interrupted)
     int priority = 1; // voice stealing removes lower priorities first
+    bool duckable = false;   // CS2 soundmixers: ambient/weather beds duck during loud gunfire & blasts
+    float duckTrigger = 0.0f;// 0..1 loudness ducking push on duckable beds (explosions / close shots)
 };
 
 struct ListenerState {
@@ -233,6 +251,7 @@ private:
     bool envInit_ = false;
     Reverb reverb_;
     float deaf_ = 0.0f, deafRate_ = 0.0f;
+    float duckEnv_ = 0.0f; // CS2 dynamic mixer ducking envelope for ambient beds during blasts/gunfire
     float deafLpL_[2]{}, deafLpR_[2]{};
     float limEnv_ = 1.0f;
     float master_ = 0.65f, fx_ = 1.0f, ui_ = 0.8f;

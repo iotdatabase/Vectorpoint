@@ -61,6 +61,10 @@ const OperatorDef kCT[] = {
     {"Frost", "Arctic warfare",
      "White winter camouflage, a padded jacket, goggles and a face mask. Fights on where others freeze.",
      "arctic\\arctic.gltf", "MOUNTAIN DETACHMENT"},
+    // All-Star Roster
+    {"Cricketer", "Stylized striker",
+     "Orange NXT #7 match jersey, navy cricket trousers, padded white batting gloves and court sneakers. Quick hands and steady aim.",
+     "cricketer\\cricketer.gltf", "ALL-STAR ROSTER"},
     // Customize Character
     {"Specter", "Customize Character",
      "Fully customizable tactical operator: swap 12 camos, helmets, NVGs, masks, eyewear, armor, chest rigs, packs and comms live.",

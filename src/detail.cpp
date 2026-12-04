@@ -212,7 +212,7 @@ LevelDetail buildLevelDetail(const GameMap& withProps) {
     // Copings: a stone cap along every wall top out of reach (it widens the silhouette against the sky and throws
     // a shadow line onto the wall below).
     for (const MapBox& b : map.boxes) {
-        if (b.kind != BoxKind::Wall || isDev(b.mat) || b.mat == SurfaceMat::MetalDoor || b.mat == SurfaceMat::WoodCrate) continue;
+        if (b.kind != BoxKind::Wall || isDev(b.mat) || b.mat == SurfaceMat::MetalDoor || b.mat == SurfaceMat::WoodCrate || b.mat == SurfaceMat::Glass) continue;
         if (b.maxY < 2.4f) continue;
         Vec3 above{(b.minX + b.maxX) * 0.5f, b.maxY + 0.3f, (b.minZ + b.maxZ) * 0.5f};
         if (solidAt(map, above)) continue; // something stands on it

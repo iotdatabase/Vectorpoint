@@ -10,6 +10,7 @@
 namespace us::net {
 
 constexpr uint16_t kDefaultPort = 27960;
+constexpr uint16_t kLanDiscoveryPort = 27961;
 constexpr size_t kMaxPacket = 1200; // stays under the usual internet path size, so packets are not fragmented
 
 struct Address {
@@ -23,6 +24,8 @@ struct Address {
 bool parseAddress(const std::string& text, Address& out, std::string* err);
 // This PC's IPv4 addresses on its local networks (what another PC at home would join).
 std::vector<std::string> localAddresses();
+// Local network broadcast destination (255.255.255.255:port, or 127.0.0.1:port when loopbackOnly).
+Address broadcastAddress(uint16_t port, bool loopbackOnly);
 
 class UdpSocket {
 public:
@@ -32,6 +35,9 @@ public:
     UdpSocket& operator=(const UdpSocket&) = delete;
     // port 0 picks a free one. loopbackOnly binds to 127.0.0.1 (tests, and no firewall prompt).
     bool open(uint16_t port, bool loopbackOnly, std::string* err);
+    // Opens a UDP socket with SO_BROADCAST (and optional SO_REUSEADDR) for LAN discovery beacons.
+    bool openBroadcast(uint16_t port, bool allowReuse, bool loopbackOnly, std::string* err);
+    void enableBroadcast();
     void close();
     bool isOpen() const;
     uint16_t port() const { return port_; }

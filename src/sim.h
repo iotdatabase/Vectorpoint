@@ -1,5 +1,6 @@
 #pragma once
 #include "map.h"
+#include "profile.h"
 #include "vecmath.h"
 #include "weapons.h"
 #include <cstdint>
@@ -34,7 +35,7 @@ enum class RoundEndReason : uint8_t {
 // Versus: soldiers against soldiers, up to twelve a side, each player with two respawns for the whole match, playing one
 // of three objectives.
 enum class GameMode : uint8_t { Classic, Strike, Versus };
-enum class Objective : uint8_t { Flag, Bomb, Points };
+enum class Objective : uint8_t { Flag, Bomb, Points, Domination, GunGame };
 
 // Player ids run from 1 to 24 (twelve a side); per-player tables are indexed by id.
 inline constexpr int kMaxPlayerSlots = 25;
@@ -48,6 +49,10 @@ struct VersusConfig {
     static constexpr float kBombRoundTime = 150.0f;
     static constexpr int kCapturesToWin = 3;
     static constexpr int kPointsToWin = 100;
+    static constexpr int kDomPointsToWin = 150;
+    static constexpr float kDomCaptureSec = 4.5f;
+    static constexpr float kDomTickInterval = 1.6f;
+    static constexpr int kGunGameTiers = 14;
     static constexpr int kBombRoundsToWin = 3;
     static constexpr float kFlagReturn = 20.0f;      // a dropped flag goes home after this
     static constexpr float kFlagReach = 1.3f;
@@ -124,12 +129,32 @@ struct TeamFlag {
     float captureProgress = 0.0f; // seconds carrier has stood inside their base circle toward kCaptureHoldTime
 };
 
+struct DomZone {
+    char label = 'A';       // 'A', 'B', 'C'
+    Vec3 pos{};
+    float radius = 3.8f;
+    int owner = -1;         // -1 neutral, 0 Team T, 1 Team CT
+    float progress = 0.0f;  // -1.0 (CT full) .. 0.0 (neutral) .. +1.0 (T full)
+    bool contested = false;
+    int capturingTeam = -1; // 0 = T pushing, 1 = CT pushing, -1 = idle
+};
+
+inline constexpr WeaponId kGunGameLadder[VersusConfig::kGunGameTiers] = {
+    WeaponId::M4A4, WeaponId::Ak47, WeaponId::M4A1S, WeaponId::Sg553, WeaponId::Famas,
+    WeaponId::Galil, WeaponId::Mp9, WeaponId::Mac10, WeaponId::Cv9k, WeaponId::Nova,
+    WeaponId::Awp, WeaponId::Deagle, WeaponId::UspS, WeaponId::Knife
+};
+
 struct VersusState {
     Objective objective = Objective::Points;
     float attackWait[2] = {0.0f, 0.0f}; // bomb: how long AI attackers hold back from each site so the defenders can reach it
     int teamSize = 5;
     int killPoints = 7;
     TeamFlag flags[2];               // [0] the T team's, [1] the CT team's
+    DomZone domZones[3];             // Domination: A, B, C capture zones
+    float domTickTimer = 0.0f;
+    int gunGameLeaderId = -1;        // Gun Game: leading player id
+    int gunGameLeadTier = 0;         // Gun Game: highest tier reached (0..14)
     std::vector<SpawnPoint> spawns[2]; // the level's spawns plus free floor round them, enough for a full team
     bool finished = false;           // decided: the post-match pause leads to the match-over screen
 };
@@ -193,23 +218,41 @@ struct FireZone {
     float tickAccum = 0.0f;
 };
 
-// Runtime state of interactive solid doors (PropType::Door) and dynamic tipping drums (PropType::Drum).
+// Runtime state of interactive solid doors (PropType::Door) and dynamic tipping/explosive drums (PropType::Drum).
 struct DoorState {
     int propIdx = -1;
-    float open = 0.0f;  // 0 closed .. 1 swung open (95 deg)
-    float dir = 1.0f;   // +1 or -1 swing direction (away from whoever opens/blasts it)
-    float hold = 0.0f;  // seconds before closing automatically
+    float open = 0.0f;    // 0 closed .. 1 swung open (95 deg)
+    float dir = 1.0f;     // +1 or -1 swing direction (away from whoever opens/blasts it)
+    float hold = 0.0f;    // seconds before closing automatically
+    float health = 140.0f; // wooden door breach HP (metal doors variant==1 stay indestructible)
+    bool broken = false;  // true once breached off its hinges by shotgun/HE/sustained rifle fire
 };
 
 struct DrumState {
     int propIdx = -1;
     int boxIdx = -1;
-    Vec3 pos{};         // base centre in world space
+    Vec3 pos{};           // base centre in world space
     Vec3 vel{};
-    float tilt = 0.0f;  // 0 upright .. pi/2 lying on its side
+    float tilt = 0.0f;    // 0 upright .. pi/2 lying on its side
     float tiltVel = 0.0f;
     float fallYaw = 0.0f; // world heading in which the drum tips
     bool tipped = false;
+    bool explosive = false; // variant == 2 red fuel barrel: ignites and chain-detonates!
+    float health = 75.0f;
+    float fuse = 0.0f;      // > 0 when hissing/igniting prior to detonation
+    bool exploded = false;
+    int lastAttackerId = -1;
+};
+
+struct TacticalFlare {
+    int id = 0;
+    int ownerId = -1;
+    Team team = Team::T;
+    Vec3 pos{};
+    Vec3 vel{};
+    float ttl = 20.0f;
+    float maxTtl = 20.0f;
+    bool settled = false;
 };
 
 struct BotBrain {
@@ -250,6 +293,31 @@ struct BotBrain {
     Vec3 flankPos{};
     int flankTarget = -1;
     float alertWait = 0.0f;
+    // Navigation resilience, combat strafing & multi-point aiming
+    int stuckCount = 0;        // consecutive snags on the same goal -> abandons unreachable patrol/cover spot
+    float evadeBack = 0.0f;    // backward release component during unstick maneuver
+    float strafeTimer = 0.0f;  // active firefight lateral strafe cadence
+    float strafeDir = 1.0f;    // -1 left, +1 right combat strafe direction
+    bool aimHead = false;      // true when enemy chest is behind low cover and only head/shoulders are exposed
+    // Human-like navigation, gaze & combat intelligence
+    int badCells[4] = {-1, -1, -1, -1}; // per-bot short-term blacklisted snag cells
+    float badCellTtl[4] = {};           // seconds remaining on each blacklisted cell
+    Vec3 steerDir{};                    // smoothed local context-steering travel direction
+    Vec3 evadeVec{};                    // world-space tangent escape vector during fast unstick
+    float aimVelYaw = 0.0f;             // spring-damped human aim angular velocity (rad/s)
+    float aimVelPitch = 0.0f;
+    Vec3 lastSeenPos{};                 // target memory: last spotted world position
+    Vec3 lastSeenVel{};                 // target memory: last spotted velocity vector for re-peek prediction
+    float lastSeenTimer = 0.0f;         // seconds remaining on fresh target memory
+    float scanTimer = 0.0f;             // idle angle-holding periodic flank glance timer
+    float scanOffsetYaw = 0.0f;         // temporary flank-check yaw offset while holding an angle
+    // CS2 tactical AI modules: return-fire through smoke, sound-memory investigation
+    Vec3 smokeReturnPos{};              // incoming shot-through-smoke vector target
+    float smokeReturnTimer = 0.0f;      // seconds remaining to return suppressive bursts through smoke
+    int smokeReturnBurst = 0;           // remaining suppressive rounds to fire back through smoke
+    Vec3 soundMemPos{};                 // memorized loud enemy audio cue (footsteps, reloads, throws, gunfire)
+    float soundMemTimer = 0.0f;         // seconds remaining on memorized sound cue
+    float soundMemPriority = 0.0f;      // priority weight of memorized sound cue (1.0 footstep .. 3.0 gunfire)
 };
 
 enum class CombatMovementState : uint8_t {
@@ -376,7 +444,8 @@ struct Player {
     int scopeLevel = 0; // 0 = none, 1 = 40deg, 2 = 15deg
     int reScopeLevel = 0; // bolt-action sniper: scope level to automatically return to once the bolt finishes cycling
     float reloadLeft = 0.0f;
-    bool dryReload = false; // true when reloading from an empty chamber (needs bolt/slide cycle)
+    bool dryReload = false;       // true when reloading from an empty chamber (needs bolt/slide cycle)
+    bool reloadMagSeated = false; // staged reload checkpoint: fresh mag locked in well (allows crisp fire-finish on tactical reload)
     float shootCooldown = 0.0f;
     bool fireLatch = false;
     bool altFireLatch = false;
@@ -389,10 +458,22 @@ struct Player {
     bool inspectLatch = false;
     bool pingLatch = false;
     float inspectTimer = 0.0f;
+    int flares = 2;            // Night Ops tactical road flares ([H] quick-toss, 2 per round)
+    bool flareLatch = false;
+    int claymores = 1;         // [J] Directional laser-tripwire Claymore AP mine (1 per life)
+    bool claymoreLatch = false;
+    int medStims = 1;          // [M] Emergency Med-Stim syringe (+45 HP + 3.8s adrenaline boost)
+    bool stimLatch = false;
+    float stimHealLeft = 0.0f;
+    float adrenalineTimer = 0.0f;
+    int8_t suppressorOverride = -1; // -1 factory/gunsmith default, 0 detached, 1 attached ([K] live toggle)
+    bool suppressorLatch = false;
+    WeaponAttachments attachments[static_cast<int>(WeaponId::Count)]{}; // per-weapon modular Gunsmith kit
 
     int recoilShots = 0;
+    float recoilIndex = 0.0f;    // continuous fractional recoil progress (smooth exponential decay after 1-tick hold)
     float recoilResetTimer = 0.0f;
-    float fireInaccuracy = 0.0f; // continuous firing spread bloom (decays exponentially; faster crouched/prone)
+    float fireInaccuracy = 0.0f; // continuous firing spread bloom (two-stage base-10 exponential decay; faster crouched/prone)
     float landInaccuracy = 0.0f; // brief jump-landing accuracy penalty
     float aimPunchPitch = 0.0f;
     float aimPunchYaw = 0.0f;
@@ -401,6 +482,8 @@ struct Player {
     float spottedTimer = 0.0f;
     float blindTimer = 0.0f;
     float blindDuration = 1.0f;
+    bool flashlightOn = false;     // active weapon tactical light (auto-on for bots in Night Ops; synced from renderer for local player)
+    float muzzleAlertTimer = 0.0f; // recent gunfire flash signature (restores enemy visibility in darkness/storms)
 
     float damageDealtTo[kMaxPlayerSlots]{}; // indexed by player id - 1
     struct HitBreakdown {
@@ -422,12 +505,18 @@ struct Player {
         HitBreakdown dealt[5]{}; // what this player dealt back to their killer during this life
         float killcamT = 0.0f;   // live killcam countdown in seconds
         float killcamMax = 3.6f;
+        float reportT = 0.0f;    // seconds remaining to show the ELIMINATED report card (auto-hides after 4.0 s)
     };
     HitBreakdown lifeTakenFrom[kMaxPlayerSlots][5]{}; // hits/dmg taken from attacker (id - 1) per HitGroup
     HitBreakdown lifeDealtTo[kMaxPlayerSlots][5]{};   // hits/dmg dealt to victim (id - 1) per HitGroup
     DeathReport deathReport;
     int multiKillCount = 0;
     float multiKillTimer = 0.0f;
+    int killStreak = 0;         // kills in current life (3=UAV, 5=Supply Drop, 7=Artillery)
+    bool uavReady = false;      // [6] Recon UAV ready to deploy
+    bool supplyReady = false;   // [7] Tactical Supply Drop ready
+    bool artilleryReady = false;// [8] Precision Artillery ready
+    int gunGameTier = 0;        // Gun Game: current weapon ladder index (0..13; 14 = win)
     std::vector<std::pair<WeaponId, int>> boughtThisRound; // for sellback
 
     BotBrain bot;
@@ -447,6 +536,29 @@ struct Player {
         }
         return WeaponId::Knife;
     }
+
+    const WeaponAttachments& attachmentsFor(WeaponId w) const {
+        return attachments[static_cast<int>(w)];
+    }
+
+    const WeaponAttachments& activeAttachments() const {
+        return attachments[static_cast<int>(activeWeapon())];
+    }
+
+    int effectiveMagSize(WeaponId w) const {
+        return attachmentMagSize(getWeaponSpec(w), attachments[static_cast<int>(w)]);
+    }
+
+    bool isSuppressed() const {
+        const WeaponId aw = activeWeapon();
+        const WeaponSpec& sp = getWeaponSpec(aw);
+        if (sp.category == WeaponCategory::Melee || sp.category == WeaponCategory::Grenade ||
+            sp.category == WeaponCategory::Bomb || sp.category == WeaponCategory::Shotgun)
+            return false;
+        if (suppressorOverride == 1) return true;
+        if (suppressorOverride == 0) return false;
+        return sp.silenced || attachments[static_cast<int>(aw)].muzzle == 3;
+    }
 };
 
 struct PlayerInput {
@@ -461,6 +573,10 @@ struct PlayerInput {
     bool tacSprint = false;    // Optional explicit Tactical Sprint request (double-tap Shift also triggers it)
     bool fire = false;
     bool altFire = false;
+    float shotSubtick = 0.0f;  // 0..1 fractional sub-tick timestamp for crisp shot/lag-comp interpolation
+    bool hasShotAngles = false;// true when exact sub-tick flick yaw/pitch were captured at mouse-down
+    float shotYaw = 0.0f;      // view yaw at the exact instant primary fire was clicked
+    float shotPitch = 0.0f;    // view pitch at the exact instant primary fire was clicked
     bool aimHold = true;       // rifle scope: holding right mouse past a tap lowers it again on release
     float hipAimDrop = 0.0f;   // radians: hip-fire aim point under the view centre (the human's centred hold; bots 0)
     bool reload = false;
@@ -468,7 +584,13 @@ struct PlayerInput {
     bool drop = false;
     bool quickSwitch = false;
     bool inspect = false;
-    bool ping = false;         // Middle-click / V: 3D tactical ping & squad order
+    bool ping = false;             // Middle-click / V: 3D tactical ping & squad order
+    bool tossFlare = false;        // H: quick-toss Night Ops tactical road flare
+    bool toggleSuppressor = false; // K: attach/detach live weapon suppressor
+    bool plantClaymore = false;    // J: deploy laser-tripwire Claymore mine
+    bool useStim = false;          // M: inject Med-Stim syringe (+45 HP + adrenaline speed boost)
+    int callStreak = 0;            // 1=[6] UAV, 2=[7] Supply Drop, 3=[8] Precision Artillery
+    int squadOrder = 0;            // 1=[F1] Follow, 2=[F2] Hold, 3=[F3] Attack, 4=[F4] Breach, 5=[F5] Backup
     float lean = 0.0f;         // -1 lean left, +1 lean right
     bool cornerSlice = true;   // auto-lean / corner-slice guns around corners while moving or aiming
     int selectSlot = -1;       // 1..5 (1=primary,2=secondary,3=knife,4=grenade,5=bomb), -1=none
@@ -520,7 +642,11 @@ enum class SimEventKind : uint8_t {
     RobotPowerDown,
     Respawn,
     FlagCaptured, // Versus (team: who scored, pos: where)
-    LootPickup    // Scavenged ammo and/or grenades from a fallen player (sourceId: picker, text: summary)
+    LootPickup,   // Scavenged ammo and/or grenades from a fallen player (sourceId: picker, text: summary)
+    ScorestreakCalled, // Tactical scorestreak unlocked/deployed/opened (mat: 1 UAV, 2 Supply, 3 Artillery, 4 Resupply, 11..13 Ready)
+    MedalEarned,       // Live combat tactical medal ribbon (sourceId: earner, mat: MedalKind, scalar: XP)
+    SquadCommand,      // Commander issued tactical squad order [F1..F5] (mat: SquadOrderKind, pos: order mark)
+    StimInject         // Med-Stim adrenaline syringe injected (sourceId: player)
 };
 
 struct SimEvent {
@@ -571,6 +697,33 @@ struct TacticalPing {
     std::string callout;
 };
 
+enum class SquadOrderKind : uint8_t {
+    None = 0,
+    FollowMe = 1,
+    HoldHere = 2,
+    AttackPoint = 3,
+    BreachClear = 4,
+    NeedBackup = 5
+};
+
+struct SquadOrder {
+    SquadOrderKind kind = SquadOrderKind::None;
+    int issuerId = -1;
+    Team team = Team::T;
+    Vec3 pos{};
+    float ttl = 0.0f;
+    float maxTtl = 24.0f;
+    std::string callout;
+};
+
+struct RadioCallout {
+    std::string speaker;
+    std::string text;
+    Team team = Team::T;
+    float age = 0.0f;
+    float ttl = 5.0f;
+};
+
 struct PracticeState {
     bool enabled = false;
     bool infiniteAmmo = true;
@@ -579,6 +732,56 @@ struct PracticeState {
     WeaponId lastThrowType = WeaponId::SmokeGrenade;
     Vec3 lastThrowPos{};
     Vec3 lastThrowVel{};
+};
+
+// Lightweight 32 Hz replay snapshot for true first-person Killer POV Death Killcams & Round-Winning Final Killcams.
+struct ReplayPlayer {
+    int id = 0;
+    Team team = Team::T;
+    Vec3 pos{};
+    float yaw = 0.0f;
+    float pitch = 0.0f;
+    float bodyYaw = 0.0f;
+    float duck = 0.0f;
+    float prone = 0.0f;
+    float lean = 0.0f;
+    float speed = 0.0f;
+    bool alive = true;
+    bool dog = false;
+    WeaponId weapon = WeaponId::None;
+    uint8_t scopeLevel = 0;
+    int8_t suppressorOverride = -1;
+};
+
+struct ReplayShot {
+    int shooterId = -1;
+    Vec3 from{};
+    Vec3 to{};
+    bool silenced = false;
+};
+
+struct ReplayFrame {
+    float simTime = 0.0f;
+    std::vector<ReplayPlayer> players;
+    std::vector<ReplayShot> shots;
+};
+
+struct KillcamReplay {
+    bool active = false;
+    bool isFinalKill = false;
+    int killerId = -1;
+    int victimId = -1;
+    std::string killerName;
+    Team killerTeam = Team::T;
+    std::string victimName;
+    WeaponId weapon = WeaponId::None;
+    bool headshot = false;
+    float distanceM = 0.0f;
+    std::vector<ReplayFrame> clip;
+    float cursor = 0.0f;
+    float duration = 0.0f;
+    float hitTime = 0.0f;
+    float speedScale = 1.0f;
 };
 
 struct GameState {
@@ -634,10 +837,161 @@ struct GameState {
     int roundCallSite = 0; // 0 or 1 for bot team execute
     std::vector<DoorState> doors;
     std::vector<DrumState> drums;
+    std::vector<TacticalFlare> flares;
     std::vector<TacticalPing> pings;
     std::vector<uint8_t> brokenLights; // 1 = MapLight shot out or blasted
     std::vector<float> boxHealth;      // destructible wooden cover crate HP (>0 = intact)
+    int lightingMood = 0;              // 0 Daylight, 1 Golden Hour, 2 Overcast, 3 Night Ops
+    int weatherMode = 0;               // 0 Clear, 1 Rain, 2 Sandstorm, 3 Mist
+    bool localFlashlightOn = false;    // local player's active flashlight (broadcasts visual signature in Night Ops/storms)
+    float slowMoTimer = 0.0f;          // cinematic round-winning / final-kill slow-motion countdown (real seconds)
+    float slowMoMax = 2.4f;
+    std::string slowMoHeadline;        // "ROUND WINNING KILL" / "FINAL KILL"
+    std::vector<ReplayFrame> replayRing; // rolling 4.0 s @ 32 Hz replay ring buffer for POV killcams
+    std::vector<ReplayShot> pendingReplayShots;
+    int lastKillKillerId = -1;
+    int lastKillVictimId = -1;
+    WeaponId lastKillWeapon = WeaponId::None;
+    bool lastKillHeadshot = false;
+    float lastKillDist = 0.0f;
+    KillcamReplay killcam;
+
+    // Interactive Tactical Firing Range (launched directly from Gunsmith)
+    struct RangeStats {
+        int shotsFired = 0;
+        int shotsHit = 0;
+        int headshots = 0;
+        int kills = 0;
+        float lastDmg = 0.0f;
+        float lastDistM = 0.0f;
+        bool lastHeadshot = false;
+        float totalDmg = 0.0f;
+        float windowDmg = 0.0f;
+        float windowTime = 0.0f;
+        float dps = 0.0f;
+        float idleResetT = 0.0f;
+    };
+    struct RangeTargetTrack {
+        int playerId = -1;
+        Vec3 home{};
+        float strafeAmp = 0.0f;
+        float strafeFreq = 0.0f;
+        float phase = 0.0f;
+        bool armored = false;
+        float respawnLeft = 0.0f;
+    };
+    bool firingRange = false;
+    RangeStats rangeStats;
+    std::vector<RangeTargetTrack> rangeTargets;
+
+    // Tactical Scorestreaks ([6] Recon UAV, [7] Supply Drop, [8] Precision Artillery)
+    struct SupplyCrate {
+        int id = 0;
+        int ownerId = -1;
+        Team team = Team::T;
+        Vec3 pos{};
+        float landY = 0.0f;
+        float ttl = 45.0f;
+        float maxTtl = 45.0f;
+        bool landed = false;
+        bool opened = false;
+    };
+    struct ArtilleryStrike {
+        int id = 0;
+        int ownerId = -1;
+        Team team = Team::T;
+        Vec3 target{};
+        float elapsed = 0.0f;
+        int shellsFired = 0;
+        int totalShells = 5;
+        float nextShellAt = 1.25f;
+    };
+    float uavTimer[2]{};      // [0] Team T, [1] Team CT: seconds of active radar/compass sweep remaining
+    float uavSweepPhase[2]{}; // continuous sweep angle (rad) for HUD/3D drone orbit
+    std::vector<SupplyCrate> supplyCrates;
+    std::vector<ArtilleryStrike> artilleryStrikes;
+    bool firstBloodAwarded = false;
+    SquadOrder squadOrders[2]; // active team tactical command ([0] T, [1] CT)
+    std::vector<RadioCallout> radioFeed;
+    struct ChatMessage {
+        std::string sender;
+        Team team = Team::T;
+        bool teamOnly = false;
+        std::string text;
+        float ttl = 12.0f;
+    };
+    std::vector<ChatMessage> chatFeed;
+
+    // Tactical Gear & Explodable Parked Vehicles
+    struct ClaymoreMine {
+        int id = 0;
+        int ownerId = -1;
+        Team team = Team::T;
+        Vec3 pos{};
+        float yaw = 0.0f;
+        float armTimer = 0.7f;
+        bool armed = false;
+        bool detonated = false;
+    };
+    struct VehicleState {
+        int propIdx = -1;
+        int boxIdx = -1;
+        Vec3 pos{};
+        float health = 220.0f;
+        float maxHealth = 220.0f;
+        float burnTimer = 0.0f;
+        bool exploded = false;
+        int lastAttackerId = -1;
+    };
+    std::vector<ClaymoreMine> claymores;
+    std::vector<VehicleState> vehicles;
+
+    // Post-Match 2D Tactical Minimap Replay & Kill Heatmap telemetry log (0.5 s cadence, memory-capped).
+    struct MatchReplayLog {
+        struct PlayerSample {
+            int id = 0;
+            Team team = Team::T;
+            bool alive = false;
+            float x = 0.0f, z = 0.0f, yaw = 0.0f;
+        };
+        struct Frame {
+            float time = 0.0f;
+            std::vector<PlayerSample> players;
+        };
+        struct KillMark {
+            float time = 0.0f;
+            Vec3 killerPos{};
+            Vec3 victimPos{};
+            Team killerTeam = Team::T;
+            WeaponId weapon = WeaponId::None;
+            bool headshot = false;
+        };
+        struct NadeMark {
+            float time = 0.0f;
+            Vec3 pos{};
+            WeaponId type = WeaponId::None;
+        };
+        std::vector<Frame> frames;
+        std::vector<KillMark> kills;
+        std::vector<NadeMark> nades;
+        float nextSampleAt = 0.0f;
+        float duration = 0.0f;
+        void clear() { frames.clear(); kills.clear(); nades.clear(); nextSampleAt = 0.0f; duration = 0.0f; }
+    };
+    MatchReplayLog replayLog;
 };
+
+// Interpolates player positions & headings from MatchReplayLog at timestamp `t` (seconds) for smooth 2D replay playback.
+bool sampleMatchReplay(const GameState::MatchReplayLog& log, float t, std::vector<GameState::MatchReplayLog::PlayerSample>& out);
+
+// Weather- and darkness-aware bot sight range (accounts for lighting mood, weather, flashlights, and recent muzzle flash).
+float botVisualRange(const GameState& state, const Player& viewer, const Player& target, float cosAng);
+// Smooth slow-motion time dilation factor (0.32x during round-winning / final killcam, 1.0x otherwise).
+float simTimeScale(const GameState& state);
+// True POV Replay Killcam API (captures last ~3.0 s from replayRing, advances with slow-mo across hitTime, interpolates frames).
+void startKillcamReplay(GameState& state, int killerId, int victimId, WeaponId weapon, bool headshot, float distM, bool isFinalKill);
+void advanceKillcamReplay(GameState& state, float realDt);
+bool sampleKillcamFrame(const KillcamReplay& kc, ReplayFrame& out, float& outSpeedScale);
 
 GameState createMatch(Team humanTeam, int roundsToWin = 7, uint32_t seed = 1337);
 // Vectorpoint vs Humanoids: the player and squad - 1 AI soldiers (Vectorpoint, T) against 3 robots per member
@@ -660,6 +1014,8 @@ struct VersusSlot {
 };
 GameState createVersusMatch(Objective objective, int teamSize, uint32_t seed, const std::vector<VersusSlot>& humans);
 GameState createVersusMatch(Objective objective, int teamSize, uint32_t seed, Team humanTeam = Team::T);
+// Interactive Tactical Firing Range: infinite reserve ammo, 10m/25m/45m static & strafing targets, live DPS telemetry.
+GameState createFiringRangeMatch(uint32_t seed = 1337);
 // One player's movement for one tick, with nothing else simulated: a network client predicting its own player.
 void predictPlayerMove(GameState& state, Player& p, const PlayerInput& input, float dt);
 // Lives a team still has in a Versus match: everyone not out, counting the life they are on and their respawns.
@@ -670,7 +1026,7 @@ void tickMatch(GameState& state, float dt, const PlayerInput& humanInput, const 
 void enableFreeArsenal(GameState& state);
 // Practice mode helpers: infinite ammo/grenades, trajectory preview, rethrow last grenade, place enemy bot at aim point.
 void enablePracticeMode(GameState& state);
-std::vector<Vec3> predictGrenadeTrajectory(const GameMap& map, const Player& p, bool underhand);
+std::vector<Vec3> predictGrenadeTrajectory(const GameMap& map, const Player& p, bool underhand, bool medium = false);
 bool rethrowLastGrenade(GameState& state, Player& p);
 bool placePracticeBot(GameState& state, const Player& p, float maxDist = 32.0f);
 // Team A and Team B stay with their players when a Versus match's sides swap: call with the match being shown.
@@ -694,5 +1050,156 @@ bool canChooseWeapons(const GameState& state, const Player& p);
 bool tryBuyWeapon(GameState& state, Player& p, WeaponId w);
 bool tryBuyGear(GameState& state, Player& p, int gearType);
 bool trySellWeapon(GameState& state, Player& p, WeaponId w);
+
+// Magnetic compass & tactical HUD math helpers (shared by HUD & unit tests).
+inline float yawToBearingDeg(float yawRad) {
+    float deg = std::fmod(yawRad * (180.0f / kPi), 360.0f);
+    if (deg < 0.0f) deg += 360.0f;
+    if (deg >= 360.0f) deg -= 360.0f;
+    return deg;
+}
+
+inline float bearingDeltaDeg(float targetDeg, float centerDeg) {
+    float d = std::fmod(targetDeg - centerDeg + 540.0f, 360.0f) - 180.0f;
+    return d;
+}
+
+inline const char* cardinalLabel(int deg) {
+    int n = ((deg % 360) + 360) % 360;
+    switch (n) {
+    case 0:   return "N";
+    case 45:  return "NE";
+    case 90:  return "E";
+    case 135: return "SE";
+    case 180: return "S";
+    case 225: return "SW";
+    case 270: return "W";
+    case 315: return "NW";
+    default:  return nullptr;
+    }
+}
+
+// Tactical Radial Quick-Wheel: maps virtual screen offset (dx right, dy down) to 8 clockwise wedges (0=Top..7=Top-Left), or -1 in deadzone.
+inline int radialSectorFromOffset(float dx, float dy, float deadzonePx = 28.0f) {
+    if (dx * dx + dy * dy < deadzonePx * deadzonePx) return -1;
+    float ang = std::atan2(dx, -dy); // 0 = Top, +pi/2 = Right, pi = Bottom, -pi/2 = Left
+    if (ang < 0.0f) ang += 2.0f * kPi;
+    int sec = static_cast<int>(std::floor((ang + kPi * 0.125f) / (kPi * 0.25f))) % 8;
+    return sec;
+}
+
+struct PodiumEntry {
+    int playerId = -1;
+    int rank = 0; // 0 = #1 MVP (center), 1 = #2 (left), 2 = #3 (right)
+    const char* award = "MATCH MVP";
+};
+
+inline std::vector<PodiumEntry> rankMatchPodium(const GameState& state) {
+    std::vector<const Player*> pool;
+    pool.reserve(state.players.size());
+    for (const Player& p : state.players) {
+        if (state.matchDraw || p.team == state.matchWinner) pool.push_back(&p);
+    }
+    if (pool.empty()) {
+        for (const Player& p : state.players) pool.push_back(&p);
+    }
+    std::sort(pool.begin(), pool.end(), [](const Player* a, const Player* b) {
+        if (a->score != b->score) return a->score > b->score;
+        if (a->kills != b->kills) return a->kills > b->kills;
+        if (a->deaths != b->deaths) return a->deaths < b->deaths;
+        return a->id < b->id;
+    });
+    std::vector<PodiumEntry> out;
+    const size_t n = std::min<size_t>(3, pool.size());
+    out.reserve(n);
+    for (size_t i = 0; i < n; ++i) {
+        const Player* p = pool[i];
+        const char* title = "MATCH MVP";
+        if (i == 1) {
+            title = (p->kills >= 3) ? "SHARPSHOOTER" : (p->assists >= 2 ? "TACTICIAN" : "VANGUARD");
+        } else if (i == 2) {
+            title = (p->deaths == 0) ? "UNTOUCHABLE" : (p->assists >= 1 ? "WINGMAN" : "SPECIALIST");
+        }
+        out.push_back({p->id, static_cast<int>(i), title});
+    }
+    return out;
+}
+
+// Analytical 2-bone stair/slope Foot IK adjustment helper (shared by character grounding & unit tests).
+struct FootIkSolution {
+    float pelvisDrop = 0.0f;    // >= 0 downward shift of pelvis so lower foot stays planted without hyperextension
+    float footDeltaY[2]{};      // clamped vertical target offset for left [0] / right [1] foot
+    float kneeBendRad[2]{};     // analytical knee flexion angle (radians >= 0) satisfying exact thigh/shin lengths
+};
+
+inline FootIkSolution computeFootIkGroundAdjustment(float leftGroundY, float rightGroundY,
+                                                    float upperLen = 0.44f, float lowerLen = 0.43f,
+                                                    float maxStepM = 0.36f) {
+    FootIkSolution sol;
+    const float u = std::max(0.10f, upperLen);
+    const float l = std::max(0.10f, lowerLen);
+    const float maxReach = (u + l) * 0.992f;
+    const float minReach = std::fabs(u - l) + 0.08f;
+    sol.footDeltaY[0] = clampf(leftGroundY, -maxStepM, maxStepM);
+    sol.footDeltaY[1] = clampf(rightGroundY, -maxStepM, maxStepM);
+    // Drop pelvis to follow the lower foot (e.g. descending step or straddling a curb) so leg never stretches past reach.
+    const float minFoot = std::min(sol.footDeltaY[0], sol.footDeltaY[1]);
+    sol.pelvisDrop = std::max(0.0f, -minFoot);
+    const float baseHipH = maxReach * 0.965f;
+    for (int i = 0; i < 2; ++i) {
+        const float hipToAnkle = clampf((baseHipH - sol.pelvisDrop) - sol.footDeltaY[i], minReach, maxReach);
+        const float cosKnee = clampf((u * u + l * l - hipToAnkle * hipToAnkle) / (2.0f * u * l), -1.0f, 1.0f);
+        sol.kneeBendRad[i] = kPi - std::acos(cosKnee); // 0 = fully straight, > 0 = flexed knee
+    }
+    return sol;
+}
+
+// Helper to cleanly push an in-game All/Team chat message (sanitized ASCII, capped history).
+void pushChatMessage(GameState& state, const std::string& sender, Team team, bool teamOnly, const std::string& text);
+
+// 7-segment LED bitmask (bits 0..6 = top, top-right, bottom-right, bottom, bottom-left, top-left, middle) for 3D Stat-Tracker.
+inline uint8_t statTrackerSevenSeg(int digit) {
+    static constexpr uint8_t kSegs[10] = {
+        0x3F, // 0
+        0x06, // 1
+        0x5B, // 2
+        0x4F, // 3
+        0x66, // 4
+        0x6D, // 5
+        0x7D, // 6
+        0x07, // 7
+        0x7F, // 8
+        0x6F, // 9
+    };
+    return (digit >= 0 && digit <= 9) ? kSegs[digit] : 0;
+}
+
+struct NearMissSample {
+    bool hit = false;
+    float dist = 999.0f;
+    float side = 0.0f; // -1 left, +1 right relative to camera right vector
+    Vec3 closest{};
+};
+
+// Detects supersonic near-misses when an enemy bullet passes close to the viewer's head without striking them.
+inline NearMissSample computeBulletNearMiss(const Vec3& rayStart, const Vec3& rayEnd, const Vec3& eye, const Vec3& camRight,
+                                            float radius = 2.2f) {
+    NearMissSample out;
+    const Vec3 seg = rayEnd - rayStart;
+    const float segLen = length(seg);
+    if (segLen < 3.5f) return out;
+    const Vec3 dir = seg / segLen;
+    const float proj = dot(eye - rayStart, dir);
+    if (proj < 0.6f || proj > segLen - 0.25f) return out;
+    const Vec3 closest = rayStart + dir * proj;
+    const Vec3 off = closest - eye;
+    const float d = length(off);
+    if (d < 0.12f || d > radius) return out;
+    out.hit = true;
+    out.dist = d;
+    out.side = dot(off, camRight) >= 0.0f ? 1.0f : -1.0f;
+    out.closest = closest;
+    return out;
+}
 
 } // namespace us

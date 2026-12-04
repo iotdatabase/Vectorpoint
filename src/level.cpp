@@ -71,6 +71,37 @@ static SurfaceMat materialFromName(const std::string& s) {
     return SurfaceMat::DevOrange;
 }
 
+const char* moodPresetName(int mood) {
+    static const char* kNames[4] = {"daylight", "golden", "overcast", "night"};
+    return (mood >= 0 && mood < 4) ? kNames[mood] : "auto";
+}
+const char* moodPresetLabel(int mood) {
+    static const char* kLabels[5] = {"Auto", "Daylight", "Golden Hour", "Overcast", "Night Ops"};
+    return kLabels[std::clamp(mood + 1, 0, 4)];
+}
+int moodPresetFromName(const std::string& s) {
+    if (s == "daylight" || s == "day" || s == "0") return 0;
+    if (s == "golden" || s == "sunset" || s == "1") return 1;
+    if (s == "overcast" || s == "2") return 2;
+    if (s == "night" || s == "nightops" || s == "3") return 3;
+    return -1;
+}
+const char* weatherPresetName(int weather) {
+    static const char* kNames[4] = {"clear", "rain", "sandstorm", "mist"};
+    return (weather >= 0 && weather < 4) ? kNames[weather] : "auto";
+}
+const char* weatherPresetLabel(int weather) {
+    static const char* kLabels[5] = {"Auto", "Clear", "Rain & Puddles", "Sandstorm", "Mist"};
+    return kLabels[std::clamp(weather + 1, 0, 4)];
+}
+int weatherPresetFromName(const std::string& s) {
+    if (s == "clear" || s == "0") return 0;
+    if (s == "rain" || s == "1") return 1;
+    if (s == "sandstorm" || s == "sand" || s == "2") return 2;
+    if (s == "mist" || s == "3") return 3;
+    return -1;
+}
+
 static const char* kindName(BoxKind k) {
     return k == BoxKind::Wall ? "wall" : (k == BoxKind::Crate ? "crate" : "platform");
 }
@@ -131,6 +162,42 @@ std::string levelPathForName(const std::string& name) {
     return levelsDirectory() + clean + ".lvl";
 }
 
+bool deleteLevelFile(const LevelEntry& entry, std::string* error) {
+    if (entry.path.empty()) {
+        if (error) *error = "Built-in map cannot be deleted";
+        return false;
+    }
+    if (!DeleteFileA(entry.path.c_str())) {
+        if (error) *error = "Could not delete " + entry.path;
+        return false;
+    }
+    // Clean up any associated cached files (lightbake / botbrain) in levels\cache\.
+    auto removeCachesFor = [](const std::string& stem) {
+        if (stem.empty()) return;
+        const std::string cacheDir = levelsDirectory() + "cache\\";
+        WIN32_FIND_DATAA fd;
+        HANDLE h = FindFirstFileA((cacheDir + stem + ".*").c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) DeleteFileA((cacheDir + fd.cFileName).c_str());
+            } while (FindNextFileA(h, &fd));
+            FindClose(h);
+        }
+    };
+    size_t slash = entry.path.find_last_of("\\/");
+    std::string file = slash == std::string::npos ? entry.path : entry.path.substr(slash + 1);
+    size_t dot = file.find_last_of('.');
+    const std::string fileStem = dot == std::string::npos ? file : file.substr(0, dot);
+    removeCachesFor(fileStem);
+    std::string cleanName;
+    for (char c : entry.name) {
+        if (std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-') cleanName += c;
+        else if (c == ' ') cleanName += '_';
+    }
+    if (!cleanName.empty() && _stricmp(cleanName.c_str(), fileStem.c_str()) != 0) removeCachesFor(cleanName);
+    return true;
+}
+
 std::vector<LevelEntry> listLevels() {
     std::vector<LevelEntry> out;
     std::string dir = levelsDirectory();
@@ -162,6 +229,30 @@ std::vector<LevelEntry> listLevels() {
     return out;
 }
 
+void invalidateLevelBotCache(const std::string& path, const std::string& levelName) {
+    const std::string cacheDir = levelsDirectory() + "cache\\";
+    auto removeBrain = [&](const std::string& stem) {
+        if (stem.empty()) return;
+        std::string lower;
+        for (char c : stem) {
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') lower.push_back(c);
+            else if (c >= 'A' && c <= 'Z') lower.push_back(static_cast<char>(c - 'A' + 'a'));
+            else lower.push_back('_');
+        }
+        if (lower.empty()) return;
+        DeleteFileA((cacheDir + lower + ".botbrain").c_str());
+        if (_stricmp(lower.c_str(), stem.c_str()) != 0)
+            DeleteFileA((cacheDir + stem + ".botbrain").c_str());
+    };
+    if (!path.empty()) {
+        size_t slash = path.find_last_of("\\/");
+        std::string file = slash == std::string::npos ? path : path.substr(slash + 1);
+        size_t dot = file.find_last_of('.');
+        removeBrain(dot == std::string::npos ? file : file.substr(0, dot));
+    }
+    if (!levelName.empty()) removeBrain(levelName);
+}
+
 bool saveLevelFile(const std::string& path, const LevelData& L, std::string* error) {
     size_t slash = path.find_last_of("\\/");
     if (slash != std::string::npos) CreateDirectoryA(path.substr(0, slash).c_str(), nullptr);
@@ -176,6 +267,8 @@ bool saveLevelFile(const std::string& path, const LevelData& L, std::string* err
     std::snprintf(buf, sizeof(buf), "size %.3f %.3f\n", L.width, L.depth);
     f << buf;
     f << "ground " << materialName(L.ground) << "\n";
+    if (L.defaultMood >= 0 && L.defaultMood <= 3) f << "mood " << moodPresetName(L.defaultMood) << "\n";
+    if (L.defaultWeather >= 0 && L.defaultWeather <= 3) f << "weather " << weatherPresetName(L.defaultWeather) << "\n";
     if (!L.model.empty()) f << "model " << L.model << "\n";
     for (const SpawnPoint& s : L.stationSpots) {
         std::snprintf(buf, sizeof(buf), "station %.3f %.3f %.3f %.1f\n", s.x, s.y, s.z, s.yaw * 180.0f / kPi);
@@ -253,6 +346,9 @@ bool saveLevelFile(const std::string& path, const LevelData& L, std::string* err
         if (error) *error = "write failed for " + path;
         return false;
     }
+    f.close();
+    // Geometry or spawns may have changed — clear stale .botbrain so bots rebuild topology & routes cleanly.
+    invalidateLevelBotCache(path, L.name);
     return true;
 }
 
@@ -286,6 +382,14 @@ bool loadLevelFile(const std::string& path, LevelData& out, std::string* error) 
             std::string m;
             in >> m;
             L.ground = materialFromName(m);
+        } else if (key == "mood") {
+            std::string mv;
+            in >> mv;
+            L.defaultMood = moodPresetFromName(mv);
+        } else if (key == "weather") {
+            std::string wv;
+            in >> wv;
+            L.defaultWeather = weatherPresetFromName(wv);
         } else if (key == "model") {
             in >> L.model;
         } else if (key == "station") {
@@ -344,10 +448,21 @@ bool loadLevelFile(const std::string& path, LevelData& out, std::string* error) 
             (team == "CT" ? L.patrolCT : L.patrolT).push_back(p);
         } else if (key == "callout") {
             CalloutZone c;
-            in >> c.minX >> c.minZ >> c.maxX >> c.maxZ;
-            std::getline(in, c.name);
-            while (!c.name.empty() && c.name[0] == ' ') c.name.erase(0, 1);
-            L.callouts.push_back(c);
+            // Support both canonical `callout minX minZ maxX maxZ Name` and legacy `callout Name minX minZ maxX maxZ`.
+            if (in >> c.minX >> c.minZ >> c.maxX >> c.maxZ) {
+                std::getline(in, c.name);
+                while (!c.name.empty() && c.name[0] == ' ') c.name.erase(0, 1);
+                if (!c.name.empty() && c.maxX > c.minX && c.maxZ > c.minZ) L.callouts.push_back(c);
+            } else {
+                in.clear();
+                in.str(line);
+                std::string k2;
+                if ((in >> k2 >> c.name >> c.minX >> c.minZ >> c.maxX >> c.maxZ) && c.maxX > c.minX && c.maxZ > c.minZ) {
+                    for (char& ch : c.name)
+                        if (ch == '_') ch = ' ';
+                    L.callouts.push_back(c);
+                }
+            }
         } else if (key == "light") {
             MapLight l;
             in >> l.pos.x >> l.pos.y >> l.pos.z >> l.color.x >> l.color.y >> l.color.z >> l.intensity >> l.range;
@@ -411,28 +526,420 @@ bool loadLevelFile(const std::string& path, LevelData& out, std::string* error) 
 // Compile to the runtime map
 // ---------------------------------------------------------------------------------------------
 
+static bool pointBlockedByBox(float x, float y, float z, float r, const MapBox& b) {
+    if (y >= b.maxY - 0.30f || y + MatchConfig::kStandHeight <= b.minY) return false;
+    if (b.shape == BoxShape::Cylinder) {
+        const float cx = (b.minX + b.maxX) * 0.5f;
+        const float cz = (b.minZ + b.maxZ) * 0.5f;
+        const float rad = std::max(b.maxX - b.minX, b.maxZ - b.minZ) * 0.5f;
+        const float dx = x - cx, dz = z - cz;
+        return dx * dx + dz * dz < (rad + r) * (rad + r);
+    }
+    if (b.shape == BoxShape::Obb) {
+        const float cx = (b.minX + b.maxX) * 0.5f;
+        const float cz = (b.minZ + b.maxZ) * 0.5f;
+        const float c = std::cos(b.yaw), s = std::sin(b.yaw);
+        const float dx = x - cx, dz = z - cz;
+        const float lx = dx * c - dz * s;
+        const float lz = dx * s + dz * c;
+        const float px = std::clamp(lx, -b.hx, b.hx);
+        const float pz = std::clamp(lz, -b.hz, b.hz);
+        const float rx = lx - px, rz = lz - pz;
+        return rx * rx + rz * rz < r * r;
+    }
+    return x > b.minX - r && x < b.maxX + r && z > b.minZ - r && z < b.maxZ + r;
+}
+
+static bool pointBlockedByBrush(float x, float y, float z, float r, const Brush& br) {
+    if (br.kind == BoxKind::Platform) return false;
+    if (br.type != BrushType::Box && br.type != BrushType::Cylinder) return false;
+    MapBox b{br.mn.x, br.mx.x, br.mn.y, br.mx.y, br.mn.z, br.mx.z, br.kind, br.mat};
+    if (br.type == BrushType::Cylinder) b.shape = BoxShape::Cylinder;
+    return pointBlockedByBox(x, y, z, r, b);
+}
+
 std::vector<std::string> validateLevel(const LevelData& L) {
     std::vector<std::string> issues;
     if (L.spawnsT.empty()) issues.push_back("needs a Vectorpoint spawn");
     if (L.spawnsCT.empty()) issues.push_back("needs a Humanoid spawn");
     if (!L.hasSite[0]) issues.push_back("needs bombsite A");
     if (!L.hasSite[1]) issues.push_back("needs bombsite B");
-    // A prop standing where a player spawns would trap them in it.
-    auto blocked = [&](const SpawnPoint& s) {
+    // A prop or solid wall standing where a player/bot spawns would trap them in it.
+    auto blockedByProp = [&](float x, float y, float z, float r) {
         for (const MapProp& p : L.props) {
             if (!propSolid(p)) continue;
-            MapBox b = propCollider(p);
-            const float r = 0.35f; // a little over the player radius
-            if (s.x > b.minX - r && s.x < b.maxX + r && s.z > b.minZ - r && s.z < b.maxZ + r && s.y < b.maxY - 0.3f && s.y + 1.8f > b.minY)
-                return true;
+            for (const MapBox& b : propColliders(p))
+                if (pointBlockedByBox(x, y, z, r, b)) return true;
         }
         return false;
     };
-    for (size_t i = 0; i < L.spawnsT.size(); ++i)
-        if (blocked(L.spawnsT[i])) issues.push_back("a prop blocks Vectorpoint spawn " + std::to_string(i + 1));
-    for (size_t i = 0; i < L.spawnsCT.size(); ++i)
-        if (blocked(L.spawnsCT[i])) issues.push_back("a prop blocks Humanoid spawn " + std::to_string(i + 1));
+    auto blockedByBrush = [&](float x, float y, float z, float r) {
+        for (const Brush& br : L.brushes)
+            if (pointBlockedByBrush(x, y, z, r, br)) return true;
+        return false;
+    };
+    const float r = 0.35f; // player radius clearance
+    for (size_t i = 0; i < L.spawnsT.size(); ++i) {
+        const SpawnPoint& s = L.spawnsT[i];
+        if (s.x < 0.35f || s.x > L.width - 0.35f || s.z < 0.35f || s.z > L.depth - 0.35f)
+            issues.push_back("Vectorpoint spawn " + std::to_string(i + 1) + " is outside map bounds");
+        else if (blockedByProp(s.x, s.y, s.z, r))
+            issues.push_back("a prop blocks Vectorpoint spawn " + std::to_string(i + 1));
+        else if (blockedByBrush(s.x, s.y, s.z, r))
+            issues.push_back("a solid brush blocks Vectorpoint spawn " + std::to_string(i + 1));
+    }
+    for (size_t i = 0; i < L.spawnsCT.size(); ++i) {
+        const SpawnPoint& s = L.spawnsCT[i];
+        if (s.x < 0.35f || s.x > L.width - 0.35f || s.z < 0.35f || s.z > L.depth - 0.35f)
+            issues.push_back("Humanoid spawn " + std::to_string(i + 1) + " is outside map bounds");
+        else if (blockedByProp(s.x, s.y, s.z, r))
+            issues.push_back("a prop blocks Humanoid spawn " + std::to_string(i + 1));
+        else if (blockedByBrush(s.x, s.y, s.z, r))
+            issues.push_back("a solid brush blocks Humanoid spawn " + std::to_string(i + 1));
+    }
+    for (int i = 0; i < 2; ++i) {
+        if (!L.hasSite[i]) continue;
+        const BombSite& s = L.sites[i];
+        const std::string lbl = i == 0 ? "bombsite A" : "bombsite B";
+        if (s.x < 0.5f || s.x > L.width - 0.5f || s.z < 0.5f || s.z > L.depth - 0.5f)
+            issues.push_back(lbl + " is outside map bounds");
+    }
     return issues;
+}
+
+static void computeNavComponents(const NavGrid& g, std::vector<int>& compId, std::vector<int>& compSize) {
+    const int total = g.cols * g.rows;
+    compId.assign(total, -1);
+    compSize.clear();
+    if (total <= 0) return;
+    std::vector<int> q;
+    q.reserve(total);
+    static constexpr int dirs[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    for (int start = 0; start < total; ++start) {
+        if (g.blocked[start] || compId[start] >= 0) continue;
+        const int cid = static_cast<int>(compSize.size());
+        int count = 0;
+        q.clear();
+        compId[start] = cid;
+        q.push_back(start);
+        for (size_t head = 0; head < q.size(); ++head) {
+            const int cur = q[head];
+            ++count;
+            const int ci = cur % g.cols, cj = cur / g.cols;
+            const float cy = g.floorY[cur];
+            for (const auto& d : dirs) {
+                const int ni = ci + d[0], nj = cj + d[1];
+                if (ni < 0 || nj < 0 || ni >= g.cols || nj >= g.rows) continue;
+                const int nk = nj * g.cols + ni;
+                if (g.blocked[nk] || compId[nk] >= 0) continue;
+                const float dy = g.floorY[nk] - cy;
+                // Require bidirectional reachability (or gentle ledge) so one-way pits don't merge components prematurely.
+                if (dy > 0.56f || dy < -0.56f) continue;
+                compId[nk] = cid;
+                q.push_back(nk);
+            }
+        }
+        compSize.push_back(count);
+    }
+}
+
+static bool pointCanReach(const GameMap& map, const Vec3& from, const Vec3& to) {
+    if (std::hypot(from.x - to.x, from.z - to.z) < map.nav.cell * 1.1f && std::fabs(from.y - to.y) < 1.2f) return true;
+    return !findNavPath(map, from, to).empty();
+}
+
+static bool findNearestClearNavSpot(const GameMap& map, const std::vector<int>& compId, int wantComp,
+                                    float targetX, float targetZ, float prefY,
+                                    const std::vector<Vec3>& avoid, float minSpacing, Vec3& out) {
+    const NavGrid& g = map.nav;
+    if (g.cols <= 0 || g.rows <= 0) return false;
+    bool found = false;
+    float bestScore = 1e30f;
+    const float margin = 0.9f;
+    const float clearR = MatchConfig::kPlayerRadius + 0.02f;
+    for (int j = 0; j < g.rows; ++j) {
+        const float cz = (j + 0.5f) * g.cell;
+        if (cz < margin || cz > map.depth - margin) continue;
+        for (int i = 0; i < g.cols; ++i) {
+            const int k = j * g.cols + i;
+            if (g.blocked[k]) continue;
+            if (wantComp >= 0 && (k >= static_cast<int>(compId.size()) || compId[k] != wantComp)) continue;
+            const float cx = (i + 0.5f) * g.cell;
+            if (cx < margin || cx > map.width - margin) continue;
+            const float fy = g.floorY[k];
+            const float dXZ = std::hypot(cx - targetX, cz - targetZ);
+            const float dY = std::fabs(fy - prefY);
+            const float score = dXZ + dY * 2.5f;
+            if (score >= bestScore) continue;
+            bool tooClose = false;
+            for (const Vec3& a : avoid) {
+                if (std::hypot(cx - a.x, cz - a.z) < minSpacing && std::fabs(fy - a.y) < 1.5f) {
+                    tooClose = true;
+                    break;
+                }
+            }
+            if (tooClose) continue;
+            if (circleHitsWorld(map, cx, cz, fy, MatchConfig::kStandHeight, clearR)) continue;
+            bestScore = score;
+            out = {cx, fy, cz};
+            found = true;
+        }
+    }
+    return found;
+}
+
+AiPlayabilityReport auditLevelAiPlayability(const LevelData& L) {
+    AiPlayabilityReport r;
+    const std::vector<std::string> baseIssues = validateLevel(L);
+    for (const std::string& iss : baseIssues) r.warnings.push_back(iss);
+
+    GameMap map = buildGameMap(L);
+    map.nav = buildNavGrid(map);
+    const NavGrid& g = map.nav;
+    for (uint8_t b : g.blocked)
+        if (!b) ++r.walkableCells;
+
+    if (r.walkableCells < 8) {
+        r.warnings.push_back("not enough walkable floor space for AI bots");
+        r.ok = false;
+        return r;
+    }
+
+    auto spawnBlocked = [&](const SpawnPoint& s) {
+        if (s.x < 0.35f || s.x > map.width - 0.35f || s.z < 0.35f || s.z > map.depth - 0.35f) return true;
+        return circleHitsWorld(map, s.x, s.z, s.y, MatchConfig::kStandHeight, MatchConfig::kPlayerRadius * 0.92f);
+    };
+    for (const SpawnPoint& s : map.spawnsT)
+        if (spawnBlocked(s)) ++r.blockedSpawnsT;
+    for (const SpawnPoint& s : map.spawnsCT)
+        if (spawnBlocked(s)) ++r.blockedSpawnsCT;
+
+    if (!map.spawnsT.empty() && !map.spawnsCT.empty()) {
+        Vec3 spT{map.spawnsT[0].x, map.spawnsT[0].y, map.spawnsT[0].z};
+        Vec3 spCT{map.spawnsCT[0].x, map.spawnsCT[0].y, map.spawnsCT[0].z};
+        for (const SpawnPoint& s : map.spawnsT)
+            if (!spawnBlocked(s)) { spT = {s.x, s.y, s.z}; break; }
+        for (const SpawnPoint& s : map.spawnsCT)
+            if (!spawnBlocked(s)) { spCT = {s.x, s.y, s.z}; break; }
+
+        const Vec3 siteA{map.sites[0].x, map.sites[0].y, map.sites[0].z};
+        const Vec3 siteB{map.sites[1].x, map.sites[1].y, map.sites[1].z};
+
+        r.teamAToTeamB = pointCanReach(map, spT, spCT) && pointCanReach(map, spCT, spT);
+        r.teamAToSiteA = pointCanReach(map, spT, siteA);
+        r.teamAToSiteB = pointCanReach(map, spT, siteB);
+        r.teamBToSiteA = pointCanReach(map, spCT, siteA);
+        r.teamBToSiteB = pointCanReach(map, spCT, siteB);
+        if (map.hasFlag) r.flagReachable = pointCanReach(map, spT, map.flagSpot) && pointCanReach(map, spCT, map.flagSpot);
+        if (map.hasExtract) r.extractReachable = pointCanReach(map, spT, map.extractSpot) && pointCanReach(map, spCT, map.extractSpot);
+
+        if (!r.teamAToTeamB) r.warnings.push_back("AI bots cannot navigate between Team A and Team B spawns");
+        if (!r.teamAToSiteA || !r.teamBToSiteA) r.warnings.push_back("AI bots cannot reach bombsite A from both teams");
+        if (!r.teamAToSiteB || !r.teamBToSiteB) r.warnings.push_back("AI bots cannot reach bombsite B from both teams");
+        if (!r.flagReachable) r.warnings.push_back("AI bots cannot reach the Flag spot");
+        if (!r.extractReachable) r.warnings.push_back("AI bots cannot reach the Extraction zone");
+    }
+
+    r.ok = r.warnings.empty() && r.blockedSpawnsT == 0 && r.blockedSpawnsCT == 0 &&
+           r.teamAToTeamB && r.teamAToSiteA && r.teamAToSiteB && r.teamBToSiteA && r.teamBToSiteB &&
+           r.flagReachable && r.extractReachable;
+    return r;
+}
+
+AiPlayabilityReport ensureLevelAiPlayable(LevelData& L, std::vector<std::string>* autoFixes) {
+    auto note = [&](const std::string& msg) {
+        if (autoFixes) autoFixes->push_back(msg);
+    };
+    L.width = std::clamp(L.width, 12.0f, 512.0f);
+    L.depth = std::clamp(L.depth, 12.0f, 512.0f);
+
+    GameMap map = buildGameMap(L);
+    map.nav = buildNavGrid(map);
+    const NavGrid& g = map.nav;
+    std::vector<int> compId, compSize;
+    computeNavComponents(g, compId, compSize);
+
+    // Choose the primary navigable component: largest walkable region on the map.
+    int mainComp = -1;
+    int bestSz = 0;
+    for (int cid = 0; cid < static_cast<int>(compSize.size()); ++cid) {
+        if (compSize[cid] > bestSz) {
+            bestSz = compSize[cid];
+            mainComp = cid;
+        }
+    }
+
+    auto cellCompAt = [&](float x, float z) -> int {
+        if (g.cols <= 0 || g.rows <= 0) return -1;
+        int i = std::clamp(static_cast<int>(x / g.cell), 0, g.cols - 1);
+        int j = std::clamp(static_cast<int>(z / g.cell), 0, g.rows - 1);
+        int k = j * g.cols + i;
+        return (!g.blocked[k] && k < static_cast<int>(compId.size())) ? compId[k] : -1;
+    };
+
+    // Prefer a component that already holds valid spawns from both teams (when big enough), otherwise largest component.
+    if (mainComp >= 0 && !L.spawnsT.empty() && !L.spawnsCT.empty()) {
+        std::vector<int> hasT(compSize.size(), 0), hasCT(compSize.size(), 0);
+        for (const SpawnPoint& s : L.spawnsT) {
+            int c = cellCompAt(s.x, s.z);
+            if (c >= 0) hasT[c] = 1;
+        }
+        for (const SpawnPoint& s : L.spawnsCT) {
+            int c = cellCompAt(s.x, s.z);
+            if (c >= 0) hasCT[c] = 1;
+        }
+        int bestShared = -1, bestSharedSz = 0;
+        for (int cid = 0; cid < static_cast<int>(compSize.size()); ++cid) {
+            if (hasT[cid] && hasCT[cid] && compSize[cid] > bestSharedSz) {
+                bestSharedSz = compSize[cid];
+                bestShared = cid;
+            }
+        }
+        if (bestShared >= 0 && bestSharedSz >= 16) mainComp = bestShared;
+    }
+
+    if (mainComp >= 0 && bestSz >= 4) {
+        std::vector<Vec3> usedSpawns;
+        auto isSpawnClear = [&](const SpawnPoint& s) {
+            if (s.x < 0.45f || s.x > map.width - 0.45f || s.z < 0.45f || s.z > map.depth - 0.45f) return false;
+            if (circleHitsWorld(map, s.x, s.z, s.y, MatchConfig::kStandHeight, MatchConfig::kPlayerRadius * 0.94f)) return false;
+            const float fy = sampleTerrainY(map, s.x, s.z);
+            if (std::fabs(fy - s.y) > 0.75f) return false;
+            return true;
+        };
+
+        // 1. Ensure Team A & Team B have spawns; if missing, place 5 clear spawns on opposite sides of mainComp.
+        if (L.spawnsT.empty()) {
+            for (int k = 0; k < 5; ++k) {
+                Vec3 pt{};
+                const float gx = L.width * 0.5f - 6.0f + k * 3.0f;
+                const float gz = std::min(L.depth * 0.14f, 8.0f);
+                if (findNearestClearNavSpot(map, compId, mainComp, gx, gz, 0.0f, usedSpawns, 1.4f, pt)) {
+                    L.spawnsT.push_back({pt.x, pt.y, pt.z, 0.0f});
+                    usedSpawns.push_back(pt);
+                }
+            }
+            if (!L.spawnsT.empty()) note("Added missing Team A spawns on clear floor");
+        }
+        if (L.spawnsCT.empty()) {
+            for (int k = 0; k < 5; ++k) {
+                Vec3 pt{};
+                const float gx = L.width * 0.5f - 6.0f + k * 3.0f;
+                const float gz = std::max(L.depth * 0.86f, L.depth - 8.0f);
+                if (findNearestClearNavSpot(map, compId, mainComp, gx, gz, 0.0f, usedSpawns, 1.4f, pt)) {
+                    L.spawnsCT.push_back({pt.x, pt.y, pt.z, kPi});
+                    usedSpawns.push_back(pt);
+                }
+            }
+            if (!L.spawnsCT.empty()) note("Added missing Team B spawns on clear floor");
+        }
+
+        // Collect currently valid spawns first so nudged spawns stay spaced cleanly from them.
+        for (const SpawnPoint& s : L.spawnsT)
+            if (isSpawnClear(s)) usedSpawns.push_back({s.x, s.y, s.z});
+        for (const SpawnPoint& s : L.spawnsCT)
+            if (isSpawnClear(s)) usedSpawns.push_back({s.x, s.y, s.z});
+
+        // 2. Relocate any spawn trapped inside a wall/prop, floating, out of bounds, or stranded off the main map.
+        auto repairSpawns = [&](std::vector<SpawnPoint>& list, const char* teamName) {
+            int moved = 0;
+            // Reference valid teammate spawn (if any) to verify cross-nav reachability
+            Vec3 teamRef{};
+            bool hasTeamRef = false;
+            for (const SpawnPoint& s : list) {
+                if (isSpawnClear(s) && cellCompAt(s.x, s.z) == mainComp) {
+                    teamRef = {s.x, s.y, s.z};
+                    hasTeamRef = true;
+                    break;
+                }
+            }
+            for (SpawnPoint& s : list) {
+                const bool clear = isSpawnClear(s);
+                const bool stranded = clear && hasTeamRef && !pointCanReach(map, {s.x, s.y, s.z}, teamRef);
+                if (clear && !stranded) continue;
+                Vec3 pt{};
+                const float targetX = stranded ? teamRef.x : s.x;
+                const float targetZ = stranded ? teamRef.z : s.z;
+                const float prefY = stranded ? teamRef.y : s.y;
+                if (findNearestClearNavSpot(map, compId, mainComp, targetX, targetZ, prefY, usedSpawns, 1.25f, pt) ||
+                    findNearestClearNavSpot(map, compId, -1, targetX, targetZ, prefY, usedSpawns, 1.0f, pt)) {
+                    s.x = pt.x;
+                    s.y = pt.y;
+                    s.z = pt.z;
+                    usedSpawns.push_back(pt);
+                    ++moved;
+                }
+            }
+            if (moved > 0)
+                note("Auto-cleared " + std::to_string(moved) + " blocked " + teamName + (moved == 1 ? " spawn" : " spawns"));
+        };
+        repairSpawns(L.spawnsT, "Team A");
+        repairSpawns(L.spawnsCT, "Team B");
+
+        // 3. Ensure Bombsites A & B exist and are unobstructed/reachable.
+        const Vec3 refT = L.spawnsT.empty() ? Vec3{L.width * 0.5f, 0.0f, 4.0f} : Vec3{L.spawnsT[0].x, L.spawnsT[0].y, L.spawnsT[0].z};
+        const Vec3 refCT = L.spawnsCT.empty() ? Vec3{L.width * 0.5f, 0.0f, L.depth - 4.0f} : Vec3{L.spawnsCT[0].x, L.spawnsCT[0].y, L.spawnsCT[0].z};
+        std::vector<Vec3> objAvoid;
+        for (int i = 0; i < 2; ++i) {
+            const char lbl = i == 0 ? 'A' : 'B';
+            if (!L.hasSite[i]) {
+                Vec3 want{L.width * (i == 0 ? 0.72f : 0.28f), refCT.y, L.depth * 0.60f};
+                Vec3 pt{};
+                if (findNearestClearNavSpot(map, compId, mainComp, want.x, want.z, want.y, objAvoid, 6.0f, pt)) {
+                    L.sites[i] = {lbl, pt.x, pt.y, pt.z, 4.5f};
+                    L.hasSite[i] = true;
+                    objAvoid.push_back(pt);
+                    note(std::string("Placed missing bombsite ") + lbl + " on reachable floor");
+                }
+            } else {
+                BombSite& s = L.sites[i];
+                const Vec3 sp{s.x, s.y, s.z};
+                const bool oob = s.x < 0.6f || s.x > map.width - 0.6f || s.z < 0.6f || s.z > map.depth - 0.6f;
+                const bool unreachable = oob || (!pointCanReach(map, refT, sp) && !pointCanReach(map, refCT, sp));
+                if (unreachable) {
+                    Vec3 pt{};
+                    if (findNearestClearNavSpot(map, compId, mainComp, s.x, s.z, s.y, objAvoid, 4.0f, pt)) {
+                        s.x = pt.x; s.y = pt.y; s.z = pt.z;
+                        note(std::string("Auto-nudged blocked bombsite ") + lbl + " onto walkable floor");
+                    }
+                }
+                objAvoid.push_back({s.x, s.y, s.z});
+            }
+        }
+
+        // 4. Ensure Flag & Extract (if placed) are reachable and unobstructed.
+        if (L.hasFlag) {
+            if (!pointCanReach(map, refT, L.flagSpot) && !pointCanReach(map, refCT, L.flagSpot)) {
+                Vec3 pt{};
+                if (findNearestClearNavSpot(map, compId, mainComp, L.flagSpot.x, L.flagSpot.z, L.flagSpot.y, {}, 0.0f, pt)) {
+                    L.flagSpot = pt;
+                    note("Auto-nudged Flag onto reachable floor");
+                }
+            }
+        }
+        if (L.hasExtract) {
+            if (!pointCanReach(map, refT, L.extractSpot) && !pointCanReach(map, refCT, L.extractSpot)) {
+                Vec3 pt{};
+                if (findNearestClearNavSpot(map, compId, mainComp, L.extractSpot.x, L.extractSpot.z, L.extractSpot.y, {}, 0.0f, pt)) {
+                    L.extractSpot = pt;
+                    note("Auto-nudged Extraction zone onto reachable floor");
+                }
+            }
+        }
+
+        // 5. Prune any custom patrol waypoint trapped inside solid geometry after map edits.
+        auto prunePatrol = [&](std::vector<Vec3>& pts) {
+            pts.erase(std::remove_if(pts.begin(), pts.end(), [&](const Vec3& p) {
+                if (p.x < 0.4f || p.x > map.width - 0.4f || p.z < 0.4f || p.z > map.depth - 0.4f) return true;
+                const float fy = sampleTerrainY(map, p.x, p.z);
+                return circleHitsWorld(map, p.x, p.z, fy, MatchConfig::kStandHeight, MatchConfig::kPlayerRadius * 0.9f);
+            }), pts.end());
+        };
+        prunePatrol(L.patrolT);
+        prunePatrol(L.patrolCT);
+    }
+
+    return auditLevelAiPlayability(L);
 }
 
 static Vec3 centroid(const std::vector<SpawnPoint>& s, Vec3 fallback) {
@@ -551,6 +1058,8 @@ GameMap buildGameMap(const LevelData& L) {
         m.lights.push_back(l);
     }
     m.callouts = L.callouts;
+    m.defaultMood = L.defaultMood;
+    m.defaultWeather = L.defaultWeather;
     if (m.callouts.empty()) {
         auto zone = [&](const char* n, Vec3 c, float r) {
             m.callouts.push_back({n, c.x - r, c.x + r, c.z - r, c.z + r});
@@ -570,6 +1079,8 @@ LevelData levelFromGameMap(const GameMap& m) {
     L.width = m.width;
     L.depth = m.depth;
     L.ground = m.ground;
+    L.defaultMood = m.defaultMood;
+    L.defaultWeather = m.defaultWeather;
     L.model = m.visualModel;
     L.sounds = m.sounds;
     L.stationSpots = m.stationSpots;
@@ -650,6 +1161,12 @@ LevelData makeStarterLevel() {
     L.sites[0] = {'A', 38.0f, 0.0f, 44.0f, 4.5f};
     L.sites[1] = {'B', 10.0f, 0.0f, 44.0f, 4.5f};
     L.hasSite[0] = L.hasSite[1] = true;
+    L.hasFlag = true;
+    L.flagSpot = {W * 0.5f, 0.0f, D - 6.0f};
+    L.hasExtract = true;
+    L.extractSpot = {W * 0.5f, 0.0f, 6.0f};
+    L.extractRadius = 3.5f;
+    ensureLevelAiPlayable(L);
     return L;
 }
 
@@ -748,6 +1265,12 @@ struct Town {
                 p.variant = rnd() < 0.3f ? 1 : 0;
                 p.seed = static_cast<uint32_t>(L.props.size() + 1);
                 L.props.push_back(p);
+            } else if (!o.door) {
+                // Breakable, shoot-through translucent glass pane centered inside the cut-out window opening.
+                const float mid = (f0 + f1) * 0.5f;
+                const float halfT = 0.03f;
+                if (alongX) box(o0, y0 + o.bottom, mid - halfT, o1, y0 + o.bottom + o.h, mid + halfT, BoxKind::Wall, SurfaceMat::Glass, g);
+                else box(mid - halfT, y0 + o.bottom, o0, mid + halfT, y0 + o.bottom + o.h, o1, BoxKind::Wall, SurfaceMat::Glass, g);
             }
             cur = o1;
         }
@@ -889,6 +1412,11 @@ LevelData makeEmptyLevel(int size) {
     L.sites[0] = {'A', W * 0.72f, 0.0f, W * 0.6f, 4.5f};
     L.sites[1] = {'B', W * 0.28f, 0.0f, W * 0.6f, 4.5f};
     L.hasSite[0] = L.hasSite[1] = true;
+    L.hasFlag = true;
+    L.flagSpot = {W * 0.5f, 0.0f, W - 6.0f};
+    L.hasExtract = true;
+    L.extractSpot = {W * 0.5f, 0.0f, 6.0f};
+    L.extractRadius = 3.5f;
     return L;
 }
 
@@ -998,6 +1526,10 @@ LevelData makeTownLevel(int size, int storeys, uint32_t seed) {
                 if (!south) {
                     L.hasFlag = true;
                     L.flagSpot = {lot.cx(), 0.15f, lot.z1 - 1.5f};
+                } else {
+                    L.hasExtract = true;
+                    L.extractSpot = {lot.cx(), 0.15f, lot.z0 + 1.5f};
+                    L.extractRadius = 3.5f;
                 }
             } else if (kind == Building) {
                 const float bw = std::min(lot.w(), 22.0f), bd = std::min(lot.d(), 16.0f);
@@ -1031,6 +1563,8 @@ LevelData makeTownLevel(int size, int storeys, uint32_t seed) {
         for (float b : roads) L.sounds.push_back({AmbientKind::Traffic, {a, 1.5f, b}, 34.0f, 1.0f});
     if (L.spawnsT.empty()) L.spawnsT = makeEmptyLevel(size).spawnsT;
     if (L.spawnsCT.empty()) L.spawnsCT = makeEmptyLevel(size).spawnsCT;
+    // Guarantee every generated town seed has clear, unobstructed spawns and AI-reachable objectives.
+    ensureLevelAiPlayable(L);
     return L;
 }
 

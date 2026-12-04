@@ -210,6 +210,7 @@ void Renderer::renderMenuScene(const FrameParams& fp) {
     drawMenuBackdrop(fov, 0.92f, fp.settings);
 
     // Two-operator tactical stack driven exclusively by Menu Design settings (decoupled from gameplay character/loadout).
+    gunReflections_ = fp.settings ? fp.settings->gunReflections : false;
     menuTag_[0].ok = menuTag_[1].ok = false;
     const WeaponId rearGun = fp.settings->menuRearWeapon;
     const WeaponId frontGun = fp.settings->menuFrontWeapon;
@@ -240,6 +241,17 @@ void Renderer::renderMenuScene(const FrameParams& fp) {
             anim.ikRight = true;
             anim.handR = hold.handR;
             anim.handL = hold.handL;
+            anim.acrossR = hold.acrossR;
+            anim.palmR = hold.palmR;
+            anim.acrossL = hold.acrossL;
+            anim.palmL = hold.palmL;
+            anim.poleR = hold.poleR;
+            anim.poleL = hold.poleL;
+            anim.gripRadR = hold.gripRadR;
+            anim.gripRadL = hold.gripRadL;
+            anim.gripLeft = hold.gripLeft;
+            anim.orientHands = hold.orientHands;
+            anim.triggerRight = hold.triggerRight;
             anim.ikLeft = hold.ikLeft;
             anim.aimTwist = hold.twist;
         }
@@ -259,12 +271,15 @@ void Renderer::renderMenuScene(const FrameParams& fp) {
         resetMaterial();
         if (armed) drawWeaponModel(w, gunLocal * world, 0.55f, false, {}, side, skin);
         float sx, sy;
-        if (worldToScreen(at + Vec3{0.0f, 1.4f, 0.0f}, sx, sy)) menuTag_[tag] = {sx, sy, true};
+        const float chestY = (poseMode == 1) ? 0.72f : 1.05f;
+        if (worldToScreen(at + Vec3{0.0f, chestY, 0.0f}, sx, sy)) menuTag_[tag] = {sx, sy, true};
     };
+    const Vec3 rearAt = kStandHeroAt + Vec3{-fp.settings->menuRearPosX, fp.settings->menuRearPosY, fp.settings->menuRearPosZ};
+    const Vec3 frontAt = kCrouchHeroAt + Vec3{-fp.settings->menuFrontPosX, fp.settings->menuFrontPosY, fp.settings->menuFrontPosZ};
     // Standing upper-right operator slot
-    poseHero(fp.menuHero[0], kStandHeroAt, rearYaw, rearPose, 0.04f, fp.menuHeroTeam[0], 0, rearGun, rearSkin);
+    poseHero(fp.menuHero[0], rearAt, rearYaw, rearPose, 0.04f, fp.menuHeroTeam[0], 0, rearGun, rearSkin);
     // Foreground lower-right operator slot
-    poseHero(fp.menuHero[1], kCrouchHeroAt, frontYaw, frontPose, 0.16f, fp.menuHeroTeam[1], 1, frontGun, frontSkin);
+    poseHero(fp.menuHero[1], frontAt, frontYaw, frontPose, 0.16f, fp.menuHeroTeam[1], 1, frontGun, frontSkin);
 
     flushAlpha();
 
@@ -283,6 +298,186 @@ void Renderer::renderMenuScene(const FrameParams& fp) {
     endHud();
     captureIfRequested();
     presentFrame();
+}
+
+void Renderer::renderPodiumScene(const FrameParams& fp, const GameState& s) {
+    ID3D11RenderTargetView* rtv = msaaRtv_ ? msaaRtv_ : hdrRtv_;
+    D3D11_VIEWPORT vp{0, 0, float(sceneW_), float(sceneH_), 0, 1};
+    const float t = fp.time;
+
+    // Cinematic wide low-angle victory stage camera with gentle breathing parallax.
+    const float fov = 0.48f;
+    const Vec3 eye{std::sin(t * 0.35f) * 0.12f, 1.24f, 5.55f};
+    const Vec3 target{0.0f, 0.84f, 0.0f};
+    const Vec3 look = target - eye;
+    setCamera(eye, std::atan2(look.x, look.z), std::asin(std::clamp(look.y / std::max(1e-4f, length(look)), -1.0f, 1.0f)), fov,
+              0.05f, 80.0f);
+
+    const Vec3 savedSun = sunDir_;
+    Vec3 savedAmb[6];
+    for (int i = 0; i < 6; ++i) savedAmb[i] = ambCube_[i];
+    const bool winCT = !s.matchDraw && s.matchWinner == Team::CT;
+    const Vec3 rimCol = s.matchDraw ? Vec3{0.24f, 0.22f, 0.18f}
+                        : (winCT ? Vec3{0.14f, 0.22f, 0.32f} : Vec3{0.28f, 0.19f, 0.10f});
+    sunDir_ = normalize(Vec3{0.28f, 0.72f, 0.64f});
+    const Vec3 amb[6] = {
+        {0.20f, 0.195f, 0.185f},
+        rimCol,
+        {0.25f, 0.27f, 0.29f},
+        {0.05f, 0.055f, 0.06f},
+        {0.20f, 0.20f, 0.21f},
+        {0.11f, 0.12f, 0.14f},
+    };
+    for (int i = 0; i < 6; ++i) ambCube_[i] = amb[i];
+    useShadowMap_ = false;
+    aoUse_ = false;
+    realismWorld_ = false;
+    pencilActive_ = false;
+
+    float clear[4] = {0.012f, 0.014f, 0.018f, 1.0f};
+    ctx_->ClearRenderTargetView(rtv, clear);
+    ctx_->ClearDepthStencilView(dsv_, D3D11_CLEAR_DEPTH, 1.0f, 0);
+    ctx_->OMSetRenderTargets(1, &rtv, dsv_);
+    ctx_->RSSetViewports(1, &vp);
+
+    drawMenuBackdrop(fov, 0.66f, fp.settings);
+
+    // 3-tier dark gunmetal tactical podium risers with subtle gold / silver / bronze trim strips.
+    struct StepSpec {
+        Vec3 pos;
+        float w, h, d;
+        float yaw;
+        Vec3 trim;
+    };
+    // Camera looks down -Z, so +X is screen-left (#2) and -X is screen-right (#3).
+    const StepSpec steps[3] = {
+        {{0.00f, 0.20f, 0.34f},  1.08f, 0.24f, 0.96f,  0.46f, {0.98f, 0.76f, 0.22f}}, // #1 MVP center front (Gold, 3/4 rifle profile)
+        {{1.30f, 0.10f, -0.22f}, 0.94f, 0.20f, 0.88f, -0.44f, {0.78f, 0.84f, 0.92f}}, // #2 Left wing (Silver)
+        {{-1.30f, 0.05f, -0.26f}, 0.94f, 0.16f, 0.88f, 0.54f, {0.84f, 0.56f, 0.34f}}, // #3 Right wing (Bronze)
+    };
+    const std::vector<PodiumEntry> entries = rankMatchPodium(s);
+    for (int k = 0; k < 3; ++k) podiumTags_[k] = {};
+
+    // Wide dark base apron + individual tier risers
+    setMaterial({0.14f, 24.0f, 0.06f, 0.72f});
+    drawMesh(rbox_, Mat4::scale(4.6f, 0.10f, 2.6f) * Mat4::translation(0.0f, -0.10f, -0.05f),
+             {0.055f, 0.060f, 0.068f}, 1.0f, false, TexDevMetal, 0.65f);
+    for (size_t k = 0; k < entries.size() && k < 3; ++k) {
+        const StepSpec& st = steps[k];
+        drawMesh(rbox_, Mat4::scale(st.w, st.h, st.d) * Mat4::translation(st.pos.x, st.pos.y - st.h * 0.5f, st.pos.z),
+                 {0.085f, 0.092f, 0.104f}, 1.0f, false, TexDevMetal, 0.75f);
+        // Subtle illuminated front accent edge strip (gold/silver/bronze)
+        const float prevUnlit = unlitGain_;
+        unlitGain_ = 2.2f;
+        drawMesh(rbox_,
+                 Mat4::scale(st.w * 0.92f, 0.018f, 0.024f) *
+                     Mat4::translation(st.pos.x, st.pos.y - 0.022f, st.pos.z + st.d * 0.5f + 0.004f),
+                 st.trim, 1.0f, true);
+        unlitGain_ = prevUnlit;
+    }
+    resetMaterial();
+
+    gunReflections_ = fp.settings ? fp.settings->gunReflections : false;
+    for (size_t k = 0; k < entries.size() && k < 3; ++k) {
+        const Player* p = findPlayer(s, entries[k].playerId);
+        if (!p) continue;
+        const StepSpec& st = steps[k];
+        int slot = charSlot(*p);
+        if (slot < 0 || !models_.hasCharacter(slot)) slot = sideIndex(p->team);
+        if (slot < 0 || !models_.hasCharacter(slot)) continue;
+
+        CharacterAnim anim;
+        anim.time = t + static_cast<float>(k) * 1.15f;
+        anim.duck = 0.0f;
+        anim.aim = (k == 0) ? 0.18f : 0.0f;
+        const Team side = p->team;
+        const int teamIdx = sideIndex(side);
+        WeaponId w = p->primary != WeaponId::None ? p->primary : (p->secondary != WeaponId::None ? p->secondary : WeaponId::M4A4);
+        bool armed = w != WeaponId::None && models_.weapon(w, side);
+        anim.armed = armed;
+        Mat4 gunLocal = Mat4::identity();
+        if (armed) {
+            anim.pitch = (k == 0) ? 0.03f : -0.02f;
+            const CharacterMotion motion = computeCharacterMotion(anim);
+            const WeaponHold hold =
+                computeWeaponHold(weaponRig(w, side), getWeaponSpec(w).category, motion, anim.pitch, anim.aim, 0.0f, 0.0f, 0.0f);
+            gunLocal = hold.gun;
+            anim.ikRight = true;
+            anim.handR = hold.handR;
+            anim.handL = hold.handL;
+            anim.acrossR = hold.acrossR;
+            anim.palmR = hold.palmR;
+            anim.acrossL = hold.acrossL;
+            anim.palmL = hold.palmL;
+            anim.poleR = hold.poleR;
+            anim.poleL = hold.poleL;
+            anim.gripRadR = hold.gripRadR;
+            anim.gripRadL = hold.gripRadL;
+            anim.gripLeft = hold.gripLeft;
+            anim.orientHands = hold.orientHands;
+            anim.triggerRight = hold.triggerRight;
+            anim.ikLeft = hold.ikLeft;
+            anim.aimTwist = hold.twist;
+        }
+        Mat4 bones[kMaxSkinBones];
+        int boneCount = 0;
+        if (!models_.poseCharacter(slot, anim, bones, boneCount)) continue;
+        const float scl = models_.characterScale(slot);
+        const float lift = -std::min(0.0f, models_.characterFoot(slot));
+        const Mat4 world = Mat4::translation(0, lift, 0) * Mat4::scale(scl, scl, scl) * Mat4::rotationY(st.yaw) *
+                           Mat4::translation(st.pos.x, st.pos.y, st.pos.z);
+        setMaterial({0.02f, 5.0f, 0.04f, 0.68f});
+        activeMod_ = fp.modLoadout[teamIdx];
+        activeModSlot_ = slot;
+        drawModelParts(models_.characterParts(slot), world, bones, boneCount, 0.62f, teamIdx);
+        activeMod_ = nullptr;
+        activeModSlot_ = -1;
+        resetMaterial();
+        const int sk = p->weaponSkin[static_cast<int>(w)];
+        if (armed) drawWeaponModel(w, gunLocal * world, 0.58f, false, {}, side, sk);
+
+        float sx = 0.0f, sy = 0.0f;
+        if (worldToScreen(Vec3{st.pos.x, st.pos.y - st.h * 0.85f, st.pos.z + st.d * 0.55f}, sx, sy)) {
+            podiumTags_[k] = {sx, sy, p->id, entries[k].rank, entries[k].award, true};
+        }
+    }
+
+    flushAlpha();
+
+    sunDir_ = savedSun;
+    for (int i = 0; i < 6; ++i) ambCube_[i] = savedAmb[i];
+    fixedExposure_ = 0.70f;
+    postProcess(fp.dt);
+    fixedExposure_ = 0.0f;
+
+    beginHud();
+    drawMatchPodiumHud(s, fp.mouse, fp.scoreboardOpen, fp.profile, fp.matchXp);
+    if (fp.settings && fp.settings->showFps) {
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%.0f FPS", fp.fps);
+        text(buf, float(width_) - sc(110), sc(2), sc(104), sc(20), tfSmall_, rgba(0.85f, 0.85f, 0.85f, 0.7f),
+             DWRITE_TEXT_ALIGNMENT_TRAILING);
+    }
+    endHud();
+    captureIfRequested();
+    presentFrame();
+}
+
+int Renderer::pickMenuHero(float sx, float sy) const {
+    int best = -1;
+    float bestD2 = 1e30f;
+    // Prefer the front hero (1) slightly on ties since it stands closer to the camera.
+    for (int i = 1; i >= 0; --i) {
+        if (!menuTag_[i].ok) continue;
+        const float dx = sx - menuTag_[i].x;
+        const float dy = (sy - menuTag_[i].y) * 0.65f; // characters are taller vertically than wide
+        const float d2 = dx * dx + dy * dy;
+        if (d2 < bestD2) {
+            bestD2 = d2;
+            best = i;
+        }
+    }
+    return best;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -341,27 +536,77 @@ void Renderer::drawMultiplayer(const FrameParams& fp) {
         menuButton(x, y, w, sc(54), n.connecting ? "CONNECTING..." : "JOIN", {n.connecting ? UiAction::NetLeave : UiAction::NetJoin, 0}, mouse, 1, tfMed_);
         y += sc(54) + sc(10);
         statusLine(y);
+
+        // ---- Right side: One-Click LAN Auto-Discovery Browser!
+        const float px = std::max(x + w + sc(54), W * 0.44f);
+        const float pw = W - px - sc(56);
+        const float top = std::max(sc(48), H * 0.5f - sc(350));
+        const float ph = std::min(H - top - sc(92), sc(620));
+        if (pw >= sc(340)) {
+            fillRound(px, top, pw, ph, sc(12), rgba(0.025f, 0.032f, 0.045f, 0.84f));
+            strokeRound(px + 0.5f, top + 0.5f, pw - 1, ph - 1, sc(12), rgba(0.28f, 0.86f, 1.0f, 0.30f));
+            fillRound(px, top + sc(16), sc(4), sc(30), sc(2), kCyan);
+            text("LAN SERVER BROWSER", px + sc(18), top + sc(12), pw - sc(180), sc(30), tfMed_, kWhite);
+            const float pulse = 0.55f + 0.45f * std::sin(fp.time * 4.2f);
+            fillRound(px + pw - sc(138), top + sc(21), sc(8), sc(8), sc(4), rgba(0.26f, 0.94f, 0.62f, pulse));
+            text("UDP 27961", px + pw - sc(124), top + sc(15), sc(110), sc(22), tfSmall_, kCyan, DWRITE_TEXT_ALIGNMENT_TRAILING);
+            text("Auto-discovers hosted rooms on your local network — click JOIN for instant connect.",
+                 px + sc(18), top + sc(44), pw - sc(36), sc(22), tfSmall_, kDim);
+            fillRect(px + sc(16), top + sc(72), pw - sc(32), sc(1), kEdge);
+
+            static const char* kLanModes[5] = {"CTF", "BOMB", "POINTS", "DOMINATION", "GUN GAME"};
+            float ry = top + sc(86);
+            if (n.lanServers.empty()) {
+                const float ey = top + ph * 0.45f;
+                text("SCANNING LOCAL NETWORK...", px + sc(24), ey, pw - sc(48), sc(28), tfMed_, rgba(0.55f, 0.78f, 0.88f, 0.55f + 0.35f * pulse), DWRITE_TEXT_ALIGNMENT_CENTER);
+                text("Start a room with HOST on another PC on the same Wi-Fi/LAN to see it appear here automatically.",
+                     px + sc(40), ey + sc(34), pw - sc(80), sc(42), tfSmall_, kFaint, DWRITE_TEXT_ALIGNMENT_CENTER);
+            } else {
+                const float rowH = sc(78);
+                for (size_t i = 0; i < n.lanServers.size() && ry + rowH <= top + ph - sc(14); ++i) {
+                    const NetLanRow& srv = n.lanServers[i];
+                    const bool hov = mouse.x >= px + sc(16) && mouse.x <= px + pw - sc(16) && mouse.y >= ry && mouse.y <= ry + rowH - sc(6);
+                    fillRound(px + sc(16), ry, pw - sc(32), rowH - sc(6), sc(8),
+                              hov ? rgba(0.11f, 0.14f, 0.19f, 0.94f) : rgba(0.06f, 0.075f, 0.10f, 0.86f));
+                    strokeRound(px + sc(16.5f), ry + 0.5f, pw - sc(33), rowH - sc(7), sc(8),
+                                hov ? rgba(0.98f, 0.68f, 0.18f, 0.75f) : kEdge);
+                    const int oi = std::clamp(srv.objective, 0, 4);
+                    text(srv.hostName + "'s Room", px + sc(30), ry + sc(8), pw - sc(250), sc(26), tfMed_, kWhite);
+                    const char* stLbl = srv.inMatch ? "IN MATCH" : "LOBBY";
+                    const D2D1_COLOR_F stCol = srv.inMatch ? kAmber : rgba(0.28f, 0.92f, 0.56f);
+                    const float pillW = sc(76);
+                    fillRound(px + pw - sc(218), ry + sc(10), pillW, sc(22), sc(4), rgba(stCol.r * 0.2f, stCol.g * 0.2f, stCol.b * 0.2f, 0.9f));
+                    text(stLbl, px + pw - sc(218), ry + sc(10), pillW, sc(22), tfTiny_, stCol, DWRITE_TEXT_ALIGNMENT_CENTER);
+                    char meta[160];
+                    std::snprintf(meta, sizeof(meta), "%s  \xC2\xB7  %s  \xC2\xB7  %d/%d Players  \xC2\xB7  %s",
+                                  kLanModes[oi], srv.level.c_str(), srv.players, srv.maxPlayers, srv.address.c_str());
+                    text(meta, px + sc(30), ry + sc(40), pw - sc(170), sc(22), tfSmall_, kDim);
+                    menuButton(px + pw - sc(130), ry + sc(15), sc(102), sc(42), "JOIN", {UiAction::NetLanJoin, static_cast<int>(i)}, mouse, 1, tfBody_);
+                    ry += rowH;
+                }
+            }
+        }
+
         menuButton(x, H - sc(76), sc(170), sc(46), "BACK", {UiAction::NetBack, 0}, mouse, 0, tfBody_);
         return;
     }
 
     // ---- the lobby: match settings on the left
-    static const char* kModes[3] = {"CAPTURE THE FLAG", "BOMB", "100 POINTS"};
-    const int pick = std::clamp(n.objective, 0, 2);
+    static const char* kModes[5] = {"CTF", "BOMB", "POINTS", "DOMINATION", "GUN GAME"};
+    const int pick = std::clamp(n.objective, 0, 4);
     text("OBJECTIVE", x, y, w, sc(22), tfSmall_, kFaint);
     y += sc(24);
     if (n.isHost && !n.matchRunning) {
-        const float mh = sc(46);
-        const float widths[3] = {w * 0.44f, w * 0.24f, w * 0.32f};
+        const float mh = sc(44);
+        const float mSeg = w / 5.0f;
         fillRound(x, y, w, mh, sc(8), kGlass);
-        float bx = x;
-        for (int i = 0; i < 3; ++i) {
-            const bool sel = pick == i, hov = mouse.x >= bx && mouse.x <= bx + widths[i] && mouse.y >= y && mouse.y <= y + mh;
-            if (sel) fillRound(bx + sc(4), y + sc(4), widths[i] - sc(8), mh - sc(8), sc(6), kAmber);
-            else if (hov) fillRound(bx + sc(4), y + sc(4), widths[i] - sc(8), mh - sc(8), sc(6), rgba(1, 1, 1, 0.08f));
-            text(kModes[i], bx, y, widths[i], mh, tfBody_, sel ? rgba(0.08f, 0.06f, 0.03f) : (hov ? kWhite : kDim), DWRITE_TEXT_ALIGNMENT_CENTER);
-            clickTargets_.push_back({bx, y, widths[i], mh, {UiAction::SelectObjective, i}});
-            bx += widths[i];
+        for (int i = 0; i < 5; ++i) {
+            const float bx = x + i * mSeg;
+            const bool sel = pick == i, hov = mouse.x >= bx && mouse.x <= bx + mSeg && mouse.y >= y && mouse.y <= y + mh;
+            if (sel) fillRound(bx + sc(3), y + sc(4), mSeg - sc(6), mh - sc(8), sc(6), kAmber);
+            else if (hov) fillRound(bx + sc(3), y + sc(4), mSeg - sc(6), mh - sc(8), sc(6), rgba(1, 1, 1, 0.08f));
+            text(kModes[i], bx, y, mSeg, mh, tfSmall_, sel ? rgba(0.08f, 0.06f, 0.03f) : (hov ? kWhite : kDim), DWRITE_TEXT_ALIGNMENT_CENTER);
+            clickTargets_.push_back({bx, y, mSeg, mh, {UiAction::SelectObjective, i}});
         }
         y += mh + sc(14);
         text("MAP", x, y, w, sc(22), tfSmall_, kFaint);
@@ -532,13 +777,17 @@ void Renderer::drawMainMenu(const FrameParams& fp) {
             circle(cx, cy + r * 0.08f, r * 0.72f);
             line(cx, cy - r * 0.95f, cx, cy + r * 0.05f);
             break;
+        case 9: // Watch AI (broadcast eye / monitor)
+            d2dRt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r * 0.98f, r * 0.56f), brush_, sw);
+            circle(cx, cy, r * 0.30f);
+            break;
         }
     };
 
     // 1. Top-Left Subtle Operation Status (matching "◎ OPÉRATION EN COURS · STAND BY")
     {
-        static const char* kModeTag[3] = {"CAPTURE FLAG", "BOMB", "100 POINTS"};
-        const int pick = std::clamp(settings.objective, 0, 2);
+        static const char* kModeTag[5] = {"CAPTURE FLAG", "BOMB", "100 POINTS", "DOMINATION", "GUN GAME"};
+        const int pick = std::clamp(settings.objective, 0, 4);
         const int n = std::clamp(settings.teamSize, 1, VersusConfig::kMaxTeam);
         const float sx = sc(44), sy = sc(32);
         drawIcon(0, sx + sc(8), sy + sc(10), sc(8), kStatus);
@@ -576,11 +825,12 @@ void Renderer::drawMainMenu(const FrameParams& fp) {
         {"PLAY",          0, {UiAction::StartMatch, 0},       false,                  false},
         {"CREATE MATCH",  1, {UiAction::ToggleMatchSetup, 0}, fp.menuMatchSetupOpen,  false},
         {"MULTIPLAYER",   2, {UiAction::OpenMultiplayer, 0},  false,                  false},
-        {"LOADOUT",       3, {UiAction::OpenLoadout, 0},      false,                  false},
+        {"WEAPONS",       3, {UiAction::OpenLoadout, 0},      false,                  false},
         {"OPERATORS",     4, {UiAction::OpenCharacters, 0},   false,                  false},
         {"MAP BUILDER",   5, {UiAction::OpenEditor, 0},       false,                  false},
         {"OPTIONS",       6, {UiAction::OpenSettings, 0},     false,                  false},
         {"PRACTICE",      7, {UiAction::StartTestPlay, 0},    false,                  true},
+        {"WATCH AI",      9, {UiAction::StartWatchAi, 0},     false,                  false},
         {"QUIT",          8, {UiAction::QuitGame, 0},         false,                  false},
     };
     const int itemCount = static_cast<int>(std::size(items));
@@ -625,7 +875,7 @@ void Renderer::drawMainMenu(const FrameParams& fp) {
     if (fp.menuMatchSetupOpen) {
         const float px = menuX + menuW + sc(24);
         const float pw = sc(390);
-        const float ph = sc(450);
+        const float ph = sc(496);
         const float py = std::clamp(listTop - sc(10), sc(90), H - ph - sc(40));
         fillRound(px, py, pw, ph, sc(6), rgba(0.014f, 0.017f, 0.015f, 0.90f));
         strokeRound(px + 0.5f, py + 0.5f, pw - 1, ph - 1, sc(6), rgba(1, 1, 1, 0.10f));
@@ -636,13 +886,14 @@ void Renderer::drawMainMenu(const FrameParams& fp) {
         text("MATCH SETUP", ix, cy, iw, sc(20), tfSmall_, kGoldMute);
         cy += sc(28);
 
-        // Mode
+        // Mode (5 modes: CTF / Bomb / 100 Pts on row 1, Domination / Gun Game on row 2)
         {
-            static const char* kModes[3] = {"CAPTURE FLAG", "BOMB", "100 POINTS"};
-            const int pick = std::clamp(settings.objective, 0, 2);
+            static const char* kModes[5] = {"CAPTURE FLAG", "BOMB", "100 POINTS", "DOMINATION", "GUN GAME"};
+            const int pick = std::clamp(settings.objective, 0, 4);
             text("MODE", ix, cy, sc(120), sc(18), tfSmall_, kFaint);
             cy += sc(20);
-            const float mh = sc(36);
+            const float mh = sc(32);
+            // Row 1: 3 modes
             fillRound(ix, cy, iw, mh, sc(5), rgba(1, 1, 1, 0.04f));
             strokeRound(ix + 0.5f, cy + 0.5f, iw - 1, mh - 1, sc(5), kEdge);
             const float widths[3] = {iw * 0.40f, iw * 0.25f, iw * 0.35f};
@@ -658,22 +909,53 @@ void Renderer::drawMainMenu(const FrameParams& fp) {
                 clickTargets_.push_back({bx, cy, seg, mh, {UiAction::SelectObjective, i}});
                 bx += seg;
             }
-            cy += mh + sc(16);
+            cy += mh + sc(4);
+            // Row 2: Domination & Gun Game
+            fillRound(ix, cy, iw, mh, sc(5), rgba(1, 1, 1, 0.04f));
+            strokeRound(ix + 0.5f, cy + 0.5f, iw - 1, mh - 1, sc(5), kEdge);
+            const float hw2 = iw * 0.5f;
+            for (int i = 3; i < 5; ++i) {
+                const float bx2 = ix + (i - 3) * hw2;
+                const bool sel = pick == i;
+                const bool hov = mouse.x >= bx2 && mouse.x <= bx2 + hw2 && mouse.y >= cy && mouse.y <= cy + mh;
+                if (sel) fillRound(bx2 + sc(3), cy + sc(3), hw2 - sc(6), mh - sc(6), sc(4), kAmber);
+                else if (hov) fillRound(bx2 + sc(3), cy + sc(3), hw2 - sc(6), mh - sc(6), sc(4), rgba(1, 1, 1, 0.08f));
+                text(kModes[i], bx2, cy, hw2, mh, tfSmall_, sel ? rgba(0.06f, 0.05f, 0.03f) : (hov ? kWhite : kDim),
+                     DWRITE_TEXT_ALIGNMENT_CENTER);
+                clickTargets_.push_back({bx2, cy, hw2, mh, {UiAction::SelectObjective, i}});
+            }
+            cy += mh + sc(12);
         }
 
-        // Map & Lighting Mood
+        // Map & Lighting Mood (or Pencil Art toggle when the Comic Mall map is selected)
         {
             text("MAP", ix, cy, sc(120), sc(18), tfSmall_, kFaint);
-            static const char* kMoodNames[] = {"DAYLIGHT", "GOLDEN", "OVERCAST", "NIGHT"};
-            const int mIdx = std::clamp(settings.lightingMood, 0, 3);
-            const std::string moodStr = kMoodNames[mIdx];
-            const float mw = textWidth(moodStr, tfSmall_) + sc(16), mh = sc(19);
-            const float mx = ix + iw - mw, my = cy - sc(1);
-            const bool mHov = mouse.x >= mx && mouse.x <= mx + mw && mouse.y >= my && mouse.y <= my + mh;
-            fillRound(mx, my, mw, mh, sc(4), mHov ? rgba(1, 1, 1, 0.12f) : rgba(1, 1, 1, 0.045f));
-            strokeRound(mx + 0.5f, my + 0.5f, mw - 1, mh - 1, sc(4), mHov ? rgba(1, 1, 1, 0.30f) : kEdge);
-            text(moodStr, mx, my, mw, mh, tfSmall_, mHov ? kWhite : kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
-            clickTargets_.push_back({mx, my, mw, mh, {UiAction::CycleLightingMood, 0}});
+            const bool isComicMap = upperStr(fp.levelName).find("COMIC") != std::string::npos;
+            if (isComicMap) {
+                const std::string pStr = settings.comicPencilArt ? "PENCIL ART: ON" : "PENCIL ART: OFF";
+                const float pw2 = textWidth(pStr, tfSmall_) + sc(18), ph2 = sc(19);
+                const float px2 = ix + iw - pw2, py2 = cy - sc(1);
+                const bool pHov = mouse.x >= px2 && mouse.x <= px2 + pw2 && mouse.y >= py2 && mouse.y <= py2 + ph2;
+                const bool on = settings.comicPencilArt;
+                fillRound(px2, py2, pw2, ph2, sc(4),
+                          on ? rgba(0.92f, 0.60f, 0.16f, pHov ? 0.34f : 0.24f)
+                             : (pHov ? rgba(1, 1, 1, 0.12f) : rgba(1, 1, 1, 0.045f)));
+                strokeRound(px2 + 0.5f, py2 + 0.5f, pw2 - 1, ph2 - 1, sc(4),
+                            on ? kAmber : (pHov ? rgba(1, 1, 1, 0.30f) : kEdge));
+                text(pStr, px2, py2, pw2, ph2, tfSmall_, on ? kGold : (pHov ? kWhite : kDim), DWRITE_TEXT_ALIGNMENT_CENTER);
+                clickTargets_.push_back({px2, py2, pw2, ph2, {UiAction::ToggleComicPencilArt, 0}});
+            } else {
+                static const char* kMoodNames[] = {"DAYLIGHT", "GOLDEN", "OVERCAST", "NIGHT"};
+                const int mIdx = std::clamp(settings.lightingMood, 0, 3);
+                const std::string moodStr = kMoodNames[mIdx];
+                const float mw = textWidth(moodStr, tfSmall_) + sc(16), mh = sc(19);
+                const float mx = ix + iw - mw, my = cy - sc(1);
+                const bool mHov = mouse.x >= mx && mouse.x <= mx + mw && mouse.y >= my && mouse.y <= my + mh;
+                fillRound(mx, my, mw, mh, sc(4), mHov ? rgba(1, 1, 1, 0.12f) : rgba(1, 1, 1, 0.045f));
+                strokeRound(mx + 0.5f, my + 0.5f, mw - 1, mh - 1, sc(4), mHov ? rgba(1, 1, 1, 0.30f) : kEdge);
+                text(moodStr, mx, my, mw, mh, tfSmall_, mHov ? kWhite : kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
+                clickTargets_.push_back({mx, my, mw, mh, {UiAction::CycleLightingMood, 0}});
+            }
             cy += sc(20);
 
             const float bh = sc(38);
@@ -727,7 +1009,7 @@ void Renderer::drawMainMenu(const FrameParams& fp) {
             strokeRound(ix + 0.5f, cy + 0.5f, iw - 1, bh - 1, sc(5), hov ? rgba(1, 1, 1, 0.24f) : kEdge);
             const std::string loLabel = std::string(getWeaponSpec(settings.primaryPick).name) + "  \xC2\xB7  " +
                                         getWeaponSpec(settings.secondaryPick).name;
-            text("LOADOUT", ix + sc(12), cy + sc(4), sc(100), sc(15), tfSmall_, kFaint);
+            text("WEAPONS", ix + sc(12), cy + sc(4), sc(100), sc(15), tfSmall_, kFaint);
             text(loLabel, ix + sc(12), cy + sc(19), iw - sc(40), sc(20), tfSmall_, kWhite);
             text("\xE2\x80\xBA", ix + iw - sc(28), cy, sc(20), bh, tfMed_, hov ? kAmber : kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
             clickTargets_.push_back({ix, cy, iw, bh, {UiAction::OpenLoadout, 0}});
@@ -738,6 +1020,8 @@ void Renderer::drawMainMenu(const FrameParams& fp) {
         const float gap = sc(10), bw = (iw - gap) * 0.5f;
         menuButton(ix, cy, bw, sc(44), "START MATCH", {UiAction::StartMatch, 0}, mouse, 1, tfBody_);
         menuButton(ix + bw + gap, cy, bw, sc(44), "PRACTICE", {UiAction::StartTestPlay, 0}, mouse, 0, tfBody_);
+        cy += sc(44) + sc(10);
+        menuButton(ix, cy, iw, sc(38), "WATCH AI  (SPECTATE BOTS)", {UiAction::StartWatchAi, 0}, mouse, 0, tfSmall_);
     }
 
     // 5. Always-Visible Minimalist Bottom-Left Match Bar (Map, Bots, Mode, Import VPK)
@@ -790,16 +1074,33 @@ void Renderer::drawMainMenu(const FrameParams& fp) {
 
         // MODE quick toggle
         {
-            static const char* kModes[3] = {"CAPTURE FLAG", "BOMB", "100 POINTS"};
-            const int pick = std::clamp(settings.objective, 0, 2);
+            static const char* kModes[5] = {"CAPTURE FLAG", "BOMB", "100 POINTS", "DOMINATION", "GUN GAME"};
+            const int pick = std::clamp(settings.objective, 0, 4);
             const float mw = sc(142);
             text("MODE", bx + sc(2), barY - sc(20), mw, sc(16), tfSmall_, kFaint);
             const bool hov = mouse.x >= bx && mouse.x <= bx + mw && mouse.y >= barY && mouse.y <= barY + bh;
             fillRound(bx, barY, mw, bh, sc(5), hov ? rgba(0.08f, 0.09f, 0.10f, 0.92f) : rgba(0.018f, 0.020f, 0.023f, 0.86f));
             strokeRound(bx + 0.5f, barY + 0.5f, mw - 1, bh - 1, sc(5), hov ? rgba(0.88f, 0.54f, 0.14f, 0.60f) : kEdge);
             text(kModes[pick], bx, barY, mw, bh, tfSmall_, hov ? kWhite : kDim, DWRITE_TEXT_ALIGNMENT_CENTER);
-            clickTargets_.push_back({bx, barY, mw, bh, {UiAction::SelectObjective, (pick + 1) % 3}});
+            clickTargets_.push_back({bx, barY, mw, bh, {UiAction::SelectObjective, (pick + 1) % 5}});
             bx += mw + gap;
+        }
+
+        // STYLE quick toggle (shown right on the main menu bar when the Comic Mall map is selected)
+        if (upperStr(fp.levelName).find("COMIC") != std::string::npos) {
+            const float sw = sc(136);
+            const bool on = settings.comicPencilArt;
+            text("COMIC STYLE", bx + sc(2), barY - sc(20), sw, sc(16), tfSmall_, kFaint);
+            const bool hov = mouse.x >= bx && mouse.x <= bx + sw && mouse.y >= barY && mouse.y <= barY + bh;
+            fillRound(bx, barY, sw, bh, sc(5),
+                      on ? rgba(0.92f, 0.60f, 0.16f, hov ? 0.30f : 0.22f)
+                         : (hov ? rgba(0.08f, 0.09f, 0.10f, 0.92f) : rgba(0.018f, 0.020f, 0.023f, 0.86f)));
+            strokeRound(bx + 0.5f, barY + 0.5f, sw - 1, bh - 1, sc(5),
+                        on ? kAmber : (hov ? rgba(0.88f, 0.54f, 0.14f, 0.60f) : kEdge));
+            text(on ? "PENCIL ART" : "COLOR", bx, barY, sw, bh, tfSmall_, on ? kGold : (hov ? kWhite : kDim),
+                 DWRITE_TEXT_ALIGNMENT_CENTER);
+            clickTargets_.push_back({bx, barY, sw, bh, {UiAction::ToggleComicPencilArt, 0}});
+            bx += sw + gap;
         }
 
         // IMPORT VPK quick action

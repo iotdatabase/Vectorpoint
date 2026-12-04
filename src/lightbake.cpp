@@ -149,7 +149,10 @@ std::vector<BakeFace> buildFaces(const GameMap& map, FaceIndex& idx) {
         bf[4] = add({b.minX, b.minY, b.minZ}, {dx, 0, 0}, {0, h, 0}, {0, 0, -1}, b.mat, uvs, tint);
         bf[5] = add({b.minX, b.minY, b.maxZ}, {dx, 0, 0}, {0, h, 0}, {0, 0, 1}, b.mat, uvs, tint);
         for (int k = 0; k < 6; ++k)
-            if (bf[k] >= 0) faces[bf[k]].inModel = b.inModel;
+            if (bf[k] >= 0) {
+                faces[bf[k]].inModel = b.inModel;
+                faces[bf[k]].boxIndex = static_cast<int>(bi);
+            }
     }
 
     for (const MapRamp& r : map.ramps) {
@@ -303,6 +306,7 @@ public:
                 if (n.count > 0) {
                     for (int k = n.start; k < n.start + n.count; ++k) {
                         const MapBox& b0 = map_.boxes[prim_[k]];
+                        if (b0.mat == SurfaceMat::Glass) continue;
                         if (b0.prop != 0 && (skipProp < 0 || b0.prop == skipProp)) continue;
                         const MapBox b = b0.prop != 0 ? occluderOf(b0) : b0;
                         if (b.shape == BoxShape::Cylinder) {
@@ -382,6 +386,7 @@ public:
             if (n.count > 0) {
                 for (int k = n.start; k < n.start + n.count; ++k) {
                     const MapBox& b0 = map_.boxes[prim_[k]];
+                    if (b0.mat == SurfaceMat::Glass) continue;
                     const MapBox b = b0.prop != 0 ? occluderOf(b0) : b0;
                     const float e = 0.004f;
                     if (p.x > b.minX + e && p.x < b.maxX - e && p.y > b.minY + e && p.y < b.maxY - e && p.z > b.minZ + e && p.z < b.maxZ - e) {

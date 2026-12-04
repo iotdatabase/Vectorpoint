@@ -30,6 +30,11 @@ void ParticleSystem::update(float dt, const GameMap* map) {
         p.size = std::max(0.005f, p.size + p.grow * dt);
         if (p.maxSize > 0.0f) p.size = std::min(p.size, p.maxSize);
         p.rot += p.rotVel * dt;
+        if (p.animFlip && p.flipGrid > 1 && p.maxLife > 1e-4f) {
+            const float progress = clampf(1.0f - p.life / p.maxLife, 0.0f, 0.999f);
+            const int totalFrames = static_cast<int>(p.flipGrid) * static_cast<int>(p.flipGrid);
+            p.flipFrame = static_cast<uint8_t>(progress * static_cast<float>(totalFrames));
+        }
 
         // Ballistic blood droplets raycast short segments against walls/floors and paint glossy splatter decals where they land.
         if (p.splatOnHit && map && p.life > 0.0f) {
@@ -118,15 +123,44 @@ static void pushQuad(const Particle& p, float a, const Vec3& camPos, const Vec3&
         float len = std::max(p.size, length(p.vel) * p.stretch);
         ax = side * p.size;
         ay = d * len;
+    } else if (p.fireFlip && p.aspect > 1.01f) {
+        // Upright flame billboard: stays oriented mostly skyward even when viewed from above, with gentle wind sway via rot.
+        Vec3 toCam = normalize(camPos - p.pos);
+        Vec3 baseUp = normalize(Vec3{0.0f, 1.0f, 0.0f} * 0.72f + camUp * 0.28f);
+        Vec3 baseRight = cross(baseUp, toCam);
+        baseRight = length(baseRight) > 1e-4f ? normalize(baseRight) : camRight;
+        baseUp = normalize(cross(toCam, baseRight));
+        const float c = std::cos(p.rot), s = std::sin(p.rot);
+        ax = (baseRight * c + baseUp * s) * p.size;
+        ay = (baseUp * c - baseRight * s) * (p.size * p.aspect);
     } else {
         float c = std::cos(p.rot), s = std::sin(p.rot);
         ax = (camRight * c + camUp * s) * p.size;
-        ay = (camUp * c - camRight * s) * p.size;
+        ay = (camUp * c - camRight * s) * (p.size * (p.aspect > 0.01f ? p.aspect : 1.0f));
     }
-    // Atlas: 2 x 2 tiles.
-    float u0 = (p.tile & 1) ? 0.5f : 0.0f, v0 = (p.tile & 2) ? 0.5f : 0.0f;
-    const float e = 0.004f; // keep away from the neighbouring tile when mip-mapped
-    float ua = u0 + e, ub = u0 + 0.5f - e, va = v0 + e, vb = v0 + 0.5f - e;
+    float ua = 0.0f, ub = 1.0f, va = 0.0f, vb = 1.0f;
+    if (p.fireFlip && p.flipGrid > 1) {
+        const int g = static_cast<int>(p.flipGrid);
+        const int totalFrames = g * g;
+        const int fIdx = static_cast<int>(p.flipFrame) % totalFrames;
+        const int col = fIdx % g;
+        const int row = fIdx / g;
+        const float cell = 1.0f / static_cast<float>(g);
+        const float pad = cell * 0.015f; // keep away from neighbouring flipbook frames when mip-mapped
+        ua = col * cell + pad;
+        ub = (col + 1) * cell - pad;
+        va = row * cell + pad;
+        vb = (row + 1) * cell - pad;
+        if (p.flipMirror) std::swap(ua, ub);
+    } else {
+        // Atlas: 2 x 2 tiles.
+        float u0 = (p.tile & 1) ? 0.5f : 0.0f, v0 = (p.tile & 2) ? 0.5f : 0.0f;
+        const float e = 0.004f; // keep away from the neighbouring tile when mip-mapped
+        ua = u0 + e;
+        ub = u0 + 0.5f - e;
+        va = v0 + e;
+        vb = v0 + 0.5f - e;
+    }
     // Negative soft encodes a lit surface decal (|soft| - 0.01 = glossiness 0..1); positive = soft billboard fade depth.
     float soft = p.decal ? -(0.01f + clampf(p.gloss, 0.0f, 1.0f)) : std::max(0.05f, p.size * 0.6f);
     Vec3 n0, n1, n2, n3;
@@ -153,19 +187,24 @@ static void pushQuad(const Particle& p, float a, const Vec3& camPos, const Vec3&
 }
 
 void ParticleSystem::build(const Vec3& camPos, const Vec3& camRight, const Vec3& camUp, const std::vector<Particle>& extra,
-                           std::vector<ParticleVertex>& alphaOut, std::vector<ParticleVertex>& addOut) const {
+                           std::vector<ParticleVertex>& alphaOut, std::vector<ParticleVertex>& addOut,
+                           std::vector<ParticleVertex>* fireOut) const {
     alphaOut.clear();
     addOut.clear();
+    if (fireOut) fireOut->clear();
     struct Item {
         float d;
         const Particle* p;
         float a;
     };
     std::vector<Item> blended;
+    std::vector<Item> fireSorted;
     blended.reserve(parts_.size() + decals_.size() + extra.size());
+    if (fireOut) fireSorted.reserve(extra.size());
     auto consider = [&](const Particle& p, float a) {
         if (a <= 0.003f) return;
-        if (p.additive) pushQuad(p, a, camPos, camRight, camUp, addOut);
+        if (p.fireFlip && fireOut) fireSorted.push_back({lengthSq(p.pos - camPos), &p, a});
+        else if (p.additive) pushQuad(p, a, camPos, camRight, camUp, addOut);
         else blended.push_back({lengthSq(p.pos - camPos), &p, a});
     };
     for (const Particle& d : decals_) consider(d, particleAlpha(d));
@@ -177,6 +216,10 @@ void ParticleSystem::build(const Vec3& camPos, const Vec3& camRight, const Vec3&
         return a.d > b.d;
     });
     for (const Item& it : blended) pushQuad(*it.p, it.a, camPos, camRight, camUp, alphaOut);
+    if (fireOut && !fireSorted.empty()) {
+        std::sort(fireSorted.begin(), fireSorted.end(), [](const Item& a, const Item& b) { return a.d > b.d; });
+        for (const Item& it : fireSorted) pushQuad(*it.p, it.a, camPos, camRight, camUp, *fireOut);
+    }
 }
 
 } // namespace us

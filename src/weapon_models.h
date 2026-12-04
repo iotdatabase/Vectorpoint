@@ -70,6 +70,16 @@ struct Rig {
     bool dot = false;               // a collimated dot sight: ironRear / ironFront are its lens centres
     float dotRadius = 0.0f;         // its clear aperture
     bool holo = false;              // ... a holographic sight (ring-and-dot reticle) rather than a single dot
+    // Geometry-measured Gunsmith accessory mounting interfaces (weapon-local space).
+    Vec3 railTop{};                 // upper Picatinny rail seat plane (optics clamp flush here)
+    bool hasRailTop = false;
+    Vec3 underMount{};              // lower handguard Picatinny rail seat plane (vertical/angled foregrips)
+    bool hasUnderMount = false;
+    Vec3 sideMount{};               // right-side handguard rail face (PEQ-15 laser module)
+    bool hasSideMount = false;
+    Vec3 magBaseAxis{0.0f, 1.0f, 0.0f}; // unit tangent axis pointing up from the magazine floorplate
+    float magBaseWidth = 0.026f;    // exact width at the magazine floorplate (metres)
+    float magBaseDepth = 0.056f;    // exact front-to-back depth at the magazine floorplate (metres)
 };
 
 struct Model {
@@ -360,18 +370,9 @@ inline void buildGrenade(Builder& b, Rig& rig, WeaponId w) {
         fuse(0.065f);
         break;
     case WeaponId::SmokeGrenade:
+    default:
         b.cyl({0, 0, 0}, 0.026f, 0.12f, {0.32f, 0.36f, 0.32f}, Mt::Polymer, kHalfPi);
         b.cyl({0, 0.045f, 0}, 0.027f, 0.012f, {0.75f, 0.75f, 0.72f}, Mt::Polymer, kHalfPi);
-        fuse(0.07f);
-        break;
-    case WeaponId::Molotov:
-        b.cyl({0, 0, 0}, 0.03f, 0.13f, {0.25f, 0.35f, 0.2f}, Mt::Glass, kHalfPi);
-        b.cyl({0, 0.085f, 0}, 0.012f, 0.05f, {0.25f, 0.35f, 0.2f}, Mt::Glass, kHalfPi);
-        b.rbox({0, 0.12f, 0}, {0.03f, 0.035f, 0.03f}, cTan, Mt::Cloth);
-        break;
-    default:
-        b.cyl({0, 0, 0}, 0.025f, 0.12f, {0.55f, 0.55f, 0.5f}, Mt::Metal, kHalfPi);
-        b.cyl({0, 0.02f, 0}, 0.026f, 0.02f, {0.7f, 0.15f, 0.1f}, Mt::Polymer, kHalfPi);
         fuse(0.07f);
         break;
     }
@@ -403,13 +404,15 @@ inline Model buildModel(WeaponId w) {
     case WeaponId::P250:
     case WeaponId::Deagle: buildPistol(b, m.rig, w); break;
     case WeaponId::Mac10:
-    case WeaponId::Mp9: buildSmg(b, m.rig, w); break;
+    case WeaponId::Mp9:
+    case WeaponId::Cv9k: buildSmg(b, m.rig, w); break;
     case WeaponId::Nova: buildShotgun(b, m.rig); break;
     case WeaponId::Galil: buildAk(b, m.rig, true); break;
     case WeaponId::Ak47: buildAk(b, m.rig, false); break;
     case WeaponId::Famas: buildFamas(b, m.rig); break;
     case WeaponId::M4A4: buildM4(b, m.rig, false); break;
-    case WeaponId::M4A1S: buildM4(b, m.rig, true); break;
+    case WeaponId::M4A1S:
+    case WeaponId::SilverStrike: buildM4(b, m.rig, true); break;
     case WeaponId::Ar15: buildM4(b, m.rig, false); break; // stand-in when its model is missing
     case WeaponId::Awp: buildSniper(b, m.rig); break;
     case WeaponId::Sg553: buildAk(b, m.rig, true); break; // stand-ins when the Cyrex models are missing

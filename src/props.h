@@ -31,6 +31,11 @@ constexpr size_t kMaxProps = 65535;    // MapBox::prop is 16 bits
 // Placeable objects (PropType::Model): models\props\catalog.txt, written by tools/propbuild.cpp from the downloaded
 // Sketchfab models (models\props\CREDITS.txt). Bounds are in the object's own frame (metres, y up, standing on y = 0,
 // centred on its footprint).
+struct PropSubBox {
+    Vec3 lo{}, hi{};
+    BoxKind kind = BoxKind::Wall;
+};
+
 struct PropModelDef {
     std::string key, label, category, path; // path relative to models\ (a .gltf)
     Vec3 lo{}, hi{};
@@ -40,6 +45,9 @@ struct PropModelDef {
     bool lamp = false;   // gets a light at `light` (own frame)
     Vec3 light{};
     int tris = 0;
+    // Optional multi-part local colliders for walk-through structures (e.g. archways, shade pergolas) so their
+    // piers, posts, and overhead beams are solid while the center passage remains open.
+    std::vector<PropSubBox> subBoxes;
 };
 const std::vector<PropModelDef>& propModels();     // empty when the catalogue is missing
 void reloadPropModels();                           // reloads models\props\catalog.txt (after importing new 3D models)
@@ -52,8 +60,11 @@ bool propSolid(const MapProp& p);                  // has a collision stand-in
 std::vector<MapProp> dustyardProps();
 
 // The solid stand-in the game collides with (drums: an upright cylinder; pallets and sandbags: a box turned to the
-// nearest 90 degrees). addPropColliders puts one per prop into GameMap::boxes.
+// nearest 90 degrees). propCollider returns the single envelope box (used by the editor for picking/dragging);
+// propColliders returns all solid collision parts (multiple boxes for composite props like archways & pergolas,
+// empty for non-solid props). addPropColliders puts every solid part into GameMap::boxes.
 MapBox propCollider(const MapProp& p);
+std::vector<MapBox> propColliders(const MapProp& p);
 // Keeps a prop's settings in range (paint, stack height, wall length and courses), e.g. after loading a level file.
 void clampProp(MapProp& p);
 const char* propTypeName(PropType t);           // level files: drum, pallets, sandbags

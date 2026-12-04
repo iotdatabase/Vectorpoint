@@ -35,6 +35,8 @@ struct ModelPart {
     bool alpha = false;
     bool cutout = false; // alpha-tested (glTF MASK: leaves): drawn with the opaque parts, empty texels discarded
     bool glass = false; // optic lens: skipped by drawModelParts, drawn as coated glass by the renderer
+    bool ironSight = false; // flip-up backup iron sights (BUIS): automatically tucked away when an optic is mounted
+    bool foldedSight = false; // folded-flat BUIS blades: shown ONLY when an optic is mounted (e.g. CV9-K folding BUIS)
     // Weapons (tools/wpnbuild.cpp material extras): rounds, triggers, glass and inner parts keep their own look under a
     // loadout finish; finishRef is the texture's typical luminance on the model (the finish keeps its shading from it).
     bool keepFinish = false;
@@ -60,6 +62,13 @@ struct ModelPart {
     float tint[3] = {1.0f, 1.0f, 1.0f}; // the material's base colour factor (sRGB), multiplying the albedo
     float emissive = 0.0f; // level models: how much brighter than its baked texture it glows (lamps, signs)
     bool lit = false; // level models: true = dynamic PBR sun/shadow/normal shading (e.g. imported VPK maps); false = pre-baked albedo
+    bool toon = false; // level models: true = crisp 2-tone comic-book cel shading + cool periwinkle shadows (clean-line comic maps)
+    bool inkHull = false; // comic-book inverted-hull silhouette outline mesh (clips front faces in PSBaked)
+    float windAmp = 0.0f;     // level models: GPU hierarchical foliage wind sway amplitude (0 = static)
+    float subsurface = 0.0f;  // level models: backlit leaf/grass subsurface translucency strength
+    float pomDepth = 0.0f;    // level models: Parallax Occlusion Mapping depth in UV space (samples RaoTex.a heightmap)
+    float puddleLevel = 0.0f; // level models: height-driven standing puddle threshold inside recessed impressions (0..1)
+    float microDetail = 0.0f; // level models: close-range dual-scale micro-detail normal/roughness breakup strength
 };
 
 // Loads a picture WIC can read (PNG, JPEG, BMP...) as a mip-mapped RGBA texture, at most maxDim on its longest side.
@@ -118,6 +127,9 @@ struct CharacterAnim {
     float deathSide = 0.0f;  // -1..1 sideways twist of the collapse
     float footYaw[2]{};      // [0] left, [1] right: planted-foot yaw relative to the body (turn in place)
     float footLift[2]{};     // metres, raises a foot while it steps around to a new heading
+    float stepWeightShift = 0.0f; // -1..+1 lateral hip shift onto planted stance leg during turn-in-place pivot steps
+    float exertion = 0.0f;        // 0..1 recent sprint/jump exertion driving chest breathing rate & depth
+    float slopePitch = 0.0f;      // terrain slope pitch along character forward (+ uphill, - downhill, rad)
     float footGroundY[2]{};  // [0] left, [1] right: terrain height offset under each foot relative to pos.y (world metres)
     Vec3 footNormal[2]{{0, 1, 0}, {0, 1, 0}}; // character-space ground normal under each foot (engine axes)
     Vec3 accel{};            // smoothed horizontal linear acceleration in character space (+X right, +Z forward, m/s^2)
@@ -142,6 +154,15 @@ struct CharacterAnim {
     bool ikLeft = false;     // left hand follows handL, otherwise hangs and swings
     Vec3 handR{};
     Vec3 handL{};
+    Vec3 acrossR{0.0f, 1.0f, 0.28f}, palmR{-1.0f, 0.0f, 0.12f}; // character space (engine axes): right hand frame
+    Vec3 acrossL{0.0f, 1.0f, 0.28f}, palmL{1.0f, 0.0f, 0.12f};  // character space (engine axes): left hand frame
+    Vec3 poleR{0.55f, -0.75f, -0.35f};  // character space (engine axes): right elbow bend direction
+    Vec3 poleL{-0.35f, -0.90f, -0.15f}; // character space (engine axes): left elbow bend direction
+    float gripRadR = 0.016f;
+    float gripRadL = 0.022f;
+    float gripLeft = 0.92f;  // left finger curl (opens slightly while reaching for mag/bolt)
+    bool orientHands = false; // align wrists & twist forearms to weapon frame (palm placed on handR/handL)
+    bool triggerRight = true; // right index finger on trigger (false for knife/grenade/bomb)
 };
 
 // Procedural body motion derived from CharacterAnim. Positions are in character space (engine axes).
@@ -172,14 +193,24 @@ float characterStrideLength(float speed, float duck, const Vec3& moveDir = Vec3{
 // pivot there with the aim; pistols are pushed out in both hands and pivot at the shoulder.
 struct WeaponHold {
     Mat4 gun = Mat4::identity(); // weapon space -> character space (pre-scale, engine axes)
-    Vec3 handR{}, handL{};       // wrist targets for the arm IK
+    Vec3 handR{}, handL{};       // palm/grip anchor targets for the arm IK (character space, engine axes)
+    Vec3 acrossR{0.0f, 1.0f, 0.28f}, palmR{-1.0f, 0.0f, 0.12f};
+    Vec3 acrossL{0.0f, 1.0f, 0.28f}, palmL{1.0f, 0.0f, 0.12f};
+    Vec3 poleR{0.55f, -0.75f, -0.35f};
+    Vec3 poleL{-0.35f, -0.90f, -0.15f};
+    float gripRadR = 0.016f;
+    float gripRadL = 0.022f;
+    float gripLeft = 0.92f;
+    bool orientHands = true;
+    bool triggerRight = true;
     bool ikLeft = false;
     float twist = 0.0f;          // CharacterAnim::aimTwist to use with this hold
 };
 
 WeaponHold computeWeaponHold(const wm::Rig& rig, WeaponCategory cat, const CharacterMotion& motion, float pitch, float aim,
                              float kick, float gait, float gaitPhase, float sprint = 0.0f, float tacSprint = 0.0f,
-                             float slide = 0.0f);
+                             float slide = 0.0f, float reloadPhase = -1.0f, bool dryReload = false,
+                             const Vec3& accel = Vec3{}, float land = 0.0f);
 
 // Engine-axes yaw of a horizontal vector (+ turns right: forward (0,0,1) by +90 degrees is (1,0,0)).
 inline Vec3 yawEngine(const Vec3& v, float a) {
@@ -194,7 +225,7 @@ struct ViewArmsInput {
     Vec3 gripR{};                // weapon space: centre of the pistol grip where the firing hand closes (the weapon's hand point)
     Vec3 holdL{};                // weapon space: centre of what the support hand closes round (handguard, magazine)
     Vec3 holdRestL{};            // weapon space: the support hand's usual hold (places its shoulder while holdL moves)
-    enum Hold : uint8_t { Rifle, Pistol, OneHand, Knife, Bomb } hold = Rifle;
+    enum Hold : uint8_t { Rifle, Smg, Sniper, Pistol, OneHand, Knife, Bomb } hold = Rifle;
     bool leftOnGun = true;       // otherwise the support arm is left out of the picture
     bool trigger = true;         // the firing hand's index finger rests on the trigger
     float gripRadius = 0.016f;   // metres: half the pistol grip's thickness
@@ -221,6 +252,28 @@ struct ViewArmsPose {
     Vec3 hold[2]{}, wrist[2]{}, knuckles[2]{};     // camera space: what each hand closes round, its wrist, its knuckles
 };
 
+enum class AttachModelId : uint8_t {
+    MuzzleComp = 0,
+    MuzzleFlash,
+    MuzzleSupp,
+    UnderVGrip,
+    UnderAfg,
+    UnderPeq15,
+    MagFast,
+    MagExt,
+    OpticReflex,
+    OpticHolo,
+    OpticMag,
+    OpticMicroT2,
+    OpticAcro,
+    OpticSro,
+    Cv9kComp,
+    Cv9kOpticRd1,
+    Cv9kForegrip,
+    Cv9kLightLumo,
+    Count
+};
+
 class ModelLibrary {
     friend struct ModelBuilder;
 
@@ -235,6 +288,7 @@ public:
     void release();
 
     const WeaponAsset* weapon(WeaponId id, Team team) const;
+    const WeaponAsset* attachment(AttachModelId id) const;
     const WeaponAsset* defuser() const { return defuser_.ok ? &defuser_ : nullptr; }
     // Rifle optic taken from the AUG model. Origin = centre of its mounting base; rig.sight = eyepiece centre.
     const WeaponAsset* optic() const { return optic_.ok ? &optic_ : nullptr; }
@@ -281,6 +335,8 @@ public:
     bool poseCharacterRagdoll(int slot, const Vec3* joints, Mat4* bones, int& boneCount) const;
     // The character's arms holding a weapon in first person (see ViewArmsInput).
     bool poseViewArms(int slot, const ViewArmsInput& in, ViewArmsPose& out) const;
+    // Per-bone mask (1 on hips/legs/boots, 0 on upper body/arms/head) for visible first-person tactical legs.
+    bool characterLegsMask(int slot, float outMask[kMaxSkinBones]) const;
 
     // Editable humans (humans/human.bin). addHuman returns the new slot, or -1; replaceHuman rebuilds a slot
     // in place (the character screens call it as sliders move).
@@ -302,6 +358,7 @@ private:
     bool buildHuman(const HumanLook& look, CharacterAsset& out, const char* clothesTexture = nullptr);
 
     WeaponAsset weapons_[static_cast<int>(WeaponId::Count)];
+    WeaponAsset attachments_[static_cast<int>(AttachModelId::Count)];
     WeaponAsset knifeT_;
     WeaponAsset defuser_;
     WeaponAsset optic_;

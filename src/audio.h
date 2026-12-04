@@ -29,6 +29,9 @@ public:
     float uiVolume() const { return ui_; }
 
     void update(const GameState& state, const Player* listener, float dt);
+    void setWeather(int weather) { weather_ = weather; }
+    void triggerThunder(float delaySec, float intensity);
+    void triggerShellClink(const Vec3& pos, int surface, bool shotgun, const Player* listener);
 
     const char* backend() const;
     // Dev aid: keeps a copy of everything played (up to `seconds`) and writes it as a WAV file on shutdown.
@@ -94,6 +97,11 @@ private:
     std::vector<float> ambTimer_; // per emitter: seconds until its loop has to start again
     std::string ambKey_;          // the map the emitters belong to (name + count)
     float bedTimer_[2]{};         // traffic, wind
+    float weatherBedTimer_ = 0.0f;
+    float indoorMuffle_ = 0.0f;   // 0 outdoors .. 1 under a solid roof (muffles rain & wind smoothly)
+    int weather_ = 0;             // 0 Clear, 1 Rain & Puddles, 2 Sandstorm, 3 Mist
+    float pendingThunderDelay_ = -1.0f;
+    float pendingThunderPower_ = 0.8f;
     float clockBeepTimer_ = 0.0f;
 
     struct Impl;
