@@ -101,6 +101,7 @@ struct UiSettings {
     bool gunReflections = false; // light reflections / specular shine on weapon models (false = crisp matte / no reflections)
     bool comicPencilArt = false; // comic mall map: true = monochrome graphite pencil-art sketch mode (no color)
     bool realismFx = true;       // photorealism pipeline: real-time SSGI bounce light, PCSS soft shadows, and AgX filmic grade
+    bool playerContrast = true;  // CS2 Boost Player Contrast: silhouette rim, shadow floor & reduced fog on combatants
     bool pipScopes = false;      // Picture-in-Picture optical scopes: zoomed lens pass while periphery stays unzoomed
     int renderScale = 0;      // the 3D scene's resolution in percent of the window's (0 = auto, up to 150% SSAA)
     bool vsync = true;        // wait for the display's refresh (off: frames go out as soon as they are drawn)
@@ -302,6 +303,7 @@ struct UiAction {
         ToggleGunReflections,  // weapon models: light reflections / specular shine on or off
         ToggleComicPencilArt,  // comic mall map: toggle monochrome graphite pencil-art mode (no color)
         ToggleRealismFx,       // photorealism pipeline (SSGI bounce light, PCSS soft shadows, AgX filmic tonemapping)
+        TogglePlayerContrast,  // CS2 Boost Player Contrast (silhouette separation & reduced fog on live combatants)
         TogglePipScopes,       // Picture-in-Picture optical scopes (zoomed inside lens, unzoomed peripheral vision)
         ToggleLeaderboardMode, // Tab leaderboard: press to toggle vs hold to view
         // Level editor
@@ -1079,6 +1081,7 @@ private:
     bool gunReflections_ = false;           // light reflection / specular on weapons (from settings.gunReflections)
     bool pencilActive_ = false;             // per-frame gate: true only during world/editor pass on toon comic mall with Pencil Art ON
     bool realismFx_ = true;                 // photorealism pipeline enabled (from settings.realismFx)
+    bool playerContrast_ = true;            // CS2 Boost Player Contrast enabled (from settings.playerContrast)
     bool realismWorld_ = false;             // per-frame gate: true only during realistic world/editor pass (never menu or comic mall)
     bool lensOn_ = false;                   // this frame aims through the ACOG: lensPx_ is its eyepiece on screen
     float lensPx_[3] = {0, 0, 0};           // centre x, y and radius in pixels

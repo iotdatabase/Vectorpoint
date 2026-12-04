@@ -349,7 +349,7 @@ float2 screenAo(float4 svpos) {
 }
 
 )" R"(
-float3 applyFog(float3 c, float3 wpos) {
+float3 applyFogEx(float3 c, float3 wpos, float fogScale) {
     float3 dv = wpos - CamPos.xyz;
     float d = length(dv);
     float wMode = Weather.x;
@@ -378,6 +378,8 @@ float3 applyFog(float3 c, float3 wpos) {
         maxAmt = 0.84;
         hDecay = 0.22;
     }
+    dens *= fogScale;
+    maxAmt *= lerp(0.55, 1.0, fogScale);
     float fogAmt = 0.0;
     if (SpotShadowMeta.w > 0.01) {
         // Analytical ray-integrated exponential height fog (CryEngine/UE4 closed-form integral along Y).
@@ -441,6 +443,7 @@ float3 applyFog(float3 c, float3 wpos) {
     }
     return outC;
 }
+float3 applyFog(float3 c, float3 wpos) { return applyFogEx(c, wpos, 1.0); }
 
 // Shared PBR BRDF, geometric specular AA, atmospheric specular IBL, and dynamic point lights.
 float dGgx(float ndh, float a) {
@@ -471,9 +474,21 @@ float2 envBrdf(float rough, float ndv) {
     float a004 = min(r.x * r.x, exp2(-9.28 * ndv)) * r.x + r.y;
     return float2(-1.04, 1.04) * a004 + r.zw;
 }
-// Physically-motivated environment reflection: blends atmospheric sky/horizon/sun with local irradiance cube.
+// Turquin (2019) GGX multi-scattering energy conservation: restores bounce energy lost on rough metals & alloys.
+float3 ggxMultiScat(float3 f0, float2 ab) {
+    float ess = max(ab.x + ab.y, 0.06);
+    return 1.0 + f0 * (1.0 / ess - 1.0);
+}
+// Lagarde cavity micro-shadowing: suppresses unnatural direct sun specular glints inside deep AO crevices.
+float microShadow(float ao, float ndl) {
+    float aperture = 2.0 * ao * ao;
+    return saturate(ndl + aperture - 1.0);
+}
+// Physically-motivated, lightmap-normalized environment reflection (CS2 r_csgo_cubemap_normalization):
+// blends atmospheric sky/horizon/sun with local irradiance cube and normalizes reflection gain indoors so metals never glow in dark rooms.
 float3 sampleEnvSpec(float3 r, float rough) {
     float3 localAmb = ambientCube(r);
+    float locLum = dot(localAmb, float3(0.2126, 0.7152, 0.0722));
     float skyOpen = saturate(dot(Amb[2].rgb, float3(0.2126, 0.7152, 0.0722)) * 1.45);
     float3 skyHor = float3(0.58, 0.66, 0.78);
     float3 skyZen = float3(0.08, 0.22, 0.64);
@@ -489,7 +504,10 @@ float3 sampleEnvSpec(float3 r, float rough) {
     if (MoodFog.w > 2.5) sky *= 0.22; // Night Ops: dark reflective night sky
     float3 envSharp = lerp(groundCol, sky, smoothstep(-0.08, 0.06, r.y));
     float3 envOutdoor = lerp(envSharp, localAmb, smoothstep(0.10, 0.78, rough));
-    return lerp(localAmb * (0.75 + 0.35 * smoothstep(-0.1, 0.5, r.y)), envOutdoor, skyOpen);
+    float envLum = max(dot(envOutdoor, float3(0.2126, 0.7152, 0.0722)), 0.04);
+    float normGain = clamp(locLum / max(envLum * 0.52, 0.04), 0.16, 1.35);
+    float3 envNorm = envOutdoor * lerp(normGain, 1.0, skyOpen * 0.65);
+    return lerp(localAmb * (0.75 + 0.35 * smoothstep(-0.1, 0.5, r.y)), envNorm, skyOpen);
 }
 float3 evalDynLights(float3 wpos, float3 n, float3 v, float3 diffCol, float3 f0, float rough) {
     float3 sum = float3(0, 0, 0);
@@ -958,12 +976,14 @@ float4 PSWorld(PSWIn i) : SV_TARGET {
     float3 lit = diffCol * (ind * Mtl.w + sun * (1.0 - F) * ndl * shadow * sunAo);
     if (pbr) {
         float a = max(rEff * rEff, 0.0012);
-        lit += sun * F * dGgx(ndh, a) * visSmith(ndl, ndv, a) * PI * ndl * shadow * aoTex;
         float2 ab = envBrdf(rEff, ndv);
+        float3 ms = ggxMultiScat(f0, ab);
+        float cav = microShadow(aoTex, ndl);
+        lit += sun * F * ms * dGgx(ndh, a) * visSmith(ndl, ndv, a) * PI * ndl * shadow * cav;
         float3 r = reflect(-v, n);
         float envMix = max(metal > 0.1 ? 0.85 : 0.45, puddleMask * 0.94);
         float3 env = lerp(ind, sampleEnvSpec(r, rEff), envMix);
-        lit += env * (f0 * ab.x + ab.y) * lerp(aoTex * ss.x, 1.0, puddleMask * 0.55) * (1.0 + puddleMask * 0.22);
+        lit += env * (f0 * ab.x + ab.y) * ms * lerp(aoTex * ss.x, 1.0, puddleMask * 0.55) * (1.0 + puddleMask * 0.22);
     } else {
         float a = max(rEff * rEff, 0.04);
         lit += sun * F * dGgx(ndh, a) * visSmith(ndl, ndv, a) * PI * Mtl.x * 2.5 * ndl * shadow;
@@ -972,7 +992,10 @@ float4 PSWorld(PSWIn i) : SV_TARGET {
     }
     lit += evalDynLights(i.wpos, n, v, diffCol, f0, rEff) * aoTex;
     lit += albedo * Extra.x;
-    return float4(applyFog(lit, i.wpos), alpha);
+    // Encode surface glossiness + rain puddles into HDR alpha > 1.0 for roughness-gated SSR (matte walls stay 1.0).
+    float surfGloss = smoothstep(0.42, 0.10, rEff) * (0.42 + 0.58 * metal);
+    float outAlpha = (alpha < 0.98) ? alpha : (1.0 + max(puddleMask, surfGloss * 0.55));
+    return float4(applyFog(lit, i.wpos), outAlpha);
 }
 
 )" R"(
@@ -1074,12 +1097,14 @@ float4 PSProp(PSPIn i) : SV_TARGET {
     float vdh = saturate(dot(v, h));
     float3 F = fSchlick(f0, vdh);
     float a = max(rEff * rEff, 0.0025);
-    float3 lit = diffCol * (ind * Mtl.w + sun * (1.0 - F) * ndl * shadow * sunAo);
-    lit += sun * F * dGgx(ndh, a) * visSmith(ndl, ndv, a) * PI * ndl * shadow * aoTex;
     float2 ab = envBrdf(rEff, ndv);
+    float3 ms = ggxMultiScat(f0, ab);
+    float cav = microShadow(aoTex, ndl);
+    float3 lit = diffCol * (ind * Mtl.w + sun * (1.0 - F) * ndl * shadow * sunAo);
+    lit += sun * F * ms * dGgx(ndh, a) * visSmith(ndl, ndv, a) * PI * ndl * shadow * cav;
     float3 r = reflect(-v, n);
     float3 env = lerp(ind, sampleEnvSpec(r, rEff), drum ? 0.65 : 0.35);
-    lit += env * (f0 * ab.x + ab.y) * aoTex * ss.x;
+    lit += env * (f0 * ab.x + ab.y) * ms * aoTex * ss.x;
     lit += evalDynLights(i.wpos, n, v, diffCol, f0, rEff) * aoTex;
     return float4(applyFog(lit, i.wpos), 1.0);
 }
@@ -1359,12 +1384,13 @@ float4 PSChar(PSIn i) : SV_TARGET {
     } else {
         // Hard surfaces (tactical armor, helmets, goggles, metal buckles, robots) and wet corneal eyes.
         float3 F = fSchlick(f0, vdh);
+        float2 ab = envBrdf(rough, ndv);
+        float3 ms = ggxMultiScat(f0, ab);
         float specOccl = saturate(pow(ndv + occl, exp2(-16.0 * rough - 1.0)) - 1.0 + occl);
         float3 eyeDiff = (kind == 4) ? diffCol * lerp(0.80, 1.0, ndv) : diffCol;
         lit = eyeDiff * (sun * (1.0 - F) * ndl * shadow + ambientCube(n) * Mtl.w * occl);
-        lit += sun * F * dGgx(ndh, a) * visSmith(ndl, ndv, a) * PI * ndl * shadow * ao;
-        float2 ab = envBrdf(rough, ndv);
-        lit += sampleEnvSpec(r, rough) * Mtl.w * (f0 * ab.x + ab.y) * specOccl * (kind == 4 ? 1.85 : 1.0);
+        lit += sun * F * ms * dGgx(ndh, a) * visSmith(ndl, ndv, a) * PI * ndl * shadow * microShadow(ao, ndl);
+        lit += sampleEnvSpec(r, rough) * Mtl.w * (f0 * ab.x + ab.y) * ms * specOccl * (kind == 4 ? 1.85 : 1.0);
         if (kind == 4) {
             // Wet corneal catchlight & sharp sky glint so character eyes read alive up close.
             float3 fEye = fSchlick(float3(0.032, 0.032, 0.032), vdh);
@@ -1381,9 +1407,10 @@ float4 PSChar(PSIn i) : SV_TARGET {
     }
     lit += evalDynLights(i.wpos, n, v, diffCol, f0, rough) * ao;
     lit += base * Extra.x; // glowing parts (charging station panels, robot optics)
-    // CS2 Boost Player Contrast (player_visibility): subtle distance-scaled silhouette rim & deep-shadow lift
-    // on live third-person combatants (Extra.w > 0.5) so operators stay readable in dark corners & foliage.
-    if (Extra.w > 0.5) {
+    // CS2 Boost Player Contrast (r_player_visibility_*): toggleable in Graphics Settings (Surf.x > 0.5).
+    // Applies distance-scaled silhouette rim, deep-shadow lift, and 0.45x reduced fog density on live 3P combatants!
+    bool boostPlayerVis = (Extra.w > 0.5 && Surf.x > 0.5);
+    if (boostPlayerVis) {
         float camDist = length(CamPos.xyz - i.wpos);
         float visW = smoothstep(3.5, 14.0, camDist) * (1.0 - smoothstep(55.0, 95.0, camDist));
         float rimF = pow(1.0 - ndv, 2.6) * (0.35 + 0.65 * smoothstep(-0.2, 0.5, ng.y));
@@ -1394,7 +1421,7 @@ float4 PSChar(PSIn i) : SV_TARGET {
     }
     // Tag first-person viewmodel arms (Extra.w == 0, opaque) with HDR alpha = 0 so TAA/SSR/volumetrics never ghost onto them.
     float outAlpha = (Extra.w < 0.5 && alpha > 0.99) ? 0.0 : alpha;
-    return float4(applyFog(lit, i.wpos), outAlpha);
+    return float4(applyFogEx(lit, i.wpos, boostPlayerVis ? 0.45 : 1.0), outAlpha);
 }
 )" R"(
 // ---- Weapons (PSWeapon): every part of a converted gun (tools/wpnbuild.cpp) is lit as metal / roughness PBR with its own
@@ -1532,12 +1559,13 @@ float4 PSWeapon(PSIn i) : SV_TARGET {
     float3 amb = ambientCube(n) * Mtl.w;
     float3 lit;
     if (reflOn > 0.001) {
-        lit = diffCol * (sun * (1.0 - F) * ndl * shadow + amb * occl);
-        lit += sun * F * dGgx(ndh, a) * visSmith(ndl, ndv, a) * PI * ndl * shadow * lerp(1.0, ao, 0.65) * 0.72;
-        float3 r = reflect(-v, n);
         float2 ab = envBrdf(rough, ndv);
+        float3 ms = ggxMultiScat(f0, ab);
+        lit = diffCol * (sun * (1.0 - F) * ndl * shadow + amb * occl);
+        lit += sun * F * ms * dGgx(ndh, a) * visSmith(ndl, ndv, a) * PI * ndl * shadow * lerp(1.0, microShadow(ao, ndl), 0.65) * 0.72;
+        float3 r = reflect(-v, n);
         float3 env = lerp(sampleEnvSpec(r, rough), metalEnv(r), metal * (1.0 - rough) * 0.30);
-        lit += env * Mtl.w * (f0 * ab.x + ab.y) * occl * reflOn * 0.42;
+        lit += env * Mtl.w * (f0 * ab.x + ab.y) * ms * occl * reflOn * 0.42;
         if (coat > 0.001) {
             // Subtle satin protective coat that preserves 82% of the gun's normal-map micro-detail.
             float3 nc = normalize(lerp(n, ng, 0.18));
@@ -1680,7 +1708,8 @@ float3 synthAlbedoNormal(float2 uv, float3 tRgb, float camDist, out float microC
 }
 
 float3 sampleLevelEnvSpec(float3 r, float rough, float3 localAmb) {
-    float skyOpen = saturate(dot(localAmb, float3(0.2126, 0.7152, 0.0722)) * 1.65);
+    float locLum = dot(localAmb, float3(0.2126, 0.7152, 0.0722));
+    float skyOpen = saturate(locLum * 1.65);
     float3 skyHor = float3(0.58, 0.66, 0.78);
     float3 skyZen = float3(0.08, 0.22, 0.64);
     float3 groundCol = localAmb * 0.38 + float3(0.04, 0.036, 0.032);
@@ -1695,7 +1724,10 @@ float3 sampleLevelEnvSpec(float3 r, float rough, float3 localAmb) {
     if (MoodFog.w > 2.5) sky *= 0.22;
     float3 envSharp = lerp(groundCol, sky, smoothstep(-0.08, 0.06, r.y));
     float3 envOutdoor = lerp(envSharp, localAmb, smoothstep(0.10, 0.78, rough));
-    return lerp(localAmb * (0.75 + 0.35 * smoothstep(-0.1, 0.5, r.y)), envOutdoor, skyOpen);
+    float envLum = max(dot(envOutdoor, float3(0.2126, 0.7152, 0.0722)), 0.04);
+    float normGain = clamp(locLum / max(envLum * 0.52, 0.04), 0.16, 1.35);
+    float3 envNorm = envOutdoor * lerp(normGain, 1.0, skyOpen * 0.65);
+    return lerp(localAmb * (0.75 + 0.35 * smoothstep(-0.1, 0.5, r.y)), envNorm, skyOpen);
 }
 
 )" R"(
@@ -1894,8 +1926,11 @@ float4 PSLevelPbr(PSIn i) : SV_TARGET {
     float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo, metal);
     if (puddleMask > 0.01) f0 = lerp(f0, float3(0.020, 0.020, 0.020), puddleMask);
     float3 F = fSchlick(f0, vdh);
+    float2 ab = envBrdf(rough, ndv);
+    float3 ms = ggxMultiScat(f0, ab);
+    float cav = microShadow(aoTex, ndl);
     float3 lit = diffCol * (ind * occl + sun * (1.0 - F) * ndl * shadow * sunAo);
-    lit += sun * F * dGgx(ndh, a) * visSmith(ndl, ndv, a) * PI * ndl * shadow * sunAo;
+    lit += sun * F * ms * dGgx(ndh, a) * visSmith(ndl, ndv, a) * PI * ndl * shadow * cav;
 
     // Backlit foliage subsurface translucency (warm sunlight glowing naturally through pine needles, ferns, and tall grass).
     if (L5.z > 0.01) {
@@ -1904,10 +1939,9 @@ float4 PSLevelPbr(PSIn i) : SV_TARGET {
         lit += sun * albedo * float3(0.85, 1.18, 0.42) * ((0.28 * wrap + 0.72 * backView) * L5.z) * (0.35 + 0.65 * shadow);
     }
 
-    float2 ab = envBrdf(rough, ndv);
     float specOccl = saturate(pow(max(ndv + occl, 1e-4), exp2(-16.0 * rough - 1.0)) - 1.0 + occl);
     float3 envRef = sampleLevelEnvSpec(r, rough, ind);
-    lit += envRef * (f0 * ab.x + ab.y) * lerp(specOccl, 1.0, puddleMask * 0.65) * (1.0 + puddleMask * 0.45);
+    lit += envRef * (f0 * ab.x + ab.y) * ms * lerp(specOccl, 1.0, puddleMask * 0.65) * (1.0 + puddleMask * 0.45);
 
     // Glossy window glass, glazed tile, or polished architectural trim gets crisp protective Fresnel clearcoat,
     // plus CS2-style 3-Layer Parallax Interior Mapping (csgo_simple_3layer_parallax) on vertical building windows!
@@ -1973,8 +2007,9 @@ float4 PSLevelPbr(PSIn i) : SV_TARGET {
 
     lit += evalDynLights(i.wpos, n, v, diffCol, f0, rough) * aoTex;
     lit += albedo * (Extra.x * (MoodFog.w > 2.5 ? 1.85 : 1.0));
-    // Encode standing puddle mask in HDR alpha > 1.0 (1.0 = dry world, 1.0..2.0 = mirror water puddle) for exact per-pixel SSR!
-    float outAlpha = (Surf.w > 0.0 && Surf.w < 0.1) ? alpha : (1.0 + puddleMask);
+    // Encode standing puddles & glossy surfaces in HDR alpha > 1.0 for exact roughness-gated per-pixel SSR!
+    float surfGloss = smoothstep(0.42, 0.10, rough) * (0.42 + 0.58 * metal);
+    float outAlpha = (Surf.w > 0.0 && Surf.w < 0.1) ? alpha : (1.0 + max(puddleMask, surfGloss * 0.55));
     return float4(applyFog(lit, i.wpos), outAlpha);
 }
 )" R"(
@@ -2358,6 +2393,36 @@ float4 PSTonemap(VO i) : SV_TARGET {
         }
     }
     float weaponMask = 1.0 - worldMask;
+    // FXAA 3.11 perceptual luma edge anti-aliasing right before CAS sharpening: eliminates sub-pixel foliage,
+    // chain-link fence, and thin architectural edge crawl cleanly without blurring flat textures.
+    if (P4.w < 1.5 && worldMask > 0.5) {
+        float3 cNW = Src.Sample(Lin, i.uv + float2(-px.x, -px.y)).rgb;
+        float3 cNE = Src.Sample(Lin, i.uv + float2( px.x, -px.y)).rgb;
+        float3 cSW = Src.Sample(Lin, i.uv + float2(-px.x,  px.y)).rgb;
+        float3 cSE = Src.Sample(Lin, i.uv + float2( px.x,  px.y)).rgb;
+        float lM  = sqrt(max(luma(c0),  0.0));
+        float lNW = sqrt(max(luma(cNW), 0.0));
+        float lNE = sqrt(max(luma(cNE), 0.0));
+        float lSW = sqrt(max(luma(cSW), 0.0));
+        float lSE = sqrt(max(luma(cSE), 0.0));
+        float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+        float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+        float lRange = lMax - lMin;
+        if (lRange > max(0.045, lMax * 0.14)) {
+            float2 dir;
+            dir.x = -((lNW + lNE) - (lSW + lSE));
+            dir.y =  ((lNW + lSW) - (lNE + lSE));
+            float dirReduce = max((lNW + lNE + lSW + lSE) * 0.03125, 0.0078125);
+            float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+            dir = clamp(dir * rcpDirMin, -4.0, 4.0) * px;
+            float3 rgbA = 0.5 * (Src.Sample(Lin, i.uv + dir * (1.0 / 3.0 - 0.5)).rgb +
+                                 Src.Sample(Lin, i.uv + dir * (2.0 / 3.0 - 0.5)).rgb);
+            float3 rgbB = rgbA * 0.5 + 0.25 * (Src.Sample(Lin, i.uv + dir * -0.5).rgb +
+                                               Src.Sample(Lin, i.uv + dir *  0.5).rgb);
+            float lB = sqrt(max(luma(rgbB), 0.0));
+            c0 = lerp(c0, (lB < lMin || lB > lMax) ? rgbA : rgbB, 0.72);
+        }
+    }
     // Photographic local-contrast clarity (wide micro-contrast clamped to prevent edge halos) when Realism FX is active.
     if (realismOn) {
         float2 wOff = px * 2.5;
@@ -2547,12 +2612,11 @@ float4 PSTonemap(VO i) : SV_TARGET {
     }
     c = pow(max(c, 1e-6), realismOn ? 1.02 : 1.05); // grounded filmic shadow toe for natural contrast
     float3 outc = lerp(c * 12.92, 1.055 * pow(max(c, 1e-6), 1.0 / 2.4) - 0.055, step(0.0031308, c));
-    // Fine animated film grain: breaks up banding in smooth gradients (stronger phosphor noise in NVG).
-    float2 gp = i.uv * ts + frac(P2.w * 13.37) * 251.0;
-    float3 g3 = frac(float3(gp.xyx) * 0.1031);
-    g3 += dot(g3, g3.yzx + 33.33);
-    float grain = frac((g3.x + g3.y) * g3.z) - 0.5;
-    outc += grain * (0.010 + 0.012 * (1.0 - lg) + 0.035 * P7.x);
+    // Triangular-PDF Interleaved Gradient Noise (blue-noise spectrum dithering): eliminates 8-bit sky/smoke banding cleanly.
+    float2 dPos = i.pos.xy + frac(P2.w * 17.31) * 59.0;
+    float triDither = (postIgn(dPos) + postIgn(dPos + float2(37.0, 17.0)) - 1.0);
+    float ditherAmp = (1.5 / 255.0) + 0.005 * (1.0 - lg) + 0.030 * P7.x;
+    outc = saturate(outc + triDither * ditherAmp);
     return float4(outc, 1.0);
 }
 )";
@@ -3132,8 +3196,10 @@ float4 PSSsr(VO i) : SV_TARGET {
     if (dRaw <= 0.001 || dRaw >= 0.9985) return float4(0.0, 0.0, 0.0, 0.0);
     float4 cSrc = Src.SampleLevel(Lin, i.uv, 0);
     if (cSrc.a <= 0.05) return float4(0.0, 0.0, 0.0, 0.0); // never reflect on first-person weapons
-    float localPuddle = saturate(cSrc.a - 1.0);
-    float rainWet = max(G2.z, localPuddle);
+    float localGloss = saturate(cSrc.a - 1.0);
+    // Roughness-gated SSR: dry matte masonry/asphalt/dirt (localGloss == 0) never receives fake glossy sheen!
+    if (G2.z < 0.02 && localGloss < 0.04) return float4(0.0, 0.0, 0.0, 0.0);
+    float rainWet = max(G2.z, localGloss);
     float z0 = giLinZ(dRaw);
     float maxZ = lerp(52.0, 74.0, rainWet);
     if (z0 <= 0.45 || z0 >= maxZ) return float4(0.0, 0.0, 0.0, 0.0);
@@ -3144,7 +3210,9 @@ float4 PSSsr(VO i) : SV_TARGET {
     float ndv = saturate(dot(N, V));
     float fres = lerp(pow(1.0 - ndv, 4.5), 0.22 + 0.78 * pow(1.0 - ndv, 2.4), rainWet);
     float horizMask = saturate(N.y * 2.4 - 0.65);
-    float glossyMask = saturate(fres * lerp(1.10, 1.60, rainWet)) * horizMask * smoothstep(lerp(46.0, 70.0, rainWet), 6.0, z0);
+    float glossyMask = saturate(fres * lerp(1.10, 1.60, rainWet)) * horizMask *
+                       lerp(smoothstep(0.04, 0.45, localGloss), 1.0, saturate(G2.z * 2.0)) *
+                       smoothstep(lerp(46.0, 70.0, rainWet), 6.0, z0);
     if (glossyMask <= 0.025) return float4(0.0, 0.0, 0.0, 0.0);
 
     float3 R = reflect(-V, N);

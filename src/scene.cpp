@@ -1367,6 +1367,7 @@ void Renderer::drawModelParts(const std::vector<ModelPart>& parts, const Mat4& w
         ctx_->PSSetShaderResources(6, 1, &skinDetail_);
     }
     auto drawList = [&](bool alpha) {
+        float savedSurf0 = surface_[0];
         float savedClip = surface_[3];
         float savedRef = surface_[1], savedRefPaint = surface_[2];
         if (alpha) {
@@ -1411,6 +1412,7 @@ void Renderer::drawModelParts(const std::vector<ModelPart>& parts, const Mat4& w
                     }
                     ID3D11ShaderResourceView* maps[2] = {part.normal, part.orm};
                     ctx_->PSSetShaderResources(4, 2, maps);
+                    surface_[0] = (skin && !boneMask_ && playerContrast_) ? 1.0f : 0.0f;
                 }
             }
             if (partPs_) { // PSWeapon: the texture's typical luminance, plain and painted texels, and the part's maps
@@ -1459,6 +1461,7 @@ void Renderer::drawModelParts(const std::vector<ModelPart>& parts, const Mat4& w
             float bf[4] = {0, 0, 0, 0};
             ctx_->OMSetBlendState(bsOpaque_, bf, 0xFFFFFFFF);
         }
+        surface_[0] = savedSurf0;
         surface_[3] = savedClip;
         surface_[1] = savedRef;
         surface_[2] = savedRefPaint;
@@ -7119,6 +7122,7 @@ void Renderer::render(const FrameParams& fp) {
         applyGraphicsSettings(*fp.settings);
         gunReflections_ = fp.settings->gunReflections;
         realismFx_ = fp.settings->realismFx;
+        playerContrast_ = fp.settings->playerContrast;
         std::copy(std::begin(fp.settings->dotColor), std::end(fp.settings->dotColor), std::begin(dotColor_));
     }
     {

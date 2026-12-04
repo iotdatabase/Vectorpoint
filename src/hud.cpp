@@ -2466,6 +2466,7 @@ void Renderer::drawPauseMenu(const UiSettings& settings, bool muted, bool editor
         toggle("Weather", kWeather[std::clamp(settings.weather, 0, 3)], settings.weather > 0, {UiAction::CycleWeather, 0});
 
         toggle("Photorealism (SSGI/AgX)", settings.realismFx ? "ON" : "OFF", settings.realismFx, {UiAction::ToggleRealismFx, 0});
+        toggle("Boost player contrast", settings.playerContrast ? "ON" : "OFF", settings.playerContrast, {UiAction::TogglePlayerContrast, 0});
         toggle("PiP optical scopes", settings.pipScopes ? "ON (DUAL RENDER)" : "OFF", settings.pipScopes, {UiAction::TogglePipScopes, 0});
         toggle("Gun reflections", settings.gunReflections ? "ON" : "OFF", settings.gunReflections, {UiAction::ToggleGunReflections, 0});
         toggle("Comic Mall style", settings.comicPencilArt ? "PENCIL ART" : "COLOR", settings.comicPencilArt,

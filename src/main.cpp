@@ -741,6 +741,8 @@ void loadPrefs(UiSettings& s) {
             s.gunReflections = value != "off";
         } else if (key == "realism_fx") {
             s.realismFx = value != "off";
+        } else if (key == "player_contrast") {
+            s.playerContrast = value != "off";
         } else if (key == "pip_scopes") {
             s.pipScopes = value == "on";
         } else if (key == "comic_pencil_art") {
@@ -920,6 +922,7 @@ void savePrefs(const UiSettings& s) {
     f << "enemy_labels " << (s.enemyLabels ? "on" : "off") << "\n";
     f << "gun_reflections " << (s.gunReflections ? "on" : "off") << "\n";
     f << "realism_fx " << (s.realismFx ? "on" : "off") << "\n";
+    f << "player_contrast " << (s.playerContrast ? "on" : "off") << "\n";
     f << "pip_scopes " << (s.pipScopes ? "on" : "off") << "\n";
     f << "comic_pencil_art " << (s.comicPencilArt ? "on" : "off") << "\n";
     f << "leaderboard_mode " << (s.leaderboardToggle ? "toggle" : "hold") << "\n";
@@ -2821,6 +2824,10 @@ void handleUi(const UiAction& act) {
     case UiAction::ToggleRealismFx:
         a.settings.realismFx = !a.settings.realismFx;
         a.settings.graphicsPreset = -1;
+        savePrefs(a.settings);
+        break;
+    case UiAction::TogglePlayerContrast:
+        a.settings.playerContrast = !a.settings.playerContrast;
         savePrefs(a.settings);
         break;
     case UiAction::TogglePipScopes:
