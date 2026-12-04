@@ -10356,6 +10356,108 @@ static void testMilestoneACs2PhysicsSuite() {
     std::printf("    Milestone A CS2 physics verified: 2-stage recovery, jump-apex air curve, 34%% deadzone, continuous recoilIndex, tagging/aim-punch & sub-tick flick angles\n");
 }
 
+static void testMilestoneBRealisticBotsAndPracticeSuite() {
+    // 1) Per-bot personality profiles & 4-tier skill scaling.
+    const BotProfile pEasy = getBotProfile(1, 0);
+    const BotProfile pNorm = getBotProfile(1, 1);
+    const BotProfile pHard = getBotProfile(1, 2);
+    const BotProfile pSpec = getBotProfile(1, 3);
+    CHECK(pEasy.attackDelay > pNorm.attackDelay && pNorm.attackDelay > pHard.attackDelay && pHard.attackDelay > pSpec.attackDelay);
+    CHECK(pEasy.aimFocusInitRad > pSpec.aimFocusInitRad * 3.0f);
+    CHECK(pEasy.aimFocusDecay > pSpec.aimFocusDecay);
+    CHECK(pSpec.crouchChance > pEasy.crouchChance);
+    const BotProfile pEntry = getBotProfile(0, 2);
+    const BotProfile pAnchor = getBotProfile(1, 2);
+    CHECK(std::strcmp(pEntry.archetype, pAnchor.archetype) != 0);
+    CHECK(pEntry.aggression > pAnchor.aggression);
+
+    // 2) Shrinking Aim Focus Cone + ShortTermAttackMemory (0.7s) + LongTermMemory (10s).
+    GameMap open{};
+    open.name = "open_bot_test";
+    open.width = 36.0f;
+    open.depth = 36.0f;
+    open.spawnsT = {{15.0f, 0.0f, 6.0f, 0.0f}};
+    open.spawnsCT = {{15.0f, 0.0f, 30.0f, kPi}};
+    open.sites[0] = {'A', 10.0f, 0.0f, 24.0f, 3.0f};
+    open.sites[1] = {'B', 26.0f, 0.0f, 24.0f, 3.0f};
+    buildNavGrid(open);
+    setActiveMap(open);
+    GameState st = createMatch(Team::T, 7, 5123u);
+    st.phase = Phase::Live;
+    st.botSkill = 1; // Veteran
+    Player* me = humanPlayer(st);
+    Player* ctBot = nullptr;
+    for (Player& pl : st.players) {
+        if (!pl.human && pl.team == Team::CT) { ctBot = &pl; break; }
+    }
+    CHECK(me != nullptr && ctBot != nullptr);
+    benchEveryoneBut(st, me->id, ctBot->id);
+    me->pos = me->prevPos = {15.0f, 0.0f, 10.0f};
+    ctBot->pos = ctBot->prevPos = {15.0f, 0.0f, 24.0f};
+    ctBot->yaw = ctBot->prevYaw = kPi; // facing me
+    ctBot->pitch = 0.0f;
+    const BotProfile ctProf = getBotProfile(ctBot->id, st.botSkill);
+    st.enemyHoldFire = true; // observe pure tracking & focus cone convergence without killing me
+    for (int t = 0; t < 75; ++t) {
+        tickMatch(st, 1.0f / 64.0f, idle(*me));
+        st.events.clear();
+    }
+    CHECK(ctBot->bot.aimFocusRad < ctProf.aimFocusInitRad * 0.72f);
+    CHECK(ctBot->bot.shortTermAttackMem > 0.50f);
+    CHECK(ctBot->bot.longTermMemTimer > 9.0f);
+
+    // 3) Two-tier acoustic perception: bot hears nearby enemy reload even facing away!
+    ctBot->bot.soundMemTimer = 0.0f;
+    ctBot->bot.soundMemPriority = 0.0f;
+    ctBot->bot.longTermMemTimer = 0.0f;
+    ctBot->yaw = ctBot->prevYaw = 0.0f; // facing away from me
+    me->pos = me->prevPos = {15.0f, 0.0f, 18.0f};
+    me->primary = WeaponId::Ak47;
+    me->activeSlot = WeaponSlot::Primary;
+    me->primaryMag = 10;
+    me->primaryReserve = 60;
+    PlayerInput relIn = idle(*me);
+    relIn.reload = true;
+    tickMatch(st, 1.0f / 64.0f, relIn);
+    tickMatch(st, 1.0f / 64.0f, idle(*me));
+    CHECK(ctBot->bot.soundMemTimer > 2.5f);
+    CHECK(ctBot->bot.longTermMemTimer > 9.0f);
+
+    // 4) Practice Mode: 3D impact recording, live accuracy/HS%/kills stats, unlimited fast warmup respawn.
+    GameState pr = createVersusMatch(Objective::Points, 3, 6234u);
+    enablePracticeMode(pr);
+    pr.phase = Phase::Live;
+    Player* pMe = humanPlayer(pr);
+    Player* pBot = nullptr;
+    for (Player& pl : pr.players) {
+        if (!pl.human && pl.team != pMe->team) { pBot = &pl; break; }
+    }
+    CHECK(pMe != nullptr && pBot != nullptr);
+    benchEveryoneBut(pr, pMe->id, pBot->id);
+    pMe->pos = pMe->prevPos = {15.0f, 0.0f, 10.0f};
+    pBot->pos = pBot->prevPos = {15.0f, 0.0f, 18.0f};
+    pBot->respawnsLeft = 0; // even with 0 normal respawns, Practice warmup respawns fast!
+    pBot->health = 10.0f;
+    pBot->armor = 0.0f;
+    pMe->primary = WeaponId::Ak47;
+    pMe->primaryMag = 30;
+    pMe->activeSlot = WeaponSlot::Primary;
+    pMe->shootCooldown = 0.0f;
+    PlayerInput shot = idle(*pMe);
+    shot.yaw = 0.0f;
+    shot.pitch = -0.02f;
+    shot.fire = true;
+    tickMatch(pr, 1.0f / 64.0f, shot);
+    CHECK(pr.practice.shotsFired >= 1);
+    CHECK(pr.practice.shotsHit >= 1);
+    CHECK(pr.practice.kills >= 1);
+    CHECK(!pr.practice.impacts.empty());
+    CHECK(!pBot->alive && pBot->respawnTimer > 0.0f && pBot->respawnTimer <= 2.0f && !pBot->outOfLives);
+
+    setActiveMap(makeDustyardMap());
+    std::printf("    Milestone B realistic bots & Practice mode verified: 5 archetypes, 4-tier skill curves, shrinking focus cone, reload acoustics, 3D impacts & fast warmup respawn\n");
+}
+
 int main(int argc, char** argv) {
     struct Test {
         const char* name;
@@ -10525,6 +10627,8 @@ int main(int argc, char** argv) {
          testShootThroughGlassWindowsSuite},
         {"Milestone A CS2 Physics: 2-stage recovery, jump-apex spread, 34% deadzone, continuous recoil, tagging & sub-tick flick",
          testMilestoneACs2PhysicsSuite},
+        {"Milestone B Realistic Bots & Practice: archetypes, shrinking focus cone, two-tier acoustics, 3D impacts & warmup respawn",
+         testMilestoneBRealisticBotsAndPracticeSuite},
     };
 
     for (const auto& t : tests) {

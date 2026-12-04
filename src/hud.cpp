@@ -420,6 +420,37 @@ void Renderer::drawHud(const FrameParams& fp, const Player* viewer, const Player
         } else {
             drawTopBar(s);
         }
+        // Practice / Warmup compact tactical telemetry & tool hotkey strip
+        if (s.practice.enabled && !s.firingRange) {
+            static const char* kSkillNames[4] = {"RECRUIT", "VETERAN", "ELITE", "SPEC OPS"};
+            const int sk = std::clamp(s.botSkill, 0, 3);
+            const float pw = sc(332), ph = sc(84);
+            const float px = sc(18), py = sc(216);
+            glass(px, py, pw, ph, sc(10), 0.78f);
+            strokeRound(px + 0.5f, py + 0.5f, pw - 1.0f, ph - 1.0f, sc(10), rgba(0.28f, 0.88f, 1.0f, 0.35f));
+            fillRound(px, py + sc(10), sc(3.5f), ph - sc(20), sc(2), kCyan);
+            char hdr[96];
+            std::snprintf(hdr, sizeof(hdr), "PRACTICE MODE  \xC2\xB7  %s BOTS", kSkillNames[sk]);
+            textS(hdr, px + sc(12), py + sc(6), pw - sc(20), sc(18), tfSmall_, kCyan);
+            const int acc = s.practice.shotsFired > 0
+                                ? static_cast<int>(std::lround(100.0f * s.practice.shotsHit / s.practice.shotsFired))
+                                : 0;
+            const int hs = s.practice.shotsHit > 0
+                               ? static_cast<int>(std::lround(100.0f * s.practice.headshots / s.practice.shotsHit))
+                               : 0;
+            char statBuf[96];
+            std::snprintf(statBuf, sizeof(statBuf), "KILLS %d   \xC2\xB7   ACC %d%%   \xC2\xB7   HS %d%%",
+                          s.practice.kills, acc, hs);
+            text(statBuf, px + sc(12), py + sc(26), pw - sc(20), sc(18), tfSmall_, kWhite);
+            char ctl1[112];
+            std::snprintf(ctl1, sizeof(ctl1), "[F6] Fire:%s  [F7] Freeze:%s  [O] Imp:%s",
+                          s.enemyHoldFire ? "HOLD" : "LIVE",
+                          s.pauseBots ? "ON" : "OFF",
+                          s.practice.showImpacts ? "ON" : "OFF");
+            text(ctl1, px + sc(12), py + sc(47), pw - sc(18), sc(16), tfTiny_, kAmber);
+            text("[P] Place Bot at Crosshair   \xC2\xB7   [N] Rethrow Last Nade",
+                 px + sc(12), py + sc(64), pw - sc(18), sc(16), tfTiny_, kDim);
+        }
         // 3D Tactical Ping markers (Middle-click / V): pulsing chevron + callout + distance for team pings.
         if (local && !s.pings.empty()) {
             const Vec3 from = local->pos;

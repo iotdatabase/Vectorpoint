@@ -5242,6 +5242,19 @@ void Renderer::drawEffects(const GameState& s, float time, float dt) {
             }
         }
     }
+    // Practice Mode 3D Bullet Impact Markers (sv_showimpacts style): cyan = world/wallbang, crimson = body, gold = headshot.
+    if (s.practice.enabled && s.practice.showImpacts && !s.practice.impacts.empty()) {
+        for (const PracticeImpact& imp : s.practice.impacts) {
+            if (imp.ttl <= 0.0f) continue;
+            const float fade = clampf(imp.ttl / 1.2f, 0.0f, 1.0f);
+            const Vec3 col = imp.headshot  ? Vec3{1.0f, 0.84f, 0.18f}
+                           : imp.hitPlayer ? Vec3{1.0f, 0.24f, 0.20f}
+                                           : Vec3{0.24f, 0.88f, 1.0f};
+            const float sz = imp.headshot ? 0.072f : (imp.hitPlayer ? 0.058f : 0.044f);
+            const Vec3 p = imp.pos + imp.normal * (sz * 0.35f);
+            queueAlpha(Mat4::scale(sz, sz, sz) * at(p), col, 0.82f * fade, true, true, p);
+        }
+    }
     // Smoke clouds
     for (size_t i = 0; i < s.smokes.size() && !fxReady(); ++i) {
         const SmokeCloud& sm = s.smokes[i];

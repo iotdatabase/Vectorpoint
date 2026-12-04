@@ -255,6 +255,24 @@ struct TacticalFlare {
     bool settled = false;
 };
 
+// Per-bot tactical personality profile (CS2 botprofile.db architecture: distinct archetypes & aim focus curves).
+struct BotProfile {
+    const char* archetype = "Rifler"; // Entry / Anchor / Lurker / Sniper / Support
+    float skill = 0.5f;               // 0..1 individual variance layered on state.botSkill
+    float aggression = 0.5f;          // 0..1 push/peek vs hold-angle tendency
+    float reactionMul = 1.0f;         // individual reflex speed multiplier
+    float attackDelay = 0.08f;        // extra trigger hesitation on first acquisition (s)
+    float aimFocusInitRad = 0.14f;    // initial aim focus cone radius on fresh sight (rad)
+    float aimFocusDecay = 0.68f;      // per-interval focus cone shrink factor
+    float aimFocusInterval = 0.40f;   // seconds between focus-cone updates
+    float aimFocusFloor = 0.014f;     // minimum steady aim cone floor (rad)
+    float crouchChance = 0.25f;       // probability of committing to a mid-range crouch spray
+    float dodgeDuration = 0.65f;      // lateral combat strafe segment duration (s)
+    WeaponId preferredPrimary = WeaponId::Ak47;
+};
+
+BotProfile getBotProfile(int playerId, int botSkill);
+
 struct BotBrain {
     std::vector<Vec3> path;
     size_t pathIdx = 0;
@@ -316,8 +334,16 @@ struct BotBrain {
     float smokeReturnTimer = 0.0f;      // seconds remaining to return suppressive bursts through smoke
     int smokeReturnBurst = 0;           // remaining suppressive rounds to fire back through smoke
     Vec3 soundMemPos{};                 // memorized loud enemy audio cue (footsteps, reloads, throws, gunfire)
-    float soundMemTimer = 0.0f;         // seconds remaining on memorized sound cue
+    float soundMemTimer = 0.0f;         // seconds remaining on memorized sound cue (ShortTermInvestigateMemory ~3s)
     float soundMemPriority = 0.0f;      // priority weight of memorized sound cue (1.0 footstep .. 3.0 gunfire)
+    // CS2 shrinking aim focus cone + two-tier sensory memory (ShortTermAttackMemory 0.7s, LongTermMemory 10s)
+    float aimFocusRad = 0.14f;          // active shrinking aim focus cone radius (rad)
+    float aimFocusTimer = 0.0f;         // countdown to next AimFocusInterval update
+    Vec3 aimFocusJitter{};              // smoothed world-space aim error inside focus cone
+    float shortTermAttackMem = 0.0f;    // 0.7s instant re-peek focus retention after losing LOS
+    float longTermMemTimer = 0.0f;      // 10.0s map-level last-known enemy memory
+    Vec3 longTermMemPos{};
+    bool commitCrouch = false;          // per-engagement crouch-spray commitment decision
 };
 
 enum class CombatMovementState : uint8_t {
@@ -724,14 +750,29 @@ struct RadioCallout {
     float ttl = 5.0f;
 };
 
+struct PracticeImpact {
+    Vec3 pos{};
+    Vec3 normal{};
+    bool hitPlayer = false;
+    bool headshot = false;
+    float ttl = 5.0f;
+};
+
 struct PracticeState {
     bool enabled = false;
     bool infiniteAmmo = true;
     bool showTrajectory = true;
+    bool showImpacts = true;
+    bool warmupRespawn = true;
     bool hasLastThrow = false;
     WeaponId lastThrowType = WeaponId::SmokeGrenade;
     Vec3 lastThrowPos{};
     Vec3 lastThrowVel{};
+    int shotsFired = 0;
+    int shotsHit = 0;
+    int headshots = 0;
+    int kills = 0;
+    std::vector<PracticeImpact> impacts;
 };
 
 // Lightweight 32 Hz replay snapshot for true first-person Killer POV Death Killcams & Round-Winning Final Killcams.

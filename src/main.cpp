@@ -2553,7 +2553,7 @@ void handleUi(const UiAction& act) {
         a.rebindAction = -1;
         break;
     case UiAction::CycleBotSkill:
-        a.settings.botSkill = (a.settings.botSkill + 1) % 4;
+        a.settings.botSkill = (act.param >= 1 && act.param <= 4) ? (act.param - 1) : ((a.settings.botSkill + 1) % 4);
         if (a.game) a.game->botSkill = a.settings.botSkill;
         savePrefs(a.settings);
         break;
@@ -3447,6 +3447,25 @@ void onKeyPress(int vk) {
     }
     else if (vk == VK_F4) a.pendingOrder = 4;
     else if (vk == VK_F5) a.pendingOrder = 5;
+    else if (vk == VK_F6 && a.game && a.game->practice.enabled) {
+        a.game->enemyHoldFire = !a.game->enemyHoldFire;
+        a.renderer.showToast(a.game->enemyHoldFire ? "PRACTICE: BOTS HOLD FIRE [F6]" : "PRACTICE: BOTS LIVE FIRE [F6]", 1.8f);
+    } else if (vk == VK_F7 && a.game && a.game->practice.enabled) {
+        a.game->pauseBots = !a.game->pauseBots;
+        a.renderer.showToast(a.game->pauseBots ? "PRACTICE: BOTS FROZEN [F7]" : "PRACTICE: BOTS ACTIVE [F7]", 1.8f);
+    } else if (vk == 'O' && a.game && a.game->practice.enabled) {
+        a.game->practice.showImpacts = !a.game->practice.showImpacts;
+        a.renderer.showToast(a.game->practice.showImpacts ? "BULLET IMPACTS: ON [O]" : "BULLET IMPACTS: OFF [O]", 1.6f);
+    } else if (vk == 'P' && a.game && a.game->practice.enabled) {
+        if (const Player* me = localPlayer(); me && me->alive && placePracticeBot(*a.game, *me)) {
+            a.renderer.showToast("BOT PLACED AT CROSSHAIR [P]", 1.5f);
+        }
+    } else if (vk == 'N' && a.game && a.game->practice.enabled) {
+        if (Player* me = localPlayer(); me && me->alive) {
+            if (rethrowLastGrenade(*a.game, *me)) a.renderer.showToast("RETHROWING LAST GRENADE [N]", 1.5f);
+            else a.renderer.showToast("THROW A GRENADE FIRST TO RETHROW [N]", 1.6f);
+        }
+    }
     else if (vk == VK_F10) a.perfOverlay = !a.perfOverlay;
 }
 

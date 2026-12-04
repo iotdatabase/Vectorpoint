@@ -967,8 +967,61 @@ void enablePracticeMode(GameState& state) {
     state.practice.enabled = true;
     state.practice.infiniteAmmo = true;
     state.practice.showTrajectory = true;
+    state.practice.showImpacts = true;
+    state.practice.warmupRespawn = true;
+    state.practice.shotsFired = 0;
+    state.practice.shotsHit = 0;
+    state.practice.headshots = 0;
+    state.practice.kills = 0;
+    state.practice.impacts.clear();
     state.enemyHoldFire = true;
     if (state.phase == Phase::Freeze && state.phaseTime > 1.0f) state.phaseTime = 1.0f;
+}
+
+BotProfile getBotProfile(int playerId, int botSkill) {
+    const int sk = std::clamp(botSkill, 0, 3);
+    // 5 curated tactical archetypes inspired by CS2's botprofile.db templates (Entry, Anchor, Lurker, Sniper, Support).
+    struct Template {
+        const char* archetype;
+        float skillBias;
+        float aggression;
+        float reactionMul;
+        float crouchBias;
+        float dodgeDur;
+        WeaponId pref;
+    };
+    static constexpr Template kTemplates[5] = {
+        {"Entry",   +0.08f, 0.85f, 0.90f, 0.22f, 0.52f, WeaponId::Ak47},
+        {"Anchor",  +0.04f, 0.30f, 0.96f, 0.42f, 0.72f, WeaponId::M4A4},
+        {"Lurker",  +0.06f, 0.58f, 0.94f, 0.28f, 0.58f, WeaponId::M4A1S},
+        {"Sniper",  +0.10f, 0.38f, 0.88f, 0.55f, 0.80f, WeaponId::Awp},
+        {"Support", -0.02f, 0.52f, 1.02f, 0.34f, 0.65f, WeaponId::Sg553},
+    };
+    const int idx = std::abs(playerId) % 5;
+    const Template& t = kTemplates[idx];
+    // Tier-calibrated CS2 BotProfile curves: Easy (Recruit) -> Normal (Veteran) -> Hard (Elite) -> Expert (Spec Ops).
+    static constexpr float kBaseSkill[4]     = {0.22f, 0.50f, 0.76f, 0.94f};
+    static constexpr float kAttackDelay[4]   = {0.36f, 0.18f, 0.07f, 0.01f};
+    static constexpr float kFocusInitDeg[4]  = {14.5f, 9.5f,  5.5f,  2.8f};
+    static constexpr float kFocusDecay[4]    = {0.82f, 0.68f, 0.54f, 0.42f};
+    static constexpr float kFocusInterval[4] = {0.58f, 0.42f, 0.30f, 0.22f};
+    static constexpr float kFocusFloorDeg[4] = {2.4f,  1.4f,  0.75f, 0.38f};
+    static constexpr float kCrouchMul[4]     = {0.25f, 0.65f, 1.00f, 1.25f};
+
+    BotProfile prof;
+    prof.archetype = t.archetype;
+    prof.skill = clampf(kBaseSkill[sk] + t.skillBias, 0.08f, 1.0f);
+    prof.aggression = clampf(t.aggression + (sk - 1) * 0.04f, 0.15f, 0.95f);
+    prof.reactionMul = t.reactionMul;
+    prof.attackDelay = kAttackDelay[sk] * t.reactionMul;
+    prof.aimFocusInitRad = kFocusInitDeg[sk] * (kPi / 180.0f);
+    prof.aimFocusDecay = kFocusDecay[sk];
+    prof.aimFocusInterval = kFocusInterval[sk];
+    prof.aimFocusFloor = kFocusFloorDeg[sk] * (kPi / 180.0f);
+    prof.crouchChance = clampf(t.crouchBias * kCrouchMul[sk], 0.05f, 0.80f);
+    prof.dodgeDuration = t.dodgeDur;
+    prof.preferredPrimary = t.pref;
+    return prof;
 }
 
 std::vector<Vec3> predictGrenadeTrajectory(const GameMap& map, const Player& p, bool underhand, bool medium) {
@@ -1966,6 +2019,11 @@ static void applyPlayerDamage(
         ev.scalar = finalDamage;
         state.events.push_back(ev);
 
+        if (state.practice.enabled) {
+            state.practice.shotsHit += 1;
+            if (headshot) state.practice.headshots += 1;
+            if (killed) state.practice.kills += 1;
+        }
         if (state.firingRange) {
             auto& rs = state.rangeStats;
             if (rs.idleResetT > 2.2f) {
@@ -3095,6 +3153,12 @@ static void fireGun(GameState& state, Player& p) {
                 imp.targetId = hit.playerId;
                 imp.group = static_cast<uint8_t>(hit.hitGroup);
             }
+            if (state.practice.enabled && p.human && pellet == 0) {
+                if (state.practice.impacts.size() >= 48) {
+                    state.practice.impacts.erase(state.practice.impacts.begin());
+                }
+                state.practice.impacts.push_back({hit.point, hit.normal, hit.hitPlayer, hit.headshot, 5.0f});
+            }
 
             if (stationHit >= 0 && p.team == Team::T) {
                 state.events.push_back(imp);
@@ -3310,6 +3374,7 @@ static void fireGun(GameState& state, Player& p) {
             sev.flag = effSilenced;
             state.events.push_back(sev);
             if (state.firingRange && p.human) state.rangeStats.shotsFired += 1;
+            if (state.practice.enabled && p.human) state.practice.shotsFired += 1;
             state.pendingReplayShots.push_back({p.id, eye, firstEnd, effSilenced});
             // Unsuppressed muzzle flash lights up the shooter in Night Ops & low-visibility weather.
             p.muzzleAlertTimer = std::max(p.muzzleAlertTimer, effSilenced ? 0.45f : 2.25f);
@@ -4164,19 +4229,45 @@ static void perceivePlayers(GameState& state) {
         }
     }
 
-    // Acoustic awareness: nearby bots hear sprinting enemies (even around corners / behind cover).
+    // Two-tier acoustic awareness (CS2 ShortTermInvestigateMemory 3s + LongTermMemory 10s):
+    // Bots hear sprinting footsteps, gunshots (unsuppressed/suppressed), reloads, and grenade throws/detonations.
     for (const SimEvent& ev : state.events) {
-        if (ev.kind != SimEventKind::Footstep || !ev.flag) continue;
-        const Player* runner = findPlayer(state, ev.sourceId);
-        if (!runner || !runner->alive) continue;
+        float hearRadius = 0.0f;
+        float prio = 0.0f;
+        if (ev.kind == SimEventKind::Footstep && ev.flag) {
+            hearRadius = kHearDist[sk];
+            prio = 1.4f;
+        } else if (ev.kind == SimEventKind::Shot) {
+            hearRadius = ev.flag ? (kHearDist[sk] * 0.95f) : (kHearDist[sk] * 2.15f);
+            prio = ev.flag ? 2.1f : 3.2f;
+        } else if (ev.kind == SimEventKind::ReloadStart) {
+            hearRadius = kHearDist[sk] * 1.05f;
+            prio = 2.0f;
+        } else if (ev.kind == SimEventKind::GrenadeThrow || ev.kind == SimEventKind::HeExplode ||
+                   ev.kind == SimEventKind::FlashExplode || ev.kind == SimEventKind::SmokePop) {
+            hearRadius = kHearDist[sk] * 1.65f;
+            prio = 2.3f;
+        } else {
+            continue;
+        }
+        const Player* src = (ev.sourceId >= 0) ? findPlayer(state, ev.sourceId) : nullptr;
         for (auto& listener : state.players) {
-            if (!listener.alive || listener.team == runner->team || !isBotControlled(state, listener)) continue;
-            float d = length(ev.pos - listener.pos);
-            if (d < kHearDist[sk] && std::fabs(ev.pos.y - listener.pos.y) < 3.5f) {
-                if (listener.bot.threatTimer < 1.2f) {
-                    listener.bot.threatId = runner->id;
+            if (!listener.alive || !isBotControlled(state, listener)) continue;
+            if (src && listener.team == src->team) continue;
+            const float d = length(ev.pos - listener.pos);
+            if (d < hearRadius && std::fabs(ev.pos.y - listener.pos.y) < 4.5f) {
+                const float wPrio = prio * (1.0f - d / (hearRadius + 2.0f));
+                if (wPrio >= listener.bot.soundMemPriority * 0.85f || listener.bot.soundMemTimer < 0.7f) {
+                    listener.bot.soundMemPos = ev.pos;
+                    listener.bot.soundMemTimer = 3.2f;
+                    listener.bot.soundMemPriority = wPrio;
+                }
+                listener.bot.longTermMemPos = ev.pos;
+                listener.bot.longTermMemTimer = 10.0f;
+                if (src && src->alive && listener.bot.threatTimer < 1.3f) {
+                    listener.bot.threatId = src->id;
                     listener.bot.threatPos = ev.pos;
-                    listener.bot.threatTimer = 1.6f;
+                    listener.bot.threatTimer = 1.8f;
                 }
             }
         }
@@ -4190,8 +4281,12 @@ static PlayerInput computeBotInput(GameState& state, Player& p, float dt) {
     inp.pitch = p.pitch;
 
     BotBrain& bot = p.bot;
+    const int botSk = std::clamp(state.botSkill, 0, 3);
+    const BotProfile prof = getBotProfile(p.id, botSk);
     bot.nadeCooldown = std::max(0.0f, bot.nadeCooldown - dt);
     bot.lastSeenTimer = std::max(0.0f, bot.lastSeenTimer - dt);
+    bot.shortTermAttackMem = std::max(0.0f, bot.shortTermAttackMem - dt);
+    bot.longTermMemTimer = std::max(0.0f, bot.longTermMemTimer - dt);
     bot.smokeReturnTimer = std::max(0.0f, bot.smokeReturnTimer - dt);
     if (bot.smokeReturnTimer <= 0.0f) bot.smokeReturnBurst = 0;
     bot.soundMemTimer = std::max(0.0f, bot.soundMemTimer - dt);
@@ -4225,13 +4320,21 @@ static PlayerInput computeBotInput(GameState& state, Player& p, float dt) {
         bot.lastSeenPos = target->pos;
         bot.lastSeenVel = target->vel;
         bot.lastSeenTimer = 4.5f;
+        bot.shortTermAttackMem = 0.70f; // CS2 ShortTermAttackMemory: instant re-peek focus retention
+        bot.longTermMemPos = target->pos;
+        bot.longTermMemTimer = 10.0f;   // CS2 LongTermMemory: 10s tactical area awareness
     }
     if (visible && bot.seeTime <= 0.0f) {
-        // Fresh sighting: humans need time to react (scaled by peripheral angle) and settle their crosshair.
+        // Fresh sighting: initialize shrinking Aim Focus Cone (CS2 AimFocusInitial/Decay/Interval) & per-bot reflexes.
+        const bool rePeek = bot.shortTermAttackMem > 0.05f && distXZ(target->pos, bot.lastSeenPos) < 4.0f;
         float a = state.rng.nextFloat() * kTwoPi;
         float r = 0.35f + state.rng.nextFloat() * 0.65f;
         bot.aimOffset = {std::cos(a) * r, (state.rng.nextFloat() - 0.3f) * 0.6f, std::sin(a) * r};
-        bot.reaction = 0.28f + state.rng.nextFloat() * 0.26f;
+        bot.aimFocusRad = rePeek ? std::max(prof.aimFocusFloor * 1.4f, bot.aimFocusRad * 0.85f) : prof.aimFocusInitRad;
+        bot.aimFocusTimer = prof.aimFocusInterval * 0.5f;
+        bot.commitCrouch = (state.rng.nextFloat() < prof.crouchChance);
+        bot.reaction = (0.22f + state.rng.nextFloat() * 0.20f) * prof.reactionMul + prof.attackDelay;
+        if (rePeek) bot.reaction *= 0.55f;
         if (state.mode == GameMode::Strike && p.team == Team::CT) bot.reaction *= 0.85f; // a machine's reflexes
         if (state.mode == GameMode::Versus) {
             bot.reaction *= VersusBot::kReaction;
@@ -4247,12 +4350,33 @@ static PlayerInput computeBotInput(GameState& state, Player& p, float dt) {
         if (p.speed < 1.0f && angOff < 0.35f) {
             bot.reaction *= 0.72f;
             bot.aimOffset *= 0.58f;
+            bot.aimFocusRad *= 0.62f;
         } else if (angOff > 0.75f) {
             bot.reaction += clampf((angOff - 0.75f) * 0.18f, 0.0f, 0.20f);
+            bot.aimFocusRad *= 1.25f;
         }
+        const float coneWorld = std::tan(bot.aimFocusRad) * std::max(2.0f, bot.targetDist);
+        bot.aimFocusJitter = {std::cos(a) * coneWorld * 0.45f, (state.rng.nextFloat() - 0.5f) * coneWorld * 0.35f,
+                              std::sin(a) * coneWorld * 0.45f};
     }
     bot.seeTime = visible ? (bot.seeTime + dt) : 0.0f;
     bot.aimOffset *= std::exp(-dt * (state.mode == GameMode::Versus ? VersusBot::kAimSettle : 2.2f));
+    if (visible && target) {
+        // CS2 shrinking aim focus cone: tightens exponentially every AimFocusInterval, dilating when target strafes fast.
+        bot.aimFocusTimer -= dt;
+        if (bot.aimFocusTimer <= 0.0f) {
+            bot.aimFocusTimer = prof.aimFocusInterval;
+            const float targetMoveDilate = clampf((target->speed - 2.2f) * 0.008f, 0.0f, 0.045f);
+            bot.aimFocusRad = std::max(prof.aimFocusFloor, bot.aimFocusRad * prof.aimFocusDecay + targetMoveDilate);
+            const float ang = state.rng.nextFloat() * kTwoPi;
+            const float rad = std::tan(bot.aimFocusRad) * std::max(1.8f, bot.targetDist) * std::sqrt(state.rng.nextFloat());
+            const Vec3 nextJit{std::cos(ang) * rad * 0.55f, (state.rng.nextFloat() - 0.45f) * rad * 0.38f,
+                               std::sin(ang) * rad * 0.55f};
+            bot.aimFocusJitter = bot.aimFocusJitter * 0.35f + nextJit * 0.65f;
+        }
+    } else if (bot.shortTermAttackMem <= 0.0f) {
+        bot.aimFocusRad = prof.aimFocusInitRad;
+    }
 
     Vec3 goal = p.pos;
     bool hasGoal = false;
@@ -4348,7 +4472,6 @@ static PlayerInput computeBotInput(GameState& state, Player& p, float dt) {
         }
     }
 
-    const int botSk = std::clamp(state.botSkill, 0, 3);
     static constexpr float kSkWobble[4]  = {1.65f, 1.00f, 0.56f, 0.28f};
     static constexpr float kSkTurn[4]    = {0.72f, 1.00f, 1.38f, 1.80f};
     static constexpr float kSkReact[4]   = {1.55f, 1.00f, 0.62f, 0.36f};
@@ -4524,10 +4647,8 @@ static PlayerInput computeBotInput(GameState& state, Player& p, float dt) {
                 aimTarget.y += 0.14f; // Aim higher toward head
             }
         }
-        float wob = (0.045f + 0.003f * bot.targetDist) * kSkWobble[botSk];
-        aimTarget += bot.aimOffset * kSkWobble[botSk] + Vec3{std::sin(state.time * 2.3f + p.id) * wob,
-                                          std::sin(state.time * 3.1f + p.id * 2.0f) * wob * 0.7f,
-                                          std::cos(state.time * 2.7f + p.id) * wob};
+        // Shrinking aim focus cone error (CS2 AimFocus) blended with decaying fresh-sight offset (replaces static sine wobble).
+        aimTarget += bot.aimFocusJitter + bot.aimOffset * (0.45f * kSkWobble[botSk]);
     }
 
     Vec3 ad = aimTarget - eye;
@@ -4580,7 +4701,7 @@ static PlayerInput computeBotInput(GameState& state, Player& p, float dt) {
         bot.strafeTimer -= dt;
         if (bot.strafeTimer <= 0.0f) {
             bot.strafeDir = (state.rng.nextFloat() < 0.5f) ? -1.0f : 1.0f;
-            bot.strafeTimer = 0.55f + state.rng.nextFloat() * 0.75f;
+            bot.strafeTimer = prof.dodgeDuration * (0.70f + state.rng.nextFloat() * 0.60f);
         }
         const bool needCoverTuck = !isSniper && !p.dog && (bot.burstWait > 0.05f || p.reloadLeft > 0.05f || p.health < 42.0f);
         const bool wantCombatStrafe = !isSniper && !p.dog && (needCoverTuck || bot.targetDist < 12.0f);
@@ -4619,7 +4740,9 @@ static PlayerInput computeBotInput(GameState& state, Player& p, float dt) {
             inp.crouch = true;
             if (p.scopeLevel == 0) inp.altFire = true;
         } else {
-            inp.crouch = (bot.targetDist > 14.0f && bot.seeTime > 0.45f);
+            // Difficulty- and personality-driven crouch-spray commitment at mid/long range.
+            inp.crouch = (bot.commitCrouch && bot.targetDist > 11.0f && bot.seeTime > 0.36f) ||
+                         (bot.targetDist > 18.0f && bot.seeTime > 0.55f);
             // Mid/long-range rifle & SMG bots aim down sights cleanly when steady on target!
             if (hasRedDot(activeSp) && bot.targetDist > 14.0f && p.scopeLevel == 0 && p.reloadLeft <= 0.0f) {
                 inp.altFire = true;
@@ -5033,11 +5156,13 @@ static PlayerInput computeBotInput(GameState& state, Player& p, float dt) {
                 }
             }
         }
-    } else if (!visible && bot.soundMemTimer > 0.0f && bot.threatTimer <= 0.0f && bot.lastSeenTimer <= 0.0f && !p.dog) {
-        // CS2 bt_investigate_closest_memorized_event: pre-aim toward nearby memorized sound cues when sightline is open!
-        const Vec3 toSnd = (bot.soundMemPos + Vec3{0.0f, 1.3f, 0.0f}) - eye;
+    } else if (!visible && (bot.soundMemTimer > 0.0f || bot.longTermMemTimer > 0.0f) &&
+               bot.threatTimer <= 0.0f && bot.lastSeenTimer <= 0.0f && !p.dog) {
+        // CS2 bt_investigate_closest_memorized_event: pre-aim toward nearby short-term sound or long-term memory cues!
+        const Vec3 memPos = (bot.soundMemTimer > 0.0f) ? bot.soundMemPos : bot.longTermMemPos;
+        const Vec3 toSnd = (memPos + Vec3{0.0f, 1.3f, 0.0f}) - eye;
         const float sd = std::hypot(toSnd.x, toSnd.z);
-        if (sd > 1.5f && sd < 26.0f && !wallBetween(map, eye, eye + normalize(Vec3{toSnd.x, 0.0f, toSnd.z}) * std::min(sd, 3.5f))) {
+        if (sd > 1.5f && sd < 28.0f && !wallBetween(map, eye, eye + normalize(Vec3{toSnd.x, 0.0f, toSnd.z}) * std::min(sd, 3.5f))) {
             const float sndYaw = std::atan2(toSnd.x, toSnd.z);
             inp.yaw = approachAngle(p.yaw, sndYaw, 4.5f * dt);
         }
@@ -5074,9 +5199,19 @@ static PlayerInput computeBotInput(GameState& state, Player& p, float dt) {
         if (spec.automatic) {
             bot.burstLeft -= 1;
             if (bot.burstLeft <= 0) {
-                bot.burstLeft = state.rng.nextInt(3, 6);
-                bot.burstWait = (0.24f + state.rng.nextFloat() * 0.22f) * kSkBurst[botSk] *
-                                (state.mode == GameMode::Versus ? VersusBot::kBurstGap : 1.0f);
+                // Weapon-class & engagement-range firing cadences (CS2 rifle tap/burst/spray vs SMG close spray).
+                const bool isSmg = (spec.category == WeaponCategory::SMG);
+                if (!isSmg && bot.targetDist > 22.0f) {
+                    bot.burstLeft = state.rng.nextInt(1, 2); // disciplined long-range rifle taps
+                    bot.burstWait = (0.26f + state.rng.nextFloat() * 0.18f) * kSkBurst[botSk];
+                } else if (bot.targetDist < 10.0f || isSmg) {
+                    bot.burstLeft = state.rng.nextInt(5, 8); // aggressive close-quarters / SMG burst
+                    bot.burstWait = (0.14f + state.rng.nextFloat() * 0.14f) * kSkBurst[botSk];
+                } else {
+                    bot.burstLeft = state.rng.nextInt(3, 5); // controlled mid-range burst
+                    bot.burstWait = (0.22f + state.rng.nextFloat() * 0.20f) * kSkBurst[botSk];
+                }
+                if (state.mode == GameMode::Versus) bot.burstWait *= VersusBot::kBurstGap;
             }
         }
     }
@@ -5304,6 +5439,10 @@ static void ageCommon(GameState& state, float dt) {
     for (int i = static_cast<int>(state.pings.size()) - 1; i >= 0; --i) {
         state.pings[i].ttl -= dt;
         if (state.pings[i].ttl <= 0.0f) state.pings.erase(state.pings.begin() + i);
+    }
+    for (int i = static_cast<int>(state.practice.impacts.size()) - 1; i >= 0; --i) {
+        state.practice.impacts[i].ttl -= dt;
+        if (state.practice.impacts[i].ttl <= 0.0f) state.practice.impacts.erase(state.practice.impacts.begin() + i);
     }
     for (auto& p : state.players) {
         p.spottedTimer = std::max(0.0f, p.spottedTimer - dt);
@@ -7615,7 +7754,10 @@ static void versusOnDeath(GameState& state, Player& victim, Player* attacker, We
             state.events.push_back(gev);
         }
     }
-    if (victim.respawnsLeft > 0) {
+    if (state.practice.enabled && state.practice.warmupRespawn) {
+        victim.respawnTimer = 1.6f;
+        victim.outOfLives = false;
+    } else if (victim.respawnsLeft > 0) {
         victim.respawnsLeft -= 1;
         victim.respawnTimer = V.objective == Objective::GunGame ? 3.0f : VersusConfig::kRespawnDelay;
     } else {

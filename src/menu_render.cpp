@@ -875,8 +875,8 @@ void Renderer::drawMainMenu(const FrameParams& fp) {
     if (fp.menuMatchSetupOpen) {
         const float px = menuX + menuW + sc(24);
         const float pw = sc(390);
-        const float ph = sc(496);
-        const float py = std::clamp(listTop - sc(10), sc(90), H - ph - sc(40));
+        const float ph = sc(556);
+        const float py = std::clamp(listTop - sc(10), sc(70), H - ph - sc(40));
         fillRound(px, py, pw, ph, sc(6), rgba(0.014f, 0.017f, 0.015f, 0.90f));
         strokeRound(px + 0.5f, py + 0.5f, pw - 1, ph - 1, sc(6), rgba(1, 1, 1, 0.10f));
         fillGradient(px + sc(1), py, pw - sc(2), sc(2), kAmber, rgba(0.92f, 0.62f, 0.18f, 0.05f), false);
@@ -998,7 +998,31 @@ void Renderer::drawMainMenu(const FrameParams& fp) {
                      DWRITE_TEXT_ALIGNMENT_CENTER);
                 clickTargets_.push_back({bx, cy, seg, bh, {UiAction::SelectTeamSize, i + 1}});
             }
-            cy += bh + sc(18);
+            cy += bh + sc(12);
+        }
+
+        // Bot Difficulty selector (4 CS2-style tiers directly accessible from Match Setup!)
+        {
+            static const char* kBotTiers[4] = {"RECRUIT", "VETERAN", "ELITE", "SPEC OPS"};
+            const int sk = std::clamp(settings.botSkill, 0, 3);
+            text("BOT DIFFICULTY", ix, cy, sc(170), sc(18), tfSmall_, kFaint);
+            text(kBotTiers[sk], ix, cy, iw, sc(18), tfSmall_, kGold, DWRITE_TEXT_ALIGNMENT_TRAILING);
+            cy += sc(20);
+            const float bh = sc(32);
+            const float seg = iw * 0.25f;
+            fillRound(ix, cy, iw, bh, sc(5), rgba(1, 1, 1, 0.04f));
+            strokeRound(ix + 0.5f, cy + 0.5f, iw - 1, bh - 1, sc(5), kEdge);
+            for (int i = 0; i < 4; ++i) {
+                const float bx = ix + i * seg;
+                const bool sel = (sk == i);
+                const bool hov = mouse.x >= bx && mouse.x <= bx + seg && mouse.y >= cy && mouse.y <= cy + bh;
+                if (sel) fillRound(bx + sc(3), cy + sc(3), seg - sc(6), bh - sc(6), sc(4), kAmber);
+                else if (hov) fillRound(bx + sc(3), cy + sc(3), seg - sc(6), bh - sc(6), sc(4), rgba(1, 1, 1, 0.08f));
+                text(kBotTiers[i], bx, cy, seg, bh, tfTiny_ ? tfTiny_ : tfSmall_,
+                     sel ? rgba(0.06f, 0.05f, 0.03f) : (hov ? kWhite : kDim), DWRITE_TEXT_ALIGNMENT_CENTER);
+                clickTargets_.push_back({bx, cy, seg, bh, {UiAction::CycleBotSkill, i + 1}});
+            }
+            cy += bh + sc(14);
         }
 
         // Active Loadout summary row
