@@ -1382,7 +1382,7 @@ static void characterSurface(Gpu& gpu, const GltfBin& bin, int mat, ModelPart& p
         part.rough = 0.72f;
         part.normalStrength = 1.0f;
     } else if (flag("F_CLOTH_SHADING") ||
-               (!isRobot && !has("exo") && !has("metal") && !has("visor") && !has("goggle") && !has("stormtrooper") &&
+               (!isRobot && !has("exo") && !has("metal") && !has("visor") && !has("goggle") &&
                 (has("cloth") || has("uniform") || has("fabric") || has("desert") || has("engineer") || has("medic") ||
                  has("rifleman") || has("sniper") || has("ghillie") || has("nightops") || has("armor") || has("arctic") ||
                  has("support")))) {

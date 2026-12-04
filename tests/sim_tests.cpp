@@ -4795,14 +4795,12 @@ static void testCustomRifle() {
 }
 
 static void testOperators() {
-    // Only human soldiers are in the roster (no humanoid robots or removed Rifleman): 7 on Team A (including Stormtrooper & Nomad)
-    // and 7 on Team B (including Cricketer & Specter Customize Character), all distinct and rigged on disk.
+    // Only tactical human soldiers are in the roster (Stormtrooper, Cricketer, Rifleman & robots removed):
+    // 6 on Team A (including Nomad) and 6 on Team B (including Specter), all distinct and rigged on disk.
     std::vector<std::string> files = operatorFiles();
-    CHECK(operatorCount(Team::T) == 7 && operatorCount(Team::CT) == 7);
-    const int trooperIdx = findOperator(Team::T, "stormtrooper");
-    CHECK(trooperIdx >= 0 && std::strcmp(operatorDef(Team::T, trooperIdx).name, "Stormtrooper") == 0);
-    const int cricketerIdx = findOperator(Team::CT, "cricketer");
-    CHECK(cricketerIdx >= 0 && std::strcmp(operatorDef(Team::CT, cricketerIdx).name, "Cricketer") == 0);
+    CHECK(operatorCount(Team::T) == 6 && operatorCount(Team::CT) == 6);
+    CHECK(findOperator(Team::T, "stormtrooper") == -1 && findOperator(Team::CT, "stormtrooper") == -1);
+    CHECK(findOperator(Team::T, "cricketer") == -1 && findOperator(Team::CT, "cricketer") == -1);
     CHECK(findOperator(Team::T, "rifleman") == -1 && findOperator(Team::CT, "rifleman") == -1);
     for (const char* robot : {"robot", "robot2", "robot3", "robot4"})
         CHECK(findOperator(Team::CT, robot) == -1 && findOperator(Team::T, robot) == -1);
@@ -4889,26 +4887,27 @@ static void testOperators() {
             CHECK(mt.find("\"camos\"") != std::string::npos);
             CHECK(mt.find("\"arm_lower_L_TWIST\"") != std::string::npos && mt.find("\"arm_lower_R_TWIST\"") != std::string::npos);
         }
-        // Stormtrooper operator carries full 60-bone rig + own armored first-person view arms.
-        {
-            std::ifstream af(dir + operatorDef(Team::T, trooperIdx).file);
-            std::string at((std::istreambuf_iterator<char>(af)), std::istreambuf_iterator<char>());
-            CHECK(!at.empty());
-            CHECK(at.find("\"viewArms\": \"human\"") != std::string::npos);
-            CHECK(at.find("\"stormtrooper_thirdperson\"") != std::string::npos);
-            CHECK(at.find("\"arm_lower_L_TWIST\"") != std::string::npos && at.find("\"arm_lower_R_TWIST\"") != std::string::npos);
-            CHECK(at.find("\"finger_thumb_2_R\"") != std::string::npos && at.find("\"finger_index_2_L\"") != std::string::npos);
+    }
+
+    // Random match operator assignment (playing with bots / Watch AI): picks randomly across the entire 12-op roster.
+    {
+        const auto a10 = pickRandomMatchOperators(10, 12345u);
+        const auto b10 = pickRandomMatchOperators(10, 98765u);
+        CHECK(a10.size() == 10 && b10.size() == 10);
+        CHECK(a10 != b10);
+        auto sortedA = a10;
+        std::sort(sortedA.begin(), sortedA.end());
+        CHECK(std::adjacent_find(sortedA.begin(), sortedA.end()) == sortedA.end()); // all 10 distinct
+        bool hasT = false, hasCT = false;
+        for (const auto& pr : a10) {
+            CHECK(pr.second >= 0 && pr.second < operatorCount(pr.first));
+            if (pr.first == Team::T) hasT = true;
+            else hasCT = true;
         }
-        // Stylized Cricketer operator carries full 60-bone rig + own gloved first-person view arms.
-        {
-            std::ifstream cf2(dir + operatorDef(Team::CT, cricketerIdx).file);
-            std::string ct2((std::istreambuf_iterator<char>(cf2)), std::istreambuf_iterator<char>());
-            CHECK(!ct2.empty());
-            CHECK(ct2.find("\"viewArms\": \"human\"") != std::string::npos);
-            CHECK(ct2.find("\"cricketer_thirdperson\"") != std::string::npos);
-            CHECK(ct2.find("\"arm_lower_L_TWIST\"") != std::string::npos && ct2.find("\"arm_lower_R_TWIST\"") != std::string::npos);
-            CHECK(ct2.find("\"finger_thumb_2_R\"") != std::string::npos && ct2.find("\"finger_index_2_L\"") != std::string::npos);
-        }
+        CHECK(hasT && hasCT);
+        const auto full24 = pickRandomMatchOperators(24, 54321u);
+        CHECK(full24.size() == 24);
+        for (const auto& pr : full24) CHECK(pr.second >= 0 && pr.second < operatorCount(pr.first));
     }
 
     // Modular loadout cycling, randomization, and operators.txt round-trip persistence.

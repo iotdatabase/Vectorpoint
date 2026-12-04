@@ -14,7 +14,7 @@ namespace us {
 namespace {
 
 // The game's human soldiers (models\characters\soldiers), split into Team A (Strike Company & Recon Platoon) and
-// Team B (Special Actions Group & Mountain Detachment). All 11 operators are playable human soldiers.
+// Team B (Special Actions Group & Mountain Detachment). All 12 operators are playable human soldiers.
 const OperatorDef kT[] = {
     // Strike company
     {"Dune", "Desert infantry",
@@ -33,10 +33,6 @@ const OperatorDef kT[] = {
     {"Ghost", "Recon scout",
      "Draped in a leafy ghillie suit with the face masked. Unseen in the scrub until it is far too late.",
      "ghillie\\ghillie.gltf", "RECON PLATOON"},
-    // Imperial Corps
-    {"Stormtrooper", "Armored shock trooper",
-     "Glossy white plastoid composite armor, sealed full-face helmet, black bodyglove and reinforced gauntlets. Built for breach operations.",
-     "stormtrooper\\stormtrooper.gltf", "IMPERIAL CORPS"},
     // Customize Character
     {"Nomad", "Customize Character",
      "Fully customizable Special Forces operator: swap 12 camos, helmets, NVGs, masks, eyewear, armor, chest rigs, packs and comms live.",
@@ -61,10 +57,6 @@ const OperatorDef kCT[] = {
     {"Frost", "Arctic warfare",
      "White winter camouflage, a padded jacket, goggles and a face mask. Fights on where others freeze.",
      "arctic\\arctic.gltf", "MOUNTAIN DETACHMENT"},
-    // All-Star Roster
-    {"Cricketer", "Stylized striker",
-     "Orange NXT #7 match jersey, navy cricket trousers, padded white batting gloves and court sneakers. Quick hands and steady aim.",
-     "cricketer\\cricketer.gltf", "ALL-STAR ROSTER"},
     // Customize Character
     {"Specter", "Customize Character",
      "Fully customizable tactical operator: swap 12 camos, helmets, NVGs, masks, eyewear, armor, chest rigs, packs and comms live.",
@@ -102,6 +94,37 @@ std::vector<std::string> operatorFiles() {
     std::vector<std::string> out;
     for (Team t : {Team::T, Team::CT})
         for (int i = 0; i < operatorCount(t); ++i) out.push_back(roster(t)[i].file);
+    return out;
+}
+
+std::vector<std::pair<Team, int>> pickRandomMatchOperators(int playerCount, uint32_t seed) {
+    std::vector<std::pair<Team, int>> out;
+    if (playerCount <= 0) return out;
+    std::vector<std::pair<Team, int>> deck;
+    deck.reserve(static_cast<size_t>(totalOperatorCount()));
+    for (Team t : {Team::T, Team::CT}) {
+        for (int i = 0; i < operatorCount(t); ++i) deck.push_back({t, i});
+    }
+    if (deck.empty()) return out;
+    uint32_t x = seed ? seed : 0x9E3779B9u;
+    auto next = [&]() {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        return x;
+    };
+    auto shuffleDeck = [&]() {
+        for (size_t i = deck.size(); i > 1; --i) std::swap(deck[i - 1], deck[next() % i]);
+    };
+    out.reserve(static_cast<size_t>(playerCount));
+    size_t cursor = deck.size();
+    for (int p = 0; p < playerCount; ++p) {
+        if (cursor >= deck.size()) {
+            shuffleDeck();
+            cursor = 0;
+        }
+        out.push_back(deck[cursor++]);
+    }
     return out;
 }
 

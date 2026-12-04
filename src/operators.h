@@ -53,6 +53,9 @@ const OperatorDef& operatorDef(Team side, int index); // index 0 .. operatorCoun
 std::string operatorKey(const OperatorDef& d);        // the model's file name without folder or extension
 int findOperator(Team side, const std::string& key);  // by operatorKey, -1 if not on that side
 std::vector<std::string> operatorFiles();             // all of them: the T side's, then the CT side's
+// Picks random (side, index) operators across the full roster for `playerCount` participants (shuffled without
+// replacement per deck so players look distinct before reshuffling for larger matches).
+std::vector<std::pair<Team, int>> pickRandomMatchOperators(int playerCount, uint32_t seed);
 
 // Combined roster across Team A + Team B for independent Menu Design selection (never follows gameplay operator pick).
 inline int totalOperatorCount() { return operatorCount(Team::T) + operatorCount(Team::CT); }

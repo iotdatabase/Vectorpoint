@@ -376,83 +376,81 @@ static void unloadOperators(App& a, const std::vector<int>& keep) {
     }
 }
 
-// Everyone's operator: the player wears their pick for each side, and the bots draw from that side's other operators
-// in a shuffled order, so no two players on a team look alike. Each team plays a side for one half, so both teams draw
-// the same few models for it (the next match draws new ones), keeping the models loaded per match to about a dozen.
-// Versus: everyone is a human soldier. Team A wears Strike Company & Recon (Team::T roster), Team B wears the
-// Special Actions Group & Mountain Detachment (Team::CT roster). The player wears their chosen operator for each side.
-static void assignVersusOperators(App& a, uint32_t seed) {
-    auto rnd = [&seed]() {
-        seed = seed * 1664525u + 1013904223u;
-        return seed >> 8;
-    };
-    const Player* me = localPlayer();
-    std::vector<int> pool[2];
-    for (Team side : {Team::T, Team::CT}) {
-        const int si = sideIndex(side);
-        const int mine = a.opChoice.forSide(side);
-        for (int i = 0; i < operatorCount(side); ++i)
-            if (i != mine) pool[si].push_back(i);
-        for (size_t i = pool[si].size(); i > 1; --i) std::swap(pool[si][i - 1], pool[si][rnd() % i]);
-        if (pool[si].empty()) pool[si].push_back(mine);
-    }
+// Everyone's operator:
+// - When playing offline with bots or watching bots play (Watch AI), EVERY participant (all bots and the local player)
+//   is assigned a randomly chosen operator from across the entire roster, shuffled without replacement so squads look varied.
+// - In networked Multiplayer, the local player wears their chosen Operators-screen pick while AI bots draw randomly.
+static uint32_t nextOperatorSeed(App& a) {
+    LARGE_INTEGER qpc{};
+    QueryPerformanceCounter(&qpc);
+    return 0x85EBCA6Bu * static_cast<uint32_t>(++a.matchCount) ^
+           static_cast<uint32_t>(GetTickCount64()) ^
+           static_cast<uint32_t>(qpc.LowPart) ^
+           (static_cast<uint32_t>(qpc.HighPart) * 2654435761u);
+}
+
+static void assignRandomRosterOperators(App& a, uint32_t seed, bool keepLocalPick) {
+    if (!a.game) return;
+    const Player* me = keepLocalPick ? localPlayer() : nullptr;
+    const auto picks = pickRandomMatchOperators(static_cast<int>(a.game->players.size()), seed);
     struct Wear {
         int id;
-        Team side;
-        int op;
+        Team assignSide;
+        Team opSide;
+        int opIdx;
     };
     std::vector<Wear> wear;
     std::vector<std::pair<Team, int>> need;
-    int place[2] = {0, 0};
-    for (const Player& p : a.game->players) {
-        const int n = place[sideIndex(p.team)]++;
-        for (Team side : {Team::T, Team::CT}) {
-            const int si = sideIndex(side);
-            const int op = me && p.id == me->id ? a.opChoice.forSide(side) : pool[si][static_cast<size_t>(n) % pool[si].size()];
-            wear.push_back({p.id, side, op});
-            need.push_back({side, op});
+    wear.reserve(a.game->players.size() * 2);
+    need.reserve(a.game->players.size() * 2);
+    for (size_t i = 0; i < a.game->players.size(); ++i) {
+        const Player& p = a.game->players[i];
+        if (me && p.id == me->id) {
+            for (Team side : {Team::T, Team::CT}) {
+                const int op = a.opChoice.forSide(side);
+                wear.push_back({p.id, side, side, op});
+                need.push_back({side, op});
+            }
+        } else if (i < picks.size()) {
+            const Team opSide = picks[i].first;
+            const int opIdx = picks[i].second;
+            for (Team side : {Team::T, Team::CT}) {
+                wear.push_back({p.id, side, opSide, opIdx});
+            }
+            need.push_back({opSide, opIdx});
         }
     }
+    const ULONGLONG t0 = GetTickCount64();
     loadOperators(a, need);
     a.matchSlots.clear();
+    int assigned = 0;
     for (const Wear& w : wear) {
-        const int slot = a.opScreen.slot[sideIndex(w.side)][w.op];
+        const int slot = a.opScreen.slot[sideIndex(w.opSide)][w.opIdx];
         if (slot < 0) continue;
-        a.renderer.setPlayerCharacter(w.id, w.side, slot);
+        a.renderer.setPlayerCharacter(w.id, w.assignSide, slot);
         a.matchSlots.push_back(slot);
+        ++assigned;
     }
     unloadOperators(a, a.matchSlots);
+    char msg[128];
+    std::snprintf(msg, sizeof(msg), "Vectorpoint operators: %d player outfits assigned (%.2f s)\n", assigned,
+                  (GetTickCount64() - t0) / 1000.0);
+    OutputDebugStringA(msg);
 }
 
 static void assignOperators(App& a) {
-    // Comic map: every player on both teams wears the Stylized Cricketer operator to match the comic-book aesthetic.
-    if (a.renderer.isToonLevel() || _stricmp(getGameMap().name.c_str(), "vp_comic_mall") == 0) {
-        Team cSide = Team::CT;
-        int cIdx = findOperator(Team::CT, "cricketer");
-        if (cIdx < 0) {
-            cSide = Team::T;
-            cIdx = findOperator(Team::T, "cricketer");
-        }
-        if (cIdx >= 0 && a.game) {
-            loadOperators(a, {{cSide, cIdx}});
-            const int slot = a.opScreen.slot[sideIndex(cSide)][cIdx];
-            a.matchSlots.clear();
-            if (slot >= 0) {
-                for (const Player& p : a.game->players) {
-                    for (Team side : {Team::T, Team::CT}) a.renderer.setPlayerCharacter(p.id, side, slot);
-                }
-                a.matchSlots.push_back(slot);
-                unloadOperators(a, a.matchSlots);
-                return;
-            }
-        }
-    }
-    if (a.game && a.game->mode == GameMode::Versus) {
-        assignVersusOperators(a, 0x85EBCA6Bu * static_cast<uint32_t>(++a.matchCount) ^ static_cast<uint32_t>(GetTickCount64()));
+    if (!a.game) return;
+#pragma warning(suppress : 4996)
+    const char* devPick = std::getenv("US_OPERATOR"); // dev: the player wears this operator (model name, either side)
+#pragma warning(suppress : 4996)
+    const char* devAll = std::getenv("US_OPERATOR_ALL"); // dev: everyone on that model's side wears it
+    const bool allRandom = a.watchAi || a.net.role() == NetRole::None;
+    if (!devPick && !devAll) {
+        assignRandomRosterOperators(a, nextOperatorSeed(a), !allRandom);
         return;
     }
     const Player* me = localPlayer();
-    uint32_t seed = 0x85EBCA6Bu * static_cast<uint32_t>(++a.matchCount) ^ static_cast<uint32_t>(GetTickCount64());
+    uint32_t seed = nextOperatorSeed(a);
     auto rnd = [&seed]() {
         seed = seed * 1664525u + 1013904223u;
         return seed >> 8;
@@ -466,10 +464,6 @@ static void assignOperators(App& a) {
     };
     std::vector<Wear> wear;
     std::vector<std::pair<Team, int>> need;
-#pragma warning(suppress : 4996)
-    const char* devPick = std::getenv("US_OPERATOR"); // dev: the player wears this operator (model name, either side)
-#pragma warning(suppress : 4996)
-    const char* devAll = std::getenv("US_OPERATOR_ALL"); // dev: everyone on that model's side wears it
     for (Team side : {Team::T, Team::CT}) { // what everyone wears while playing that side
         int mine = me ? a.opChoice.forSide(side) : -1;
         if (me && devPick && findOperator(side, devPick) >= 0) mine = findOperator(side, devPick);
