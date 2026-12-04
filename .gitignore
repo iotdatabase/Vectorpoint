@@ -33,7 +33,23 @@ models/characters/robots/humanoid_robot/simple_robot.fbx
 models/characters/robots/humanoid_robot/converted/
 models/characters/robots/humanoid_robot/**/*.tx
 
-# Locally imported Valve CS2 Dust2 VPK (de_dust2.bin is 169 MB, exceeds GitHub's 100 MB limit) and VRF extractor binaries
+# Locally imported Valve CS2 VPK maps & props (exceed GitHub's 100 MB limit / Valve IP) and VRF extractor binaries
 models/maps/de_dust2/
 levels/vp_dust2.lvl
+models/maps/vp_de_train/
+levels/vp_de_train.lvl
+models/props/vpk/
+models/props/thumbs/vpk_de_train_*.png
 tools/vrf/
+
+# Oversized local map / raw weapon source (> 100 MB per file, exceeds GitHub limit)
+models/maps/market_al_danube/
+levels/vp_market_al_danube.lvl
+models/weapons/urban_strike_weapons/silver_strike/
+
+# Removed operator assets
+models/characters/soldiers/cricketer/
+
+# Local career stats and packaged release zip output
+profile.txt
+dist/

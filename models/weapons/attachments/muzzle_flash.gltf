@@ -1,0 +1,392 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint Blender 5.2 Gunsmith Attachment (muzzle_flash)"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "name": "muzzle_flash",
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "muzzle_flash",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "name": "muzzle_flash",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 2,
+     "mode": 4
+    },
+    {
+     "attributes": {
+      "POSITION": 4,
+      "NORMAL": 5,
+      "TEXCOORD_0": 6
+     },
+     "indices": 7,
+     "material": 1,
+     "mode": 4
+    },
+    {
+     "attributes": {
+      "POSITION": 8,
+      "NORMAL": 9,
+      "TEXCOORD_0": 10
+     },
+     "indices": 11,
+     "material": 0,
+     "mode": 4
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "att_anodized",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "metallicFactor": 0.82,
+    "roughnessFactor": 0.3,
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicRoughnessTexture": {
+     "index": 2
+    }
+   },
+   "normalTexture": {
+    "index": 1
+   },
+   "occlusionTexture": {
+    "index": 2
+   },
+   "extras": {
+    "finish": true,
+    "finishRef": 0.16,
+    "finishRefPaint": 0.16
+   }
+  },
+  {
+   "name": "att_bronze",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "metallicFactor": 0.9,
+    "roughnessFactor": 0.25,
+    "baseColorTexture": {
+     "index": 3
+    },
+    "metallicRoughnessTexture": {
+     "index": 5
+    }
+   },
+   "normalTexture": {
+    "index": 4
+   },
+   "occlusionTexture": {
+    "index": 5
+   },
+   "extras": {
+    "finish": false,
+    "finishRef": 0.42,
+    "finishRefPaint": 0.42
+   }
+  },
+  {
+   "name": "att_steel",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "metallicFactor": 0.88,
+    "roughnessFactor": 0.26,
+    "baseColorTexture": {
+     "index": 6
+    },
+    "metallicRoughnessTexture": {
+     "index": 8
+    }
+   },
+   "normalTexture": {
+    "index": 7
+   },
+   "occlusionTexture": {
+    "index": 8
+   },
+   "extras": {
+    "finish": false,
+    "finishRef": 0.25,
+    "finishRefPaint": 0.25
+   }
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  },
+  {
+   "source": 1
+  },
+  {
+   "source": 2
+  },
+  {
+   "source": 3
+  },
+  {
+   "source": 4
+  },
+  {
+   "source": 5
+  },
+  {
+   "source": 6
+  },
+  {
+   "source": 7
+  },
+  {
+   "source": 8
+  }
+ ],
+ "images": [
+  {
+   "uri": "textures/anodized_black_albedo.png"
+  },
+  {
+   "uri": "textures/anodized_black_normal.png"
+  },
+  {
+   "uri": "textures/anodized_black_orm.png"
+  },
+  {
+   "uri": "textures/bronze_accent_albedo.png"
+  },
+  {
+   "uri": "textures/bronze_accent_normal.png"
+  },
+  {
+   "uri": "textures/bronze_accent_orm.png"
+  },
+  {
+   "uri": "textures/machined_steel_albedo.png"
+  },
+  {
+   "uri": "textures/machined_steel_normal.png"
+  },
+  {
+   "uri": "textures/machined_steel_orm.png"
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 830,
+   "type": "VEC3",
+   "min": [
+    -0.011599999852478504,
+    -0.011599999852478504,
+    -0.004999999888241291
+   ],
+   "max": [
+    0.011599999852478504,
+    0.011599999852478504,
+    0.02500000037252903
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 830,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 830,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5125,
+   "count": 3996,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 28,
+   "type": "VEC3",
+   "min": [
+    -0.0017999999690800905,
+    -0.013199999928474426,
+    0.007245129439979792
+   ],
+   "max": [
+    0.0017999999690800905,
+    -0.010499998927116394,
+    0.010754870250821114
+   ]
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5126,
+   "count": 28,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5126,
+   "count": 28,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5125,
+   "count": 156,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 8,
+   "componentType": 5126,
+   "count": 780,
+   "type": "VEC3",
+   "min": [
+    -0.01116088591516018,
+    -0.009198002517223358,
+    0.020999999716877937
+   ],
+   "max": [
+    0.01116088591516018,
+    0.01119999960064888,
+    0.06499999761581421
+   ]
+  },
+  {
+   "bufferView": 9,
+   "componentType": 5126,
+   "count": 780,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 10,
+   "componentType": 5126,
+   "count": 780,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 11,
+   "componentType": 5125,
+   "count": 864,
+   "type": "SCALAR"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 9960,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 9960,
+   "byteLength": 9960,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 19920,
+   "byteLength": 6640,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 26560,
+   "byteLength": 15984,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 42544,
+   "byteLength": 336,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 42880,
+   "byteLength": 336,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 43216,
+   "byteLength": 224,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 43440,
+   "byteLength": 624,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 44064,
+   "byteLength": 9360,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 53424,
+   "byteLength": 9360,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 62784,
+   "byteLength": 6240,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 69024,
+   "byteLength": 3456,
+   "target": 34963
+  }
+ ],
+ "buffers": [
+  {
+   "uri": "muzzle_flash.bin",
+   "byteLength": 72480
+  }
+ ]
+}

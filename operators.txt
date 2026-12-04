@@ -1,5 +1,5 @@
 # Vectorpoint operators (written by the game's operator screen)
-operator T stormtrooper
+operator T elite_a
 operator CT elite_b
-modular T 7 1 0 2 1 2 2 2 0 1
-modular CT 9 1 0 1 1 0 0 0 1 1
+modular T 3 0 0 3 2 2 2 0 2 1
+modular CT 8 5 0 3 0 2 2 0 2 1

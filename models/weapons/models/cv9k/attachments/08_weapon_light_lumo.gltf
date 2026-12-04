@@ -1,0 +1,353 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint Blender 5.2 VP-9K Attachment v2"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "name": "attachment",
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "08_weapon_light_lumo",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "name": "attachment",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 1,
+     "mode": 4
+    },
+    {
+     "attributes": {
+      "POSITION": 4,
+      "NORMAL": 5,
+      "TEXCOORD_0": 6
+     },
+     "indices": 7,
+     "material": 0,
+     "mode": 4
+    },
+    {
+     "attributes": {
+      "POSITION": 8,
+      "NORMAL": 9,
+      "TEXCOORD_0": 10
+     },
+     "indices": 11,
+     "material": 2,
+     "mode": 4
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "cv9k_bolt",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     0.78,
+     0.8,
+     0.84,
+     1.0
+    ],
+    "metallicFactor": 0.96,
+    "roughnessFactor": 0.18
+   },
+   "extras": {
+    "finish": false,
+    "finishRef": 0.78,
+    "finishRefPaint": 0.78
+   }
+  },
+  {
+   "name": "cv9k_hardware",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "metallicFactor": 0.86,
+    "roughnessFactor": 0.28,
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicRoughnessTexture": {
+     "index": 1
+    }
+   },
+   "extras": {
+    "finish": false,
+    "finishRef": 0.1,
+    "finishRefPaint": 0.1
+   },
+   "normalTexture": {
+    "index": 2
+   },
+   "occlusionTexture": {
+    "index": 1
+   }
+  },
+  {
+   "name": "cv9k_polymer_smooth",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "metallicFactor": 0.02,
+    "roughnessFactor": 0.58,
+    "baseColorTexture": {
+     "index": 3
+    },
+    "metallicRoughnessTexture": {
+     "index": 4
+    }
+   },
+   "extras": {
+    "finish": false,
+    "finishRef": 0.08,
+    "finishRefPaint": 0.08
+   },
+   "occlusionTexture": {
+    "index": 4
+   }
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  },
+  {
+   "source": 1
+  },
+  {
+   "source": 2
+  },
+  {
+   "source": 3
+  },
+  {
+   "source": 4
+  }
+ ],
+ "images": [
+  {
+   "uri": "../cv9k_hardware_albedo.png"
+  },
+  {
+   "uri": "../cv9k_hardware_orm.png"
+  },
+  {
+   "uri": "../cv9k_hardware_normal.png"
+  },
+  {
+   "uri": "../cv9k_polymer_albedo.png"
+  },
+  {
+   "uri": "../cv9k_polymer_orm.png"
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 1064,
+   "type": "VEC3",
+   "min": [
+    0.011892933398485184,
+    0.0035999994724988937,
+    0.257999986410141
+   ],
+   "max": [
+    0.05140000209212303,
+    0.038714274764060974,
+    0.37324997782707214
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 1064,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 1064,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5125,
+   "count": 6192,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 112,
+   "type": "VEC3",
+   "min": [
+    0.02149999886751175,
+    0.006999999284744263,
+    0.3540000021457672
+   ],
+   "max": [
+    0.04749999940395355,
+    0.032999999821186066,
+    0.367000013589859
+   ]
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5126,
+   "count": 112,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5126,
+   "count": 112,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5125,
+   "count": 444,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 8,
+   "componentType": 5126,
+   "count": 186,
+   "type": "VEC3",
+   "min": [
+    -0.011749999597668648,
+    0.017956962808966637,
+    0.17680339515209198
+   ],
+   "max": [
+    0.038199760019779205,
+    0.052400000393390656,
+    0.2587013840675354
+   ]
+  },
+  {
+   "bufferView": 9,
+   "componentType": 5126,
+   "count": 186,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 10,
+   "componentType": 5126,
+   "count": 186,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 11,
+   "componentType": 5125,
+   "count": 1068,
+   "type": "SCALAR"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 12768,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 12768,
+   "byteLength": 12768,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 25536,
+   "byteLength": 8512,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 34048,
+   "byteLength": 24768,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 58816,
+   "byteLength": 1344,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 60160,
+   "byteLength": 1344,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 61504,
+   "byteLength": 896,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 62400,
+   "byteLength": 1776,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 64176,
+   "byteLength": 2232,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 66408,
+   "byteLength": 2232,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 68640,
+   "byteLength": 1488,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 70128,
+   "byteLength": 4272,
+   "target": 34963
+  }
+ ],
+ "buffers": [
+  {
+   "uri": "08_weapon_light_lumo.bin",
+   "byteLength": 74400
+  }
+ ]
+}

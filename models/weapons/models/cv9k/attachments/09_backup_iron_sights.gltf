@@ -1,0 +1,246 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint Blender 5.2 VP-9K Attachment v2"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "name": "attachment",
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "09_backup_iron_sights",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "name": "attachment",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 1,
+     "mode": 4
+    },
+    {
+     "attributes": {
+      "POSITION": 4,
+      "NORMAL": 5,
+      "TEXCOORD_0": 6
+     },
+     "indices": 7,
+     "material": 0,
+     "mode": 4
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "cv9k_bolt",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     0.78,
+     0.8,
+     0.84,
+     1.0
+    ],
+    "metallicFactor": 0.96,
+    "roughnessFactor": 0.18
+   },
+   "extras": {
+    "finish": false,
+    "finishRef": 0.78,
+    "finishRefPaint": 0.78
+   }
+  },
+  {
+   "name": "cv9k_hardware",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "metallicFactor": 0.86,
+    "roughnessFactor": 0.28,
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicRoughnessTexture": {
+     "index": 1
+    }
+   },
+   "extras": {
+    "finish": false,
+    "finishRef": 0.1,
+    "finishRefPaint": 0.1
+   },
+   "normalTexture": {
+    "index": 2
+   },
+   "occlusionTexture": {
+    "index": 1
+   }
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  },
+  {
+   "source": 1
+  },
+  {
+   "source": 2
+  }
+ ],
+ "images": [
+  {
+   "uri": "../cv9k_hardware_albedo.png"
+  },
+  {
+   "uri": "../cv9k_hardware_orm.png"
+  },
+  {
+   "uri": "../cv9k_hardware_normal.png"
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 1248,
+   "type": "VEC3",
+   "min": [
+    -0.01549999974668026,
+    0.04350000247359276,
+    -0.00800000037997961
+   ],
+   "max": [
+    0.014499999582767487,
+    0.06274999678134918,
+    0.32600000500679016
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 1248,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 1248,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5125,
+   "count": 2244,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 976,
+   "type": "VEC3",
+   "min": [
+    -0.006895830389112234,
+    0.05371885746717453,
+    -0.005450000055134296
+   ],
+   "max": [
+    0.006895830389112234,
+    0.06101891025900841,
+    0.32269999384880066
+   ]
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5126,
+   "count": 976,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5126,
+   "count": 976,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5125,
+   "count": 5832,
+   "type": "SCALAR"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 14976,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 14976,
+   "byteLength": 14976,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 29952,
+   "byteLength": 9984,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 39936,
+   "byteLength": 8976,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 48912,
+   "byteLength": 11712,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 60624,
+   "byteLength": 11712,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 72336,
+   "byteLength": 7808,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 80144,
+   "byteLength": 23328,
+   "target": 34963
+  }
+ ],
+ "buffers": [
+  {
+   "uri": "09_backup_iron_sights.bin",
+   "byteLength": 103472
+  }
+ ]
+}

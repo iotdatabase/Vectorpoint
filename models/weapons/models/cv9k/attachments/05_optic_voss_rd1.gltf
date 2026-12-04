@@ -1,0 +1,622 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint Blender 5.2 VP-9K Attachment v2"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "name": "attachment",
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "05_optic_voss_rd1",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "name": "attachment",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0,
+     "mode": 4
+    },
+    {
+     "attributes": {
+      "POSITION": 4,
+      "NORMAL": 5,
+      "TEXCOORD_0": 6
+     },
+     "indices": 7,
+     "material": 5,
+     "mode": 4
+    },
+    {
+     "attributes": {
+      "POSITION": 8,
+      "NORMAL": 9,
+      "TEXCOORD_0": 10
+     },
+     "indices": 11,
+     "material": 3,
+     "mode": 4
+    },
+    {
+     "attributes": {
+      "POSITION": 12,
+      "NORMAL": 13,
+      "TEXCOORD_0": 14
+     },
+     "indices": 15,
+     "material": 4,
+     "mode": 4
+    },
+    {
+     "attributes": {
+      "POSITION": 16,
+      "NORMAL": 17,
+      "TEXCOORD_0": 18
+     },
+     "indices": 19,
+     "material": 1,
+     "mode": 4
+    },
+    {
+     "attributes": {
+      "POSITION": 20,
+      "NORMAL": 21,
+      "TEXCOORD_0": 22
+     },
+     "indices": 23,
+     "material": 2,
+     "mode": 4
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "cv9k_hardware",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "metallicFactor": 0.86,
+    "roughnessFactor": 0.28,
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicRoughnessTexture": {
+     "index": 1
+    }
+   },
+   "extras": {
+    "finish": false,
+    "finishRef": 0.1,
+    "finishRefPaint": 0.1
+   },
+   "normalTexture": {
+    "index": 2
+   },
+   "occlusionTexture": {
+    "index": 1
+   }
+  },
+  {
+   "name": "cv9k_lens_front",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     0.45,
+     0.08,
+     0.05,
+     0.34
+    ],
+    "metallicFactor": 0.35,
+    "roughnessFactor": 0.04
+   },
+   "extras": {
+    "finish": false,
+    "finishRef": 0.1,
+    "finishRefPaint": 0.1
+   },
+   "alphaMode": "BLEND"
+  },
+  {
+   "name": "cv9k_lens_rear",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     0.05,
+     0.08,
+     0.1,
+     0.2
+    ],
+    "metallicFactor": 0.0,
+    "roughnessFactor": 0.04
+   },
+   "extras": {
+    "finish": false,
+    "finishRef": 0.1,
+    "finishRefPaint": 0.1
+   },
+   "alphaMode": "BLEND"
+  },
+  {
+   "name": "cv9k_optic_decal",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "metallicFactor": 0.8,
+    "roughnessFactor": 0.28,
+    "baseColorTexture": {
+     "index": 3
+    }
+   },
+   "extras": {
+    "finish": false,
+    "finishRef": 0.1,
+    "finishRefPaint": 0.1
+   }
+  },
+  {
+   "name": "cv9k_polymer_smooth",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "metallicFactor": 0.02,
+    "roughnessFactor": 0.58,
+    "baseColorTexture": {
+     "index": 4
+    },
+    "metallicRoughnessTexture": {
+     "index": 5
+    }
+   },
+   "extras": {
+    "finish": false,
+    "finishRef": 0.08,
+    "finishRefPaint": 0.08
+   },
+   "occlusionTexture": {
+    "index": 5
+   }
+  },
+  {
+   "name": "cv9k_white_paint",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     0.92,
+     0.92,
+     0.94,
+     1.0
+    ],
+    "metallicFactor": 0.0,
+    "roughnessFactor": 0.4
+   },
+   "extras": {
+    "finish": false,
+    "finishRef": 0.92,
+    "finishRefPaint": 0.92
+   }
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  },
+  {
+   "source": 1
+  },
+  {
+   "source": 2
+  },
+  {
+   "source": 3
+  },
+  {
+   "source": 4
+  },
+  {
+   "source": 5
+  }
+ ],
+ "images": [
+  {
+   "uri": "../cv9k_hardware_albedo.png"
+  },
+  {
+   "uri": "../cv9k_hardware_orm.png"
+  },
+  {
+   "uri": "../cv9k_hardware_normal.png"
+  },
+  {
+   "uri": "../cv9k_optic_decal.png"
+  },
+  {
+   "uri": "../cv9k_polymer_albedo.png"
+  },
+  {
+   "uri": "../cv9k_polymer_orm.png"
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 2776,
+   "type": "VEC3",
+   "min": [
+    -0.026200000196695328,
+    0.042249999940395355,
+    0.08900000154972076
+   ],
+   "max": [
+    0.026499999687075615,
+    0.12349999696016312,
+    0.14499999582767487
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 2776,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 2776,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5125,
+   "count": 13116,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 48,
+   "type": "VEC3",
+   "min": [
+    -0.016999999061226845,
+    0.047501396387815475,
+    0.09544317424297333
+   ],
+   "max": [
+    -0.016599999740719795,
+    0.049498606473207474,
+    0.12655682861804962
+   ]
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5126,
+   "count": 48,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5126,
+   "count": 48,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5125,
+   "count": 72,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 8,
+   "componentType": 5126,
+   "count": 192,
+   "type": "VEC3",
+   "min": [
+    -0.026400001719594002,
+    0.08920000493526459,
+    0.10020000487565994
+   ],
+   "max": [
+    -0.01786000095307827,
+    0.10480000078678131,
+    0.12880000472068787
+   ]
+  },
+  {
+   "bufferView": 9,
+   "componentType": 5126,
+   "count": 192,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 10,
+   "componentType": 5126,
+   "count": 192,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 11,
+   "componentType": 5125,
+   "count": 360,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 12,
+   "componentType": 5126,
+   "count": 24,
+   "type": "VEC3",
+   "min": [
+    -0.026799999177455902,
+    0.09324275702238083,
+    0.10385458171367645
+   ],
+   "max": [
+    -0.026200000196695328,
+    0.10075724869966507,
+    0.11214542388916016
+   ]
+  },
+  {
+   "bufferView": 13,
+   "componentType": 5126,
+   "count": 24,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 14,
+   "componentType": 5126,
+   "count": 24,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 15,
+   "componentType": 5125,
+   "count": 36,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 16,
+   "componentType": 5126,
+   "count": 80,
+   "type": "VEC3",
+   "min": [
+    -0.015699999406933784,
+    0.08130000531673431,
+    0.13849999010562897
+   ],
+   "max": [
+    0.015699999406933784,
+    0.11270000040531158,
+    0.13979999721050262
+   ]
+  },
+  {
+   "bufferView": 17,
+   "componentType": 5126,
+   "count": 80,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 18,
+   "componentType": 5126,
+   "count": 80,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 19,
+   "componentType": 5125,
+   "count": 468,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 20,
+   "componentType": 5126,
+   "count": 80,
+   "type": "VEC3",
+   "min": [
+    -0.015699999406933784,
+    0.08130000531673431,
+    0.09350000321865082
+   ],
+   "max": [
+    0.015699999406933784,
+    0.11270000040531158,
+    0.09480001032352448
+   ]
+  },
+  {
+   "bufferView": 21,
+   "componentType": 5126,
+   "count": 80,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 22,
+   "componentType": 5126,
+   "count": 80,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 23,
+   "componentType": 5125,
+   "count": 468,
+   "type": "SCALAR"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 33312,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 33312,
+   "byteLength": 33312,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 66624,
+   "byteLength": 22208,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 88832,
+   "byteLength": 52464,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 141296,
+   "byteLength": 576,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 141872,
+   "byteLength": 576,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 142448,
+   "byteLength": 384,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 142832,
+   "byteLength": 288,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 143120,
+   "byteLength": 2304,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 145424,
+   "byteLength": 2304,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 147728,
+   "byteLength": 1536,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 149264,
+   "byteLength": 1440,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 150704,
+   "byteLength": 288,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 150992,
+   "byteLength": 288,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 151280,
+   "byteLength": 192,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 151472,
+   "byteLength": 144,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 151616,
+   "byteLength": 960,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 152576,
+   "byteLength": 960,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 153536,
+   "byteLength": 640,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 154176,
+   "byteLength": 1872,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 156048,
+   "byteLength": 960,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 157008,
+   "byteLength": 960,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 157968,
+   "byteLength": 640,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 158608,
+   "byteLength": 1872,
+   "target": 34963
+  }
+ ],
+ "buffers": [
+  {
+   "uri": "05_optic_voss_rd1.bin",
+   "byteLength": 160480
+  }
+ ]
+}

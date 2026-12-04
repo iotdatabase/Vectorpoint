@@ -1,0 +1,166 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint tools/import_cv9k.py"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "name": "cv9k_foregrip",
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "cv9k_foregrip",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "name": "cv9k_foregrip",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "cv9k_foregrip_mat",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "roughnessFactor": 1.0,
+    "metallicFactor": 1.0,
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicRoughnessTexture": {
+     "index": 1
+    }
+   },
+   "normalTexture": {
+    "index": 2
+   },
+   "extras": {
+    "finish": false,
+    "ref": 0.14
+   }
+  }
+ ],
+ "textures": [
+  {
+   "source": 0,
+   "sampler": 0
+  },
+  {
+   "source": 1,
+   "sampler": 0
+  },
+  {
+   "source": 2,
+   "sampler": 0
+  }
+ ],
+ "images": [
+  {
+   "uri": "CV9K_Foregrip_BaseColor.png"
+  },
+  {
+   "uri": "CV9K_Foregrip_ORM.png"
+  },
+  {
+   "uri": "CV9K_Foregrip_Normal.png"
+  }
+ ],
+ "samplers": [
+  {
+   "magFilter": 9729,
+   "minFilter": 9987,
+   "wrapS": 10497,
+   "wrapT": 10497
+  }
+ ],
+ "buffers": [
+  {
+   "uri": "cv9k_foregrip.bin",
+   "byteLength": 355152
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 91728,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 91728,
+   "byteLength": 91728,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 183456,
+   "byteLength": 61152,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 244608,
+   "byteLength": 110544,
+   "target": 34963
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 7644,
+   "type": "VEC3",
+   "min": [
+    -0.016343723982572556,
+    -0.05700000375509262,
+    -0.02799999713897705
+   ],
+   "max": [
+    0.016343723982572556,
+    0.00010000169277191162,
+    0.02799999713897705
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 7644,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 7644,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5125,
+   "count": 27636,
+   "type": "SCALAR"
+  }
+ ]
+}

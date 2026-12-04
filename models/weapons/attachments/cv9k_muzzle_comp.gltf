@@ -1,0 +1,166 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "Vectorpoint tools/import_cv9k.py"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "name": "cv9k_muzzle_comp",
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "cv9k_muzzle_comp",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "name": "cv9k_muzzle_comp",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "cv9k_comp_mat",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "roughnessFactor": 1.0,
+    "metallicFactor": 1.0,
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicRoughnessTexture": {
+     "index": 1
+    }
+   },
+   "normalTexture": {
+    "index": 2
+   },
+   "extras": {
+    "finish": false,
+    "ref": 0.25
+   }
+  }
+ ],
+ "textures": [
+  {
+   "source": 0,
+   "sampler": 0
+  },
+  {
+   "source": 1,
+   "sampler": 0
+  },
+  {
+   "source": 2,
+   "sampler": 0
+  }
+ ],
+ "images": [
+  {
+   "uri": "CV9K_Muzzle_Comp_BaseColor.png"
+  },
+  {
+   "uri": "CV9K_Muzzle_Comp_ORM.png"
+  },
+  {
+   "uri": "CV9K_Muzzle_Comp_Normal.png"
+  }
+ ],
+ "samplers": [
+  {
+   "magFilter": 9729,
+   "minFilter": 9987,
+   "wrapS": 10497,
+   "wrapT": 10497
+  }
+ ],
+ "buffers": [
+  {
+   "uri": "cv9k_muzzle_comp.bin",
+   "byteLength": 432344
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 116508,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 116508,
+   "byteLength": 116508,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 233016,
+   "byteLength": 77672,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 310688,
+   "byteLength": 121656,
+   "target": 34963
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 9709,
+   "type": "VEC3",
+   "min": [
+    -0.013497644104063511,
+    -0.013497644104063511,
+    0.0
+   ],
+   "max": [
+    0.013497644104063511,
+    0.013497644104063511,
+    0.04999998211860657
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 9709,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 9709,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5125,
+   "count": 30414,
+   "type": "SCALAR"
+  }
+ ]
+}
